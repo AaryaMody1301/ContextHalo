@@ -4,6 +4,7 @@
 - Gemini 4 Hydrogen is available when the account lists it. Mistral reports HTTP 402 as a billing rejection.
 - Local AI ships updated checksum-pinned CPU and Vulkan runners. The renderer treats raw provider HTML as text and renders standard Markdown formatting.
 - Portable releases bind the tested EXE and checksum file to a Git commit. The release check resolves the tag and compares both downloaded files with their build hashes.
+- Groq retains speech through pauses and cancels unfinished answers when speech resumes. Gemini Live waits longer through pauses and excludes interrupted partial replies from completed History. Screen requests include recent question context when available.
 
 ## Verification
 
@@ -13,7 +14,9 @@ During the earlier saved-key retest in PR #113, Gemini returned HTTP 503 on all 
 
 ## Publish and verify
 
-After approval, open the Windows workflow on `main`, enable `publish`, and enter the successful candidate workflow run ID as `candidate_run_id`. The candidate must match the selected `main` commit. The workflow downloads and verifies the same artifact for attestation and publication. [Build ContextHalo Windows Portable EXE](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml).
+Successful pushes to `main` automatically publish after source checks, regression tests, sandboxed Electron validation and all four packaged scale checks pass. Attestation and publication download the exact artifact produced by that build. The candidate manifest must match its run ID, run number, source commit and both asset hashes. The workflow verifies the public tag and downloads both published files to compare their bytes. [Build ContextHalo Windows Portable EXE](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml).
+
+For a manual retry, open the Windows workflow on `main`, enable `publish`, and enter a successful candidate workflow run ID as `candidate_run_id`. The candidate must match the selected `main` commit. A manual run with `publish` disabled builds a candidate for inspection.
 
 Extract `release-candidate.json` from that Actions artifact and verify the public release from a checkout containing the release verifier.
 
