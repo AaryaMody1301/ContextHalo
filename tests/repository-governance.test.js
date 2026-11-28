@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 const { samePolicy, governanceStatus, readPolicy } = require('../scripts/repository-governance');
 const { pullRequestScope, validationScope } = require('../scripts/pr-validation-scope');
 
@@ -8,6 +9,14 @@ const read = path => fs.readFileSync(path, 'utf8');
 
 function workflowJob(workflow, jobId) {
     return workflow.split(`\n  ${jobId}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0] || '';
+}
+
+function workflowCondition(workflow, jobId) {
+    const job = workflowJob(workflow, jobId);
+    const expression = job.match(/^    if: >-\n((?:      .+\n)+)/m)?.[1]
+        || job.match(/^    if: (.+)$/m)?.[1];
+    assert.ok(expression, jobId + ' needs a release condition');
+    return expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g, '').replace(/needs\.([\w-]+)/g, "needs['$1']");
 }
 
 test('Phase 8 policy protects main without making a solo repository require an outside reviewer or signed feature commits', () => {
@@ -124,35 +133,84 @@ test('source and dependency checks gate the Windows build for pushes and PRs', (
     }
 });
 
-test('release workflow requires explicit publication from main and verifies published identity', () => {
+test('release workflow publishes verified main builds and retains explicit manual publication', () => {
     const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
-    const releaseGate = "github.repository == 'AaryaMody1301/ContextHalo' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true";
     assert.match(workflow, /^  workflow_dispatch:\n    inputs:\n      publish:\n(?:        [^\n]+\n)*        type: boolean\n        default: false\n      candidate_run_id:$/m);
-    for (const jobId of ['attest-release', 'publish-release']) {
-        const condition = workflowJob(workflow, jobId).match(/^    if: (.+)$/m)?.[1];
-        assert.equal(condition, releaseGate, jobId);
-    }
     assert.match(workflow, /Attest validated release artifacts/);
     assert.match(workflow, /actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6/);
     assert.match(workflow, /name: Attest ContextHalo Windows release/);
     const attest = workflowJob(workflow, 'attest-release');
     const publish = workflowJob(workflow, 'publish-release');
-    assert.match(attest, /needs: source-check/);
+    const build = workflowJob(workflow, 'build');
+    assert.match(build, /artifact_id: \$\{\{ steps\.portable_artifact\.outputs\.artifact-id \}\}/);
+    assert.match(build, /name: Upload portable EXE artifact\n        if: env\.BUILD_PORTABLE == 'true'\n        id: portable_artifact/);
+    assert.match(attest, /needs: \[source-check, build\]/);
+    assert.match(attest, /name: Select verified main candidate\n        if: github\.event_name == 'workflow_dispatch'/);
     assert.match(attest, /run: node scripts\/verify-windows-release\.js select/);
     for (const job of [attest, publish]) {
-        assert.match(job, /run-id: \$\{\{ inputs\.candidate_run_id \}\}/);
         assert.match(job, /node scripts\/verify-windows-release\.js check-files release\/release-candidate\.json/);
         assert.match(job, /release\/ContextHalo-Windows-x64\.exe/);
         assert.match(job, /release\/SHA256SUMS\.txt/);
     }
-    assert.match(attest, /artifact-ids: \$\{\{ steps\.candidate\.outputs\.artifact_id \}\}/);
+    assert.match(attest, /artifact-ids: \$\{\{ steps\.candidate\.outputs\.artifact_id \|\| needs\.build\.outputs\.artifact_id \}\}/);
+    const candidateRun = "github.event_name == 'push' && github.run_id || inputs.candidate_run_id";
+    assert.ok(attest.includes('run-id: ${{ ' + candidateRun + ' }}'));
+    assert.ok(attest.includes('CANDIDATE_RUN_ID: ${{ ' + candidateRun + ' }}'));
+    assert.ok(attest.includes('run_id: ${{ ' + candidateRun + ' }}'));
+    assert.match(attest, /CANDIDATE_RUN_NUMBER: \$\{\{ steps\.candidate\.outputs\.run_number \|\| github\.run_number \}\}/);
     assert.match(publish, /needs: attest-release/);
+    assert.doesNotMatch(publish, /always\(\)/);
+    assert.match(publish, /run-id: \$\{\{ needs\.attest-release\.outputs\.run_id \}\}/);
+    assert.match(publish, /CANDIDATE_RUN_ID: \$\{\{ needs\.attest-release\.outputs\.run_id \}\}/);
     assert.match(publish, /artifact-ids: \$\{\{ needs\.attest-release\.outputs\.artifact_id \}\}/);
     assert.match(publish, /target_commitish: \$\{\{ needs\.attest-release\.outputs\.release_commit \}\}/);
     assert.match(publish, /overwrite_files: false/);
     assert.match(publish, /fail_on_unmatched_files: true/);
     assert.ok(publish.indexOf('preflight release/release-candidate.json') < publish.indexOf('uses: softprops/'));
     assert.match(publish, /node scripts\/verify-windows-release\.js verify release\/release-candidate\.json/);
+});
+
+test('automatic release gates reject PRs, forks, failed, cancelled and artifact-free builds', () => {
+    const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
+    const expression = workflowCondition(workflow, 'attest-release');
+    const allowed = ({ event = 'push', repository = 'AaryaMody1301/ContextHalo', ref = 'refs/heads/main',
+        source = 'success', build = 'success', artifact = '88', publish = false, cancelled = false } = {}) => {
+        return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish },
+            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact } } },
+            cancelled: () => cancelled });
+    };
+    assert.equal(allowed(), true, 'a successful main push publishes its own tested artifact');
+    for (const options of [{ event: 'pull_request' }, { repository: 'contributor/fork' }, { ref: 'refs/heads/feature' },
+        { source: 'failure' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },
+        { artifact: '' }, { cancelled: true }, { event: 'workflow_dispatch', build: 'skipped' }]) {
+        assert.equal(allowed(options), false, JSON.stringify(options));
+    }
+    assert.equal(allowed({ event: 'workflow_dispatch', build: 'skipped', publish: true, artifact: '' }), true,
+        'manual publication validates the selected completed main run');
+    assert.equal(allowed({ event: 'workflow_dispatch', build: 'failure', publish: true }), false);
+});
+
+test('publication and maintenance require successful predecessor jobs even after a skipped manual build', () => {
+    const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
+    const publish = workflowCondition(workflow, 'publish-release');
+    const maintenance = workflowCondition(workflow, 'maintain-release');
+    for (const event of ['push', 'workflow_dispatch']) {
+        for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
+            const context = { github: { event_name: event, repository: 'AaryaMody1301/ContextHalo', ref: 'refs/heads/main' },
+                inputs: { publish: true }, needs: { 'attest-release': { result }, 'publish-release': { result } }, cancelled: () => false };
+            assert.equal(vm.runInNewContext(publish, context), result === 'success', event + ' publication after ' + result);
+            assert.equal(vm.runInNewContext(maintenance, context), result === 'success', event + ' maintenance after ' + result);
+        }
+    }
+    const context = { github: { event_name: 'pull_request', repository: 'AaryaMody1301/ContextHalo', ref: 'refs/heads/main' },
+        inputs: { publish: true }, needs: { 'attest-release': { result: 'success' } }, cancelled: () => false };
+    assert.equal(vm.runInNewContext(publish, context), false);
+    context.github.event_name = 'workflow_dispatch';
+    context.inputs.publish = false;
+    assert.equal(vm.runInNewContext(publish, context), false);
+    context.inputs.publish = true;
+    context.cancelled = () => true;
+    assert.equal(vm.runInNewContext(publish, context), false);
 });
 
 test('automatic release maintenance follows successful publication', () => {
