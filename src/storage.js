@@ -109,11 +109,15 @@ function getKeybindsPath() { return path.join(getConfigDir(), 'keybinds.json'); 
 function getLimitsPath() { return path.join(getConfigDir(), 'limits.json'); }
 function getHistoryDir() { return path.join(getConfigDir(), 'history'); }
 
-function readJsonFile(filePath, defaultValue) {
+function readJsonFile(filePath, defaultValue, strict = false) {
     try {
-        return fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : defaultValue;
+        return JSON.parse(fs.readFileSync(filePath, 'utf8'));
     } catch (error) {
+        if (error.code === 'ENOENT') return defaultValue;
         console.warn(`Error reading ${filePath}:`, error.message);
+        if (strict) throw Object.assign(new Error('Saved data could not be read. Existing files were not changed; retry after checking folder access.'), {
+            code: 'STORAGE_UNREADABLE', cause: error,
+        });
         return defaultValue;
     }
 }
@@ -238,7 +242,15 @@ async function writeCredentialsFileAsync(credentials, safeStorageOverride) {
 }
 
 async function initializeCredentialStorage() {
-    const rawCredentials = readJsonFile(getCredentialsPath(), {});
+    let rawCredentials;
+    try {
+        rawCredentials = readJsonFile(getCredentialsPath(), {}, true);
+    } catch {
+        credentialCache = { ...DEFAULT_CREDENTIALS };
+        credentialStorageReady = false;
+        credentialStorageLocked = true;
+        return false;
+    }
 
     if (os.platform() !== 'win32') {
         credentialCache = isEncryptedCredentialFile(rawCredentials)
@@ -250,6 +262,13 @@ async function initializeCredentialStorage() {
     }
 
     const safeStorage = await getWindowsAsyncSafeStorage();
+    if (!safeStorage && isPackagedWindows()) {
+        console.warn('Windows credential encryption is temporarily unavailable; existing API keys were left unchanged.');
+        credentialCache = { ...DEFAULT_CREDENTIALS };
+        credentialStorageReady = false;
+        credentialStorageLocked = true;
+        return false;
+    }
     if (isEncryptedCredentialFile(rawCredentials)) {
         if (!safeStorage) {
             console.warn('Windows credential encryption is temporarily unavailable; encrypted API keys were left unchanged.');
@@ -354,15 +373,22 @@ function migratePreferences(rawPreferences = {}) {
 function initializeStorage() {
     migratePreContextHaloConfigDir();
     fs.mkdirSync(getConfigDir(), { recursive: true });
-    writeJsonFile(getConfigPath(), migrateConfig(readJsonFile(getConfigPath(), {})));
+    for (const [file, migrate] of [[getConfigPath(), migrateConfig], [getPreferencesPath(), migratePreferences]]) {
+        try {
+            writeJsonFile(file, migrate(readJsonFile(file, {}, true)));
+        } catch {
+            // An unreadable existing file is not a new installation. Leave it for recovery.
+        }
+    }
 
-    const rawCredentials = readJsonFile(getCredentialsPath(), {});
-    if (isEncryptedCredentialFile(rawCredentials)) {
+    let rawCredentials;
+    try { rawCredentials = readJsonFile(getCredentialsPath(), {}, true); } catch {}
+    if (!rawCredentials || isEncryptedCredentialFile(rawCredentials)) {
         // Async safeStorage is initialized after app.ready. Never rewrite an
         // encrypted file from this synchronous bootstrap path.
         credentialCache = { ...DEFAULT_CREDENTIALS };
         credentialStorageReady = false;
-        credentialStorageLocked = os.platform() !== 'win32';
+        credentialStorageLocked = !rawCredentials || os.platform() !== 'win32';
     } else {
         credentialCache = normalizeCredentials({ ...DEFAULT_CREDENTIALS, ...rawCredentials });
         credentialStorageReady = os.platform() !== 'win32';
@@ -370,7 +396,6 @@ function initializeStorage() {
         if (os.platform() !== 'win32') writeJsonFile(getCredentialsPath(), credentialCache);
     }
 
-    writeJsonFile(getPreferencesPath(), migratePreferences(readJsonFile(getPreferencesPath(), {})));
     if (!fs.existsSync(getLimitsPath())) writeJsonFile(getLimitsPath(), DEFAULT_LIMITS);
     fs.mkdirSync(getHistoryDir(), { recursive: true });
     migrateProviderHistoryFiles();
@@ -396,7 +421,7 @@ function migrateProviderHistoryFiles(now = Date.now()) {
 }
 
 function getConfig() { return migrateConfig(readJsonFile(getConfigPath(), {})); }
-function setConfig(config) { return writeJsonFile(getConfigPath(), migrateConfig({ ...getConfig(), ...config })); }
+function setConfig(config) { return writeJsonFile(getConfigPath(), migrateConfig({ ...readJsonFile(getConfigPath(), {}, true), ...config })); }
 function updateConfig(key, value) {
     if (key === 'mistralModel' && !MISTRAL_MODELS.some(model => model.id === value)) throw new Error('Choose a supported Mistral model.');
     return setConfig({ [key]: value });
@@ -421,7 +446,7 @@ function setGroqApiKey(groqApiKey) { return setCredentials({ groqApiKey }); }
 function getMistralApiKey() { return credentialCache.mistralApiKey || ''; }
 function setMistralApiKey(mistralApiKey) { return setCredentials({ mistralApiKey }); }
 function getPreferences() { return migratePreferences(readJsonFile(getPreferencesPath(), {})); }
-function setPreferences(preferences) { return writeJsonFile(getPreferencesPath(), migratePreferences({ ...getPreferences(), ...preferences })); }
+function setPreferences(preferences) { return writeJsonFile(getPreferencesPath(), migratePreferences({ ...readJsonFile(getPreferencesPath(), {}, true), ...preferences })); }
 function updatePreference(key, value) { return setPreferences({ [key]: value }); }
 function getKeybinds() { return readJsonFile(getKeybindsPath(), DEFAULT_KEYBINDS); }
 function setKeybinds(keybinds) { return writeJsonFile(getKeybindsPath(), keybinds); }

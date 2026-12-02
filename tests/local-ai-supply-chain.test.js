@@ -172,3 +172,34 @@ test('both official b12774 llama runners use the same cache-reuse CLI contract',
     assert.ok(source.includes("'--cache-reuse'"));
     assert.doesNotMatch(source, /old CPU|fallback's conservative CLI/);
 });
+
+test('Windows Xet fallback downloads both artifacts through checksum verification', async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'halo-xet-fallback-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const revision = 'a'.repeat(40);
+    const model = Buffer.from('synthetic model');
+    const projector = Buffer.from('synthetic projector');
+    const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+    const files = [{ type: 'file', path: 'model-Q4_K_M.gguf' }, { type: 'file', path: 'mmproj-F16.gguf' }];
+    let corrupt = false;
+    const fetch = async (url, options) => {
+        assert.ok(url.includes(`/resolve/${revision}/`));
+        const bytes = url.endsWith('mmproj-F16.gguf') ? projector : model;
+        return options?.method === 'HEAD'
+            ? new Response(null, { status: 302, headers: { 'x-linked-etag': digest(bytes) } })
+            : new Response(corrupt ? Buffer.from('corrupted') : bytes);
+    };
+    const hub = { getModelSnapshot: async () => ({ revision, files }), selectProjector: values => values[1] };
+    const native = loadMain('src/utils/native-ai-runtime.js', { '../storage': { getConfigDir: () => root }, './hubMetadata': hub }, { fetch });
+    const windows = loadMain('src/utils/windowsLocalAiRuntime.js', { './native-ai-runtime': native, './hubMetadata': hub }, {
+        fetch, process: { platform: 'win32', arch: 'x64' }, console: { warn() {} },
+    });
+    windows.installWindowsLocalAiRuntime();
+    const result = await native.ensureLlamaModel('example/model:Q4_K_M', () => {}, () => {}, new AbortController().signal);
+    assert.deepEqual(fs.readFileSync(result.modelPath), model);
+    assert.deepEqual(fs.readFileSync(result.projectorPath), projector);
+    fs.rmSync(result.modelPath);
+    corrupt = true;
+    await assert.rejects(native.ensureLlamaModel('example/model:Q4_K_M', () => {}, () => {}, new AbortController().signal), /Checksum verification failed/);
+    assert.equal(fs.existsSync(result.modelPath), false);
+});

@@ -1,0 +1,78 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { loadMain } = require('./helpers/native-boundary');
+
+function fixture(t, { available = true } = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'halo-storage-recovery-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const failures = new Set();
+    const boundaryFs = Object.create(fs);
+    boundaryFs.readFileSync = (file, ...args) => {
+        if (failures.delete(path.basename(file))) throw Object.assign(new Error('File temporarily busy'), { code: 'EBUSY' });
+        return fs.readFileSync(file, ...args);
+    };
+    const storage = loadMain('src/storage.js', {
+        fs: boundaryFs, os: { platform: () => 'win32', homedir: () => root },
+        electron: { app: { isPackaged: true }, safeStorage: {
+            isAsyncEncryptionAvailable: async () => available,
+            encryptStringAsync: async value => Buffer.from(value),
+            decryptStringAsync: async value => ({ result: value.toString(), shouldReEncrypt: false }),
+        } },
+    }, { console: { log() {}, warn() {}, error() {} } });
+    const directory = storage.getConfigDir();
+    fs.mkdirSync(directory, { recursive: true });
+    return { storage, failures, file: name => path.join(directory, name) };
+}
+
+for (const name of ['preferences.json', 'config.json']) {
+    test(`startup preserves ${name} after a temporary read failure`, t => {
+        const f = fixture(t);
+        const original = JSON.stringify({ configVersion: 10, onboarded: true, providerMode: 'local', sessionPack: { title: 'Keep my context' } });
+        fs.writeFileSync(f.file(name), original);
+        f.failures.add(name);
+        f.storage.initializeStorage();
+        assert.equal(fs.readFileSync(f.file(name), 'utf8'), original);
+    });
+}
+
+test('a settings update does not overwrite an unreadable existing preference file', t => {
+    const f = fixture(t);
+    f.storage.initializeStorage();
+    const original = fs.readFileSync(f.file('preferences.json'), 'utf8');
+    f.failures.add('preferences.json');
+    assert.throws(() => f.storage.updatePreference('fontSize', 24), { code: 'STORAGE_UNREADABLE' });
+    assert.equal(fs.readFileSync(f.file('preferences.json'), 'utf8'), original);
+    assert.equal(f.storage.updatePreference('fontSize', 24), true);
+    assert.equal(f.storage.getPreferences().fontSize, 24);
+});
+
+test('startup preserves malformed preference files for recovery', t => {
+    const f = fixture(t);
+    fs.writeFileSync(f.file('preferences.json'), '{"sessionPack":');
+    f.storage.initializeStorage();
+    assert.equal(fs.readFileSync(f.file('preferences.json'), 'utf8'), '{"sessionPack":');
+});
+
+test('a credential read error locks storage without replacing encrypted keys', async t => {
+    const f = fixture(t);
+    f.storage.initializeStorage();
+    const original = JSON.stringify({ format: 'windows-safe-storage-v1', encrypted: { apiKey: Buffer.from('synthetic-key').toString('base64') } });
+    fs.writeFileSync(f.file('credentials.json'), original);
+    f.failures.add('credentials.json');
+    assert.equal(await f.storage.initializeCredentialStorage(), false);
+    assert.equal(fs.readFileSync(f.file('credentials.json'), 'utf8'), original);
+    assert.equal(await f.storage.initializeCredentialStorage(), true);
+    assert.equal(f.storage.getApiKey(), 'synthetic-key');
+});
+
+test('first Windows launch can continue without encryption while key writes remain blocked', async t => {
+    const f = fixture(t, { available: false });
+    f.storage.initializeStorage();
+    assert.equal(await f.storage.initializeCredentialStorage(), false);
+    assert.equal(fs.existsSync(f.file('credentials.json')), false);
+    await assert.rejects(f.storage.setApiKey('synthetic-key'), /encryption is unavailable/i);
+    assert.equal(fs.existsSync(f.file('credentials.json')), false);
+});

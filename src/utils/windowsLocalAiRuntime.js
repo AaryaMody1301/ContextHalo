@@ -175,21 +175,21 @@ async function ensureXetLlamaModel(runtime, modelReference, onModelProgress, onP
         projector: { path: projectorFile.path, sha256: projectorSha256 },
     });
     onModelProgress?.({ phase: 'checking' });
-    const modelPath = await downloadVerifiedFile(
-        `https://huggingface.co/${encodePathParts(repository)}/resolve/${revision}/${encodePathParts(modelFile.path)}`,
-        path.join(repositoryDirectory, path.basename(modelFile.path)),
-        modelSha256,
-        onModelProgress,
-        signal
-    );
+    const modelPath = await installVerifiedFile({
+        url: `https://huggingface.co/${encodePathParts(repository)}/resolve/${revision}/${encodePathParts(modelFile.path)}`,
+        destinationPath: path.join(repositoryDirectory, path.basename(modelFile.path)),
+        sha256: modelSha256,
+        onProgress: onModelProgress,
+        signal,
+    });
     onProjectorProgress?.({ phase: 'checking' });
-    const projectorPath = await downloadVerifiedFile(
-        `https://huggingface.co/${encodePathParts(repository)}/resolve/${revision}/${encodePathParts(projectorFile.path)}`,
-        path.join(repositoryDirectory, path.basename(projectorFile.path)),
-        projectorSha256,
-        onProjectorProgress,
-        signal
-    );
+    const projectorPath = await installVerifiedFile({
+        url: `https://huggingface.co/${encodePathParts(repository)}/resolve/${revision}/${encodePathParts(projectorFile.path)}`,
+        destinationPath: path.join(repositoryDirectory, path.basename(projectorFile.path)),
+        sha256: projectorSha256,
+        onProgress: onProjectorProgress,
+        signal,
+    });
 
     return { modelPath, projectorPath };
 }
