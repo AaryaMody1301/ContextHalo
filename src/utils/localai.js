@@ -5,7 +5,7 @@ const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
 const { runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
 const { getSystemPrompt } = require('./prompts');
-const { sendToRenderer, initializeNewSession, saveConversationTurn } = require('./gemini');
+const { sendToRenderer, initializeNewSession, saveConversationTurn, saveScreenAnalysis } = require('./gemini');
 const {
     ensureNativeBinary,
     ensureLlamaModel,
@@ -683,7 +683,7 @@ async function sendLocalImage(base64Data, prompt) {
         assertCurrentRequest();
         if (fullText.trim()) {
             localConversationHistory = [...trimLocalHistory([...localConversationHistory, requestHistory.at(-1)]), { role: 'assistant', content: fullText.trim() }];
-            saveConversationTurn(prompt, fullText);
+            saveScreenAnalysis(prompt, fullText, llamaModel);
         }
 
         sendToRenderer('update-status', 'Listening...');

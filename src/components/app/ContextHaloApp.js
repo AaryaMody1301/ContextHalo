@@ -495,7 +495,7 @@ export class ContextHaloApp extends LitElement {
             clearTimeout(this._recoveryTimer);
             this.startTime = null;
             this.currentView = 'main';
-            this.startError = failedSave ? 'The final transcript is retained in memory. Retry saving before closing or starting another session; existing history is unchanged.' : failedClose ? 'Capture stopped, but provider cleanup failed. Restart ContextHalo before another session.' : '';
+            this.startError = failedSave ? 'Unsaved session history is retained in memory. Retry saving before closing or starting another session.' : failedClose ? 'Capture stopped, but provider cleanup failed. Restart ContextHalo before another session.' : '';
             this.requestError = null;
             this._setLifecycle(failedClose ? 'failed' : 'idle', this.startError || 'Session ended');
             return { success: !failedSave && !failedClose };
@@ -513,7 +513,7 @@ export class ContextHaloApp extends LitElement {
             return { success: true };
         } catch {
             this._unsavedSession = true;
-            this.startError = 'The final transcript is still retained in memory. Check storage permissions and retry saving.';
+            this.startError = 'Unsaved session history is still retained in memory. Check storage permissions and retry saving.';
             this.requestUpdate();
             return { success: false };
         }

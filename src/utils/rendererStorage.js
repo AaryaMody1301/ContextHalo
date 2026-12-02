@@ -1,10 +1,13 @@
 (function initializeRendererStorage(global) {
     function createRendererStorage(ipcRenderer) {
         let persistenceQueue = Promise.resolve();
+        const pendingSessions = new Map();
 
         function persistStorage(channel, ...args) {
             const snapshot = structuredClone(args);
             const pending = persistenceQueue.then(async () => {
+                // A successful deletion may have overtaken a queued retry.
+                if (channel === 'storage:save-session' && !pendingSessions.has(snapshot[0])) return { success: true, cancelled: true };
                 const result = await ipcRenderer.invoke(channel, ...snapshot);
                 if (result?.success !== true) {
                     throw Object.assign(new Error(result?.error || 'Could not save data. Your edit is retained; retry.'), { result });
@@ -55,10 +58,34 @@
                 if (!result?.success) throw Object.assign(new Error(result?.error || 'This session could not be read. Retry.'), { code: result?.code });
                 return result.data;
             },
-            async saveSession(sessionId, data) { return persistStorage('storage:save-session', sessionId, data); },
-            async deleteSession(sessionId) { return persistStorage('storage:delete-session', sessionId); },
-            async deleteAllSessions() { return persistStorage('storage:delete-all-sessions'); },
-            async clearLocalData(scope) { return persistStorage('storage:clear-data', scope); },
+            async saveSession(sessionId, data) {
+                const snapshot = { ...pendingSessions.get(sessionId), ...structuredClone(data) };
+                pendingSessions.set(sessionId, snapshot);
+                const result = await persistStorage('storage:save-session', sessionId, snapshot);
+                if (pendingSessions.get(sessionId) === snapshot) pendingSessions.delete(sessionId);
+                return result;
+            },
+            async flushPendingSessions() {
+                await persistenceQueue;
+                for (const [id, snapshot] of [...pendingSessions]) {
+                    if (pendingSessions.get(id) === snapshot) await storage.saveSession(id, snapshot);
+                }
+            },
+            async deleteSession(sessionId) {
+                const result = await persistStorage('storage:delete-session', sessionId);
+                pendingSessions.delete(sessionId);
+                return result;
+            },
+            async deleteAllSessions() {
+                const result = await persistStorage('storage:delete-all-sessions');
+                pendingSessions.clear();
+                return result;
+            },
+            async clearLocalData(scope) {
+                const result = await persistStorage('storage:clear-data', scope);
+                if (scope !== 'downloads') pendingSessions.clear();
+                return result;
+            },
         };
 
         let preferencesCache = null;

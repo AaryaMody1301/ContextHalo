@@ -57,3 +57,12 @@ test('provider IPC rejects foreign frames and oversized typed requests', async (
     assert.equal(oversized.success,false);
     assert.equal(f.generated.length,0);
 });
+
+test('typed Gemini includes the latest in-memory speech before transcript persistence finishes', async t => {
+    const f = fixture({ transcript: 'Fresh speech: the release deadline is Friday' });
+    t.after(() => f.close());
+    await f.start();
+    const result = await f.call('send-text-message', 'When is the deadline?');
+    assert.equal(result.success, true);
+    assert.match(f.generated[0].config.systemInstruction, /release deadline is Friday/);
+});

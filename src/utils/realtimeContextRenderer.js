@@ -82,6 +82,8 @@ async function loadSessionContext() {
 export async function flushSessionContext() {
     clearTimeout(persistTimer);
     const epoch = generation;
+    await contextHalo.storage.flushPendingSessions?.();
+    if (epoch !== generation) return;
     const id = await resolveSessionId();
     if (!id || epoch !== generation || id !== currentSessionId) return;
 

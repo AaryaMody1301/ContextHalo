@@ -172,3 +172,28 @@ test('Settings opacity/hydration reapplies matching foreground and background to
     view.updateBackgroundAppearance();
     assert.deepEqual(calls, [['light', 0.37]]);
 });
+
+for (const action of ['deleteSession', 'deleteAllSessions', 'clearLocalData']) {
+    test(`${action} cannot be undone by a concurrent retry of failed session history`, async () => {
+        let fail = true;
+        const rows = new Map();
+        const f = rendererFixture({ invoke: (channel, id, data) => {
+            if (channel === 'storage:save-session') {
+                if (fail) return Promise.resolve({ success: false, error: 'Disk unavailable' });
+                rows.set(id, data);
+            } else if (channel === 'storage:delete-session') rows.delete(id);
+            else if (['storage:delete-all-sessions', 'storage:clear-data'].includes(channel)) rows.clear();
+            else return;
+            return Promise.resolve({ success: true });
+        } });
+        await assert.rejects(f.api.storage.saveSession('123', { conversationHistory: [{ ai_response: 'Pending answer' }] }), /Disk unavailable/);
+        fail = false;
+        const retry = f.api.storage.flushPendingSessions();
+        const deletion = action === 'deleteSession' ? f.api.storage.deleteSession('123')
+            : action === 'deleteAllSessions' ? f.api.storage.deleteAllSessions() : f.api.storage.clearLocalData('personal');
+        await Promise.all([retry, deletion]);
+        assert.equal(rows.has('123'), false);
+        await f.api.storage.flushPendingSessions();
+        assert.equal(rows.has('123'), false);
+    });
+}

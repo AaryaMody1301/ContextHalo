@@ -1121,8 +1121,8 @@ async function sendTypedGeminiText(text) {
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     const model = normalizeGeminiModelId(getAvailableModel());
     assertGeminiModelRoute(model, 'text');
-    const session = require('../storage').getSession(currentSessionId);
-    const transcript = (session?.liveTranscript || []).slice(-12).map(item => item.text).join('\n').slice(-6000);
+    const transcript = (getRecentTranscript(currentSessionId)
+        || (require('../storage').getSession(currentSessionId)?.liveTranscript || []).slice(-12).map(item => item.text).join('\n')).slice(-6000);
     const history = conversationHistory.filter(turn => turn?.grounded !== true).slice(-6).flatMap(turn => [
         { role: 'user', parts: [{ text: String(turn.transcription || '').slice(-2500) }] },
         { role: 'model', parts: modelPartsForHistory(geminiTurnModelParts.get(turn), String(turn.ai_response || '').slice(-2500)) },
@@ -1625,6 +1625,7 @@ module.exports = {
     sendToRenderer,
     initializeNewSession,
     saveConversationTurn,
+    saveScreenAnalysis,
     getCurrentSessionData,
     getActiveSessionId,
     sendAudioToGemini,

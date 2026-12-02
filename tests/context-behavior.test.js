@@ -224,3 +224,49 @@ for (const [timestamp, expected] of [[200, 'Current unfinished statement'], [50,
         } finally { dispose(); }
     });
 }
+
+for (const field of ['conversationHistory', 'screenAnalysisHistory']) {
+    test(`session flush retries a failed last ${field} save and reports continued failures`, async () => {
+        const { rendererFixture } = require('./helpers/renderer-fixture');
+        const persisted = {};
+        let fail = true;
+        const renderer = rendererFixture({ invoke: (channel, id, data) => {
+            if (channel !== 'storage:save-session') return;
+            if (fail && data[field]) return Promise.resolve({ success: false, error: 'Storage is busy' });
+            persisted[id] = { ...persisted[id], ...data };
+            return Promise.resolve({ success: true });
+        } });
+        const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'flushSessionContext'], renderer.api.storage);
+        const dispose = f.api.initRealtimeContext();
+        try {
+            f.ipc.emit('save-session-context', null, { sessionId: '123' });
+            const entries = field === 'conversationHistory' ? [{ transcription: 'Question', ai_response: 'Retain this answer' }]
+                : [{ prompt: 'Screen question', response: 'Retain this screen answer' }];
+            await assert.rejects(renderer.api.storage.saveSession('123', { [field]: entries }), /busy/);
+            await assert.rejects(f.api.flushSessionContext(), /busy/);
+            fail = false;
+            await f.api.flushSessionContext();
+            assert.equal(persisted['123'][field][0][field === 'conversationHistory' ? 'ai_response' : 'response'], entries[0][field === 'conversationHistory' ? 'ai_response' : 'response']);
+            assert.ok(Array.isArray(persisted['123'].liveTranscript));
+        } finally { dispose(); }
+    });
+}
+
+test('a flush waiting on answer retries cannot save a replacement session', async () => {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'flushSessionContext'], {
+        flushPendingSessions: () => pending.promise,
+        saveSession: async (id, data) => { writes.push([id, data]); return { success: true }; },
+        getSession: async () => ({}),
+    });
+    const dispose = f.api.initRealtimeContext();
+    try {
+        f.ipc.emit('save-session-context', null, { sessionId: 'old' });
+        const flushing = f.api.flushSessionContext();
+        f.ipc.emit('save-session-context', null, { sessionId: 'replacement' });
+        pending.resolve();
+        await flushing;
+        assert.equal(writes.length, 0);
+    } finally { dispose(); }
+});
