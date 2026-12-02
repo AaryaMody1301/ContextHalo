@@ -42,7 +42,7 @@ Model licenses are defined by their individual upstream repositories; ContextHal
 
 ## Build and release tooling
 
-The Windows workflow pins GitHub Actions by full commit SHA. electron-builder 26.18.0 is a build-time dependency and is MIT licensed. Exact npm package resolution is recorded in `package-lock.json`.
+The Windows workflow pins GitHub Actions by full commit SHA. electron-builder 26.18.1 is a build-time dependency and is MIT licensed. ESLint 10.16.0 and globals 17.15.0 are MIT-licensed development validation dependencies. Exact npm package resolution is recorded in `package-lock.json`.
 
 ## ContextHalo source availability
 

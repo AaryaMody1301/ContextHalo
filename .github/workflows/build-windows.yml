@@ -53,6 +53,9 @@ jobs:
       - name: Verify lockfile and dependency provenance
         run: node --test tests/repository-provenance.test.js
 
+      - name: Install locked validation dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Run source validation
         run: npm run check
 

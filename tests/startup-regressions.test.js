@@ -229,7 +229,7 @@ test('Gemini Live setup retries with core config after a setup-level 1011 withou
         }
         assert.equal(params.config.sessionResumption, undefined);
         assert.equal(params.config.contextWindowCompression, undefined);
-        assert.equal(JSON.stringify(params.config.inputAudioTranscription), '{}');
+        assert.equal(JSON.stringify(params.config.inputAudioTranscription), '{"languageCodes":["en-US"]}');
         assert.equal(JSON.stringify(params.config.outputAudioTranscription), '{}');
         return { close() {}, sendRealtimeInput() {}, sendClientContent() {} };
     } });
