@@ -5,6 +5,8 @@ const { runSessionRequest, assertCurrentRequest, getRequestSignal, cancelSession
 const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
 let runtimeProviderMode = 'byok';
+let groqVoiceScope = '';
+let groqVoiceCooldown = null;
 let originalIpcHandle = null;
 const registeredHandlers = new Map();
 
@@ -85,7 +87,8 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
     if (!apiKey) throw new Error('No Groq API key configured');
 
     const preferences = storage.getPreferences();
-    const language = String(preferences.selectedLanguage || 'en-US').split('-')[0];
+    const selectedLanguage = String(preferences.selectedLanguage || 'en-US').split('-')[0].toLowerCase();
+    const language = selectedLanguage === 'cmn' ? 'zh' : /^[a-z]{2}$/.test(selectedLanguage) ? selectedLanguage : null;
 
     const result = await (async () => {
         const form = new FormData();
@@ -112,7 +115,11 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
         }
     })();
 
-    if (!result?.success) throw new Error(result?.error || 'Groq transcription failed');
+    assertCurrentRequest();
+    if (!result?.success) {
+        if (result.failure?.retryAt > Date.now()) groqVoiceCooldown = { scope: groqVoiceScope, failure: result.failure };
+        throw Object.assign(new Error(result?.error || 'Groq transcription failed'), { failure: result.failure });
+    }
     return result.text || '';
 }
 
@@ -127,13 +134,14 @@ function queueGroqUtterance(event, state) {
             const textHandler = registeredHandlers.get('send-text-message');
             if (!textHandler) throw new Error('Groq text handler is not ready');
             const result = await textHandler(event, transcript);
-            if (result?.success === false) throw new Error(result.error || 'Groq response failed');
+            if (result?.success === false) throw Object.assign(new Error(result.error || 'Groq response failed'), { failure: result.failure });
         }, { requestId: state.requestId })
         .catch(error => {
             if (state !== groqVadState || state.revision !== revision) return;
             // Keep transcripts and provider-returned error bodies out of diagnostics.
             const windows = BrowserWindow.getAllWindows();
             if (windows.length > 0 && !windows[0].isDestroyed()) {
+                if (error.failure) windows[0].webContents.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId });
                 windows[0].webContents.send('update-status', 'Groq voice error: ' + error.message);
             }
         })
@@ -196,6 +204,9 @@ function processGroqVadFrame(event, pcm, sampleRate) {
 }
 
 function processGroqVadChunk(event, data, mimeType) {
+    if (groqVoiceCooldown?.scope === groqVoiceScope && groqVoiceCooldown.failure.retryAt > Date.now()) {
+        return { success: true, ignored: true, retryAt: groqVoiceCooldown.failure.retryAt };
+    }
     if (!data) return { success: true };
     const pcm = Buffer.from(data, 'base64');
     if (pcm.length % 2) return { success: false, error: 'Invalid PCM audio' };
@@ -253,6 +264,7 @@ function wrapIpcHandler(channel, handler) {
 
 function prepareRuntimeProvider(mode) {
     runtimeProviderMode = mode;
+    if (mode === 'groq') groqVoiceScope = `${storage.getGroqApiKey()}\0${storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo'}`;
     resetGroqVad();
 }
 

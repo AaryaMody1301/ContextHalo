@@ -753,6 +753,8 @@ async function sendImageToGroq(base64Data, prompt) {
 
 async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'interview', language = 'en-US', isReconnect = false) {
     if (isInitializingSession) return null;
+    let languageCodes = [];
+    try { languageCodes = Intl.getCanonicalLocales(language); } catch {}
     const generation = liveGeneration;
     const signal = liveController.signal;
     isInitializingSession = true;
@@ -923,7 +925,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                         contextMessage = isReconnect && !connectConfig.sessionResumption?.handle ? buildContextMessage() : null;
                         return connectGeminiLiveWithGuard(client, {
                             model: liveModel, callbacks,
-                            config: { responseModalities: [Modality.AUDIO], inputAudioTranscription: {}, outputAudioTranscription: {},
+                            config: { responseModalities: [Modality.AUDIO], inputAudioTranscription: languageCodes.length ? { languageCodes } : {}, outputAudioTranscription: {},
                                 realtimeInputConfig: { automaticActivityDetection: {
                                     disabled: false, endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
                                     prefixPaddingMs: 300, silenceDurationMs: 1600,

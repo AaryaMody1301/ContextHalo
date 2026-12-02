@@ -58,7 +58,7 @@ test('real SDK completes the production Live setup and serializes its audio/tran
     const { setup } = received[0];
     assert.equal(setup.model, 'models/gemini-3.8-live');
     assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO']);
-    assert.deepEqual(setup.inputAudioTranscription, {});
+    assert.deepEqual(setup.inputAudioTranscription, { languageCodes: ['en-US'] });
     assert.deepEqual(setup.outputAudioTranscription, {});
     assert.deepEqual(setup.sessionResumption, {});
     assert.deepEqual(setup.contextWindowCompression, {
@@ -121,7 +121,7 @@ test('real SDK retries setup 1011 with the documented core Live configuration', 
     assert.ok(received[0].setup.contextWindowCompression);
     assert.equal(received[1].setup.sessionResumption, undefined);
     assert.equal(received[1].setup.contextWindowCompression, undefined);
-    assert.deepEqual(received[1].setup.inputAudioTranscription, {});
+    assert.deepEqual(received[1].setup.inputAudioTranscription, { languageCodes: ['en-US'] });
     assert.deepEqual(received[1].setup.outputAudioTranscription, {});
 });
 

@@ -656,9 +656,10 @@ export class CustomizeView extends LitElement {
                 <div class="form-grid">
                     <div class="form-group">
                         <label class="form-label" for="speech-language">Speech Language</label>
-                        <select id="speech-language" class="control" .value=${this.selectedLanguage} @change=${this.handleLanguageSelect}>
+                        <select id="speech-language" class="control" aria-describedby="speech-language-hint" .value=${this.selectedLanguage} @change=${this.handleLanguageSelect}>
                             ${this.getLanguages().map(language => html`<option value=${language.value} .selected=${language.value === this.selectedLanguage}>${language.name}</option>`)}
                         </select>
+                        <p id="speech-language-hint" class="form-hint">Gemini uses this as a transcription hint and may detect other spoken languages. Local English models require English.</p>
                     </div>
                 </div>
             </section>

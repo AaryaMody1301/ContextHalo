@@ -284,7 +284,7 @@ test('Mistral retries once before output, honors Retry-After, and sanitizes perm
     const denied = loadMain('src/utils/mistral.js', {}, { fetch: async () => { calls++; return new Response('fixture-secret', { status: 403 }); } });
     await assert.rejects(denied.streamMistral({ apiKey: 'fixture', messages: [], operation: 'text', onText() {} }), error => {
         const failure = denied.classifyMistralFailure(error, 'text');
-        assert.equal(failure.category, 'authentication'); assert.equal(failure.httpStatus, 403);
+        assert.equal(failure.category, 'permission'); assert.equal(failure.httpStatus, 403);
         assert.doesNotMatch(failure.message, /fixture-secret/); return true;
     });
     assert.equal(calls, 3);
@@ -344,3 +344,51 @@ test('Mistral bounds stalled attempts and never retries after visible output', a
         if (partial) assert.equal(cancelled, true);
     }
 });
+
+for (const [code, status, category, message] of [
+    ['2300', 402, 'billing', /overage spending cap/i],
+    ['2305', 403, 'permission', /inactive.*support/i],
+    ['2306', 403, 'permission', /activation.*support/i],
+    ['2307', 403, 'permission', /hold.*support/i],
+    ['2309', 402, 'billing', /organization.*spending limit/i],
+    ['2310', 402, 'billing', /workspace.*spending limit/i],
+    ['2311', 402, 'billing', /user group.*spending limit/i],
+    ['2312', 402, 'billing', /user.*spending limit/i],
+    ['2313', 402, 'billing', /API key.*spending limit/i],
+    ['2314', 402, 'billing', /plan.*no API usage.*pay-as-you-go/i],
+    ['1500', 400, 'model-unavailable', /selected.*model/i],
+]) {
+    test(`Mistral ${code} has actionable recovery without retrying a permanent denial`, async () => {
+        let calls = 0;
+        const api = loadMain('src/utils/mistral.js', {}, { fetch: async () => {
+            calls++;
+            return Response.json({ code, message: 'private-fixture-content' }, { status, headers: { 'retry-after': '300' } });
+        } });
+        await assert.rejects(api.streamMistral({ apiKey: 'fixture', model: 'ministral-8b-2512', messages: [], operation: 'text', onText() {} }), error => {
+            const failure = api.classifyMistralFailure(error, 'text', 'ministral-8b-2512');
+            assert.equal(failure.providerCode, code);
+            assert.equal(failure.category, category);
+            assert.equal(failure.retryable, false);
+            assert.equal(failure.retryAt, null);
+            assert.match(failure.message, message);
+            assert.doesNotMatch(JSON.stringify(failure), /private-fixture-content/);
+            return true;
+        });
+        assert.equal(calls, 1);
+    });
+}
+
+for (const code of ['3505', '3801']) {
+    test(`Mistral capacity code ${code} is distinguished from an account quota`, async () => {
+        const api = loadMain('src/utils/mistral.js', {}, { fetch: async () => Response.json({ code, type: 'backend_out_of_capacity', message: 'private-fixture' }, { status: 429, headers: { 'retry-after': '120' } }) });
+        await assert.rejects(api.streamMistral({ apiKey: 'fixture', model: 'ministral-8b-2512', messages: [], operation: 'text', onText() {} }), error => {
+            const failure = api.classifyMistralFailure(error, 'text', 'ministral-8b-2512');
+            assert.equal(failure.providerCode, code);
+            assert.equal(failure.category, 'service-unavailable');
+            assert.equal(failure.retryable, true);
+            assert.match(failure.message, /capacity/i);
+            assert.doesNotMatch(failure.message, /organization rate or usage limit/i);
+            return true;
+        });
+    });
+}

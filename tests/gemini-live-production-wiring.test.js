@@ -68,3 +68,13 @@ test('manual reconnect falls back to local history when no safe resumption handl
     assert.equal(fixture.connections[1].config.historyConfig?.initialHistoryInClientContent, true);
     assert.equal(fixture.clientContent.some(item => item.turnComplete === true && JSON.stringify(item.turns).includes('Session reconnected.')), true);
 });
+
+for (const [selected, expected] of [['en-US', 'en-US'], ['hi-IN', 'hi-IN'], ['cmn-CN', 'zh-CN']]) {
+    test(`Gemini Live forwards ${selected} as a canonical transcription hint`, async t => {
+        const f = geminiFixture();
+        t.after(() => f.close());
+        const result = await f.call('initialize-gemini', '', 'meeting', selected, 'byok');
+        assert.equal(result.success, true);
+        assert.deepEqual(Array.from(f.connections[0].config.inputAudioTranscription.languageCodes), [expected]);
+    });
+}

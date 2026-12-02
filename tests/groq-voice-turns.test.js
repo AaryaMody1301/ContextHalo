@@ -181,3 +181,33 @@ test('closing or restarting capture invalidates pending Groq audio', async t => 
     assert.equal(chats.length, 0);
     assert.equal(f.api.getCurrentSessionData().history.length, 0);
 });
+
+test('Groq voice preserves Retry-After across utterances and session restarts', async t => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const { fixture: f, uploads } = voiceFixture({ transcribe: async () => new Response('private-provider-body', { status: 429, headers: { 'retry-after': '120' } }) });
+    t.after(() => f.close());
+    await f.start('groq');
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads.length, 1);
+    const failure = f.events.find(([channel, data]) => channel === 'provider-request-error' && data.operation === 'transcription')?.[1];
+    assert.equal(failure?.retryAt, now + 120000);
+    assert.equal(failure?.httpStatus, 429);
+    assert.doesNotMatch(JSON.stringify(f.events), /private-provider-body/);
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads.length, 1, 'new utterances must wait for the provider cooldown');
+    await f.close(); await f.start('groq');
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads.length, 1, 'restarting with the same key/model must not bypass Retry-After');
+    now += 120001;
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads.length, 2, 'voice resumes after the cooldown expires');
+});
+
+test('Groq Mandarin transcription sends the documented ISO-639-1 language code', async t => {
+    const { fixture: f, uploads } = voiceFixture({ preferences: { selectedLanguage: 'cmn-CN' } });
+    t.after(() => f.close());
+    await f.start('groq');
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads[0].body.get('language'), 'zh');
+});

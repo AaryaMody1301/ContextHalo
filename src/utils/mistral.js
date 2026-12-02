@@ -10,26 +10,40 @@ const RATE_LIMIT_HEADERS = { requestsPerMinute: 'x-ratelimit-limit-req-minute', 
     tokensPerMinute: 'x-ratelimit-limit-tokens-minute', remainingTokensPerMinute: 'x-ratelimit-remaining-tokens-minute' };
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const BILLING_MESSAGES = Object.freeze({
-    2300: 'The organization reached its monthly spending limit. Check the limit and reset date in Mistral Admin.',
+    2300: 'The monthly overage spending cap was reached. Ask an admin to raise the cap or wait until next month.',
     2301: 'The workspace reached its monthly spending limit. Check the workspace limit and reset date in Mistral Admin.',
     2302: 'Mistral reported a payment failure. Ask the organization administrator to review the billing status.',
     2303: 'The API budget is exhausted. Check available API usage for this workspace in Mistral Admin.',
     2304: 'The Vibe budget is exhausted. For third-party apps, use a Studio API key with available API usage.',
     2308: 'The API wallet has no remaining credits. Check the workspace balance in Mistral Admin.',
+    2309: 'The organization spending limit was reached. Wait for it to reset or ask an admin to raise it.',
+    2310: 'The workspace spending limit was reached. Wait for it to reset or ask an admin to raise it.',
+    2311: 'The user group spending limit was reached. Wait for it to reset or ask an admin to raise it.',
+    2312: 'The user spending limit was reached. Wait for it to reset or ask an admin to raise it.',
+    2313: 'The API key spending limit was reached. Wait for it to reset or ask an admin to raise it.',
+    2314: 'Your plan includes no API usage. Enable pay-as-you-go with a positive credit balance, or choose a paid plan that includes API usage.',
 });
-const SAFE_ERROR_CODES = new Set(['1300', 'rate_limit_exceeded', 'quota_exceeded', 'insufficient_quota', ...Object.keys(BILLING_MESSAGES)]);
-const SAFE_ERROR_TYPES = new Set(['rate_limited', 'rate_limit_error', 'invalid_request_error', 'authentication_error', 'server_error']);
+const ACCOUNT_MESSAGES = Object.freeze({
+    2305: 'The Mistral organization is inactive. Contact Mistral support to restore access.',
+    2306: 'API access is pending activation. Contact Mistral support about the organization activation.',
+    2307: 'Organization access is on billing hold. Contact Mistral support to resolve the hold.',
+});
+const SAFE_ERROR_CODES = new Set(['1300', '1500', '3505', '3801', 'rate_limit_exceeded', 'quota_exceeded', 'insufficient_quota', ...Object.keys(BILLING_MESSAGES), ...Object.keys(ACCOUNT_MESSAGES)]);
+const SAFE_ERROR_TYPES = new Set(['rate_limited', 'rate_limit_error', 'invalid_request_error', 'invalid_model', 'backend_out_of_capacity', 'authentication_error', 'server_error']);
 let nextRequestAt = 0;
 
 function classifyMistralFailure(error, operation, model = MISTRAL_MODEL) {
     const httpStatus = Number(error?.status) || null;
+    const outOfCapacity = ['3505', '3801'].includes(error?.providerCode) && [429, 503].includes(httpStatus);
     const cancelled = error?.name === 'AbortError' && !/timeout|timed out/i.test(error.message || '');
-    const category = cancelled ? 'cancelled' : httpStatus === 401 || httpStatus === 403 ? 'authentication'
-        : httpStatus === 402 ? 'billing' : httpStatus === 429 ? 'rate-or-quota' : httpStatus === 400 ? 'invalid-configuration'
+    const category = cancelled ? 'cancelled' : httpStatus === 401 ? 'authentication' : httpStatus === 403 ? 'permission'
+        : httpStatus === 402 ? 'billing' : outOfCapacity ? 'service-unavailable' : httpStatus === 429 ? 'rate-or-quota' : httpStatus === 400 ? (error?.providerCode === '1500' ? 'model-unavailable' : 'invalid-configuration')
         : httpStatus === 404 ? 'model-unavailable' : error?.completionFailure ? 'generation-failed' : 'request-failed';
     const messages = {
         cancelled: 'Request cancelled.',
         authentication: 'Mistral rejected the credential or project permissions. Check your Mistral API key in provider settings.',
+        permission: ACCOUNT_MESSAGES[error?.providerCode] || 'Mistral denied access. Check the selected model, organization activation and workspace permissions in Mistral Admin.',
+        'service-unavailable': 'The selected Mistral model is temporarily out of capacity. Retry after the cooldown, or explicitly choose another model.',
         billing: Object.hasOwn(BILLING_MESSAGES, error?.providerCode) ? BILLING_MESSAGES[error.providerCode]
             : 'Mistral declined this request for billing. Check your organization’s API access and available workspace usage in Mistral Admin.',
         'rate-or-quota': 'Mistral rejected this request under an organization rate or usage limit. Check this model\'s limits and included monthly usage in Mistral Admin. A 429 alone does not identify the limit. If a small request still fails with unused allowance and positive limits, contact Mistral support.',
