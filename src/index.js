@@ -38,6 +38,7 @@ const { listProviderModels, clearProviderModelCache } = require('./utils/provide
 const { createPortableUpdateController } = require('./utils/updateMain');
 
 const { createDataDeletionController } = require('./utils/dataDeletionMain');
+const { createApplicationCloseController } = require('./utils/applicationClose');
 
 const geminiSessionRef = { current: null };
 const updateController = createPortableUpdateController({ app, smokeMode: WINDOWS_SMOKE_MODE, isOffline: isOfflineMode });
@@ -58,8 +59,9 @@ const dataDeletion = createDataDeletionController({
             await Promise.all([browserSession.clearStorageData(), browserSession.clearCache()]);
         }
     },
-    quit: () => setImmediate(() => app.quit()),
+    quit: () => setImmediate(() => closeController.approveQuit()),
 });
+const closeController = createApplicationCloseController({ app, getWindow: () => mainWindow, blocksQuit: () => dataDeletion.blocksQuit() });
 
 async function emergencyErase() {
     if (!mainWindow || mainWindow.isDestroyed() || dataDeletion.isErasing()) return;
@@ -73,7 +75,7 @@ async function emergencyErase() {
 
 function createMainWindow() {
     mainWindow = createWindow(sendToRenderer, { emergencyErase, isErasing: dataDeletion.isErasing });
-    mainWindow.on('close', event => { if (dataDeletion.blocksQuit()) event.preventDefault(); });
+    mainWindow.on('close', event => closeController.request(event));
     setupContextCaptureMain(mainWindow, ipcMain, dataDeletion.isErasing);
     setupPhase4Main(mainWindow, ipcMain, dataDeletion.isErasing);
     if (WINDOWS_SMOKE_MODE) require('../scripts/renderer-behavior-smoke').installWindowsSmokeCheck(mainWindow);
@@ -157,7 +159,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 
 app.on('before-quit', event => {
-    if (dataDeletion.blocksQuit()) { event.preventDefault(); return; }
+    if (!closeController.request(event)) return;
     reliabilityAcceptance?.stop('before-quit');
     abortProviderSession('Application is closing');
     require('./utils/localai').closeLocalSession();
@@ -171,7 +173,7 @@ function setupStorageIpcHandlers() {
         try { return await handler(...args); } catch (error) { console.warn(`${channel} failed`, { code: error.code || 'STORAGE_FAILURE' }); return { success: false, error: error.message, code: error.code || 'STORAGE_FAILURE' }; }
     });
 
-    handle('storage:get-config', () => ({ success: true, data: storage.getConfig() }));
+    handle('storage:get-config', () => ({ success: true, data: storage.getConfig(true) }));
     handle('storage:update-config', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid config key');
         saved(storage.updateConfig(key, value)); return { success: true };
@@ -197,13 +199,13 @@ function setupStorageIpcHandlers() {
         saved(await storage.setMistralApiKey(mistralApiKey)); return { success: true };
     });
 
-    handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences() }));
+    handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences(true) }));
     handle('storage:update-preference', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid preference key');
         if (key === 'localOffline' && typeof value !== 'boolean') throw new Error('Choose whether to enable Offline.');
         if (key === 'localBackend' && !['auto', 'cpu'].includes(value)) throw new Error('Choose a Local AI runner.');
         const networkSetting = key === 'providerMode' || key === 'localOffline';
-        const nextOffline = networkSetting && offlineSelected({ ...storage.getPreferences(), [key]: value });
+        const nextOffline = networkSetting && offlineSelected({ ...storage.getPreferences(true), [key]: value });
         const changesNetwork = networkSetting && nextOffline !== isOfflineMode();
         if (changesNetwork && isProviderBusy()) throw new Error('End the current session before changing Offline.');
         saved(storage.updatePreference(key, value));
@@ -266,7 +268,7 @@ function setupGeneralIpcHandlers() {
 
     ipcMain.handle('quit-application', event => {
         if (!isTrustedEvent(event)) return { success: false, error: 'Untrusted renderer' };
-        app.quit(); return { success: true };
+        return closeController.approveQuit();
     });
 
     ipcMain.handle('open-external', async (event, rawUrl) => {

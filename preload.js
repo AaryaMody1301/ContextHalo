@@ -66,6 +66,8 @@ const allowedChannels = {
         'provider-state',
         'search-state',
         'provider-request-error',
+        'voice-state',
+        'window-close-requested',
         'new-response',
         'update-response',
         'session-initializing',

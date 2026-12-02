@@ -4,14 +4,14 @@ This follow-up implements confirmed defects reviewed at `ab84cab2ec708397469e81c
 
 | Area | Result |
 | --- | --- |
-| Settings and credentials | Failed reads no longer cause migrations or updates to replace existing files with defaults. Unavailable Windows credential encryption leaves the UI able to start and keeps key writes blocked. |
+| Settings and credentials | Failed reads no longer cause migrations or edits to replace existing files with defaults. Context editing waits for hydration. Unavailable or failing Windows credential encryption leaves startup recoverable and preserves existing keys. |
 | Windows Local AI | The Xet fallback uses the existing checksum-verified installer for the model and projector. Corrupt downloads are rejected. |
 | Mixed audio | Pairing waits are bounded by time, so a missing input cannot age out every available input frame. Stale source and session frames remain rejected. |
 | Markers | Markers attach to the newest completed or interim speech by timestamp. |
-| History saves | Failed answer/screen snapshots remain in memory for retry during session flush. Continued failures block a clean end/new-session path. Deletion cancels pending retry snapshots. |
+| History saves | Failed answer/screen snapshots remain in memory for retry during session flush. Continued failures block a clean end/new-session path. Confirmed deletion cancels pending retry snapshots; cancelled deletion retains them. Native close/quit requests use the renderer save/confirmation path before allowing the window to close. |
 | Local screenshots | Successful analyses are saved in screen history with the selected model. |
 | Typed Gemini | Recent in-memory speech is used before the saved transcript fallback. |
-| Groq transcription | Structured errors and Retry-After survive utterance boundaries. Cooldowns apply to the same credential/model across a restart. Mandarin uses `zh`. Audio received during a transcription cooldown is ignored; repeat the question after the cooldown. |
+| Groq transcription | Structured errors and Retry-After survive utterance boundaries. Independent cooldowns apply to each actual credential/model across restarts. Session-scoped voice status displays the resume time without blocking typed or screen requests. Mandarin uses `zh`. Audio received during a transcription cooldown is ignored; repeat the question after the cooldown. |
 | Gemini language | Speech Language supplies canonical BCP-47 transcription hints. It does not enforce the output language. |
 | Mistral errors | Billing/spending limits, activation/hold states, invalid model and backend-capacity codes receive distinct sanitized recovery advice. Permanent denials do not retry. Models remain explicitly selected. |
 | Validation | Undefined-variable linting runs alongside syntax checks. CI installs the locked lint dependencies before source validation. |

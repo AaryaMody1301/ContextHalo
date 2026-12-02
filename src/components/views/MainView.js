@@ -1179,7 +1179,7 @@ export class MainView extends LitElement {
     }
 
     renderPreparation() {
-        const { sessionPack: pack, cloudContext, cloudConsentSaving, captureState, captureSources, captureSourceUnavailable, error } = getContextState();
+        const { loaded: contextLoaded, sessionPack: pack, cloudContext, cloudConsentSaving, captureState, captureSources, captureSourceUnavailable, error } = getContextState();
         const captureKey = selectionKey(captureState);
         const { responseMode } = getRealtimeState();
         const sharingLocked = this.sessionActive || this.isInitializing || this._configurationLoading || cloudConsentSaving;
@@ -1199,11 +1199,11 @@ export class MainView extends LitElement {
             <p id="capture-source-status" class="form-hint" role="status" ?hidden=${!captureSourceUnavailable}>${captureSourceUnavailable
                 ? 'Reconnect or reopen the saved source and refresh, or choose another screen or window.' : ''}</p>
             <div class="preparation-actions"><button type="button" @click=${() => this._contextAction(refreshCaptureSources)}>Refresh screens and windows</button></div>
-            <label for="contextTitle">Session title</label><input id="contextTitle" maxlength="160" .value=${pack.title} @input=${event => setPackField('title', event.target.value)} />
-            <label for="contextGoal">Goal</label><input id="contextGoal" maxlength="1600" .value=${pack.goal} @input=${event => setPackField('goal', event.target.value)} />
-            <label for="contextNotes">Context notes</label><textarea id="contextNotes" maxlength="6000" .value=${pack.notes} @input=${event => setPackField('notes', event.target.value)}></textarea>
-            <div class="preparation-actions"><button type="button" @click=${() => this._contextAction(captureClipboardText)}>Add clipboard text</button>
-                <button type="button" ?disabled=${!pack.clipboardText} @click=${() => this._contextAction(clearClipboardContext)}>Clear clipboard context</button>
+            <label for="contextTitle">Session title</label><input id="contextTitle" maxlength="160" ?disabled=${!contextLoaded} .value=${pack.title} @input=${event => setPackField('title', event.target.value)} />
+            <label for="contextGoal">Goal</label><input id="contextGoal" maxlength="1600" ?disabled=${!contextLoaded} .value=${pack.goal} @input=${event => setPackField('goal', event.target.value)} />
+            <label for="contextNotes">Context notes</label><textarea id="contextNotes" maxlength="6000" ?disabled=${!contextLoaded} .value=${pack.notes} @input=${event => setPackField('notes', event.target.value)}></textarea>
+            <div class="preparation-actions"><button type="button" ?disabled=${!contextLoaded} @click=${() => this._contextAction(captureClipboardText)}>Add clipboard text</button>
+                <button type="button" ?disabled=${!contextLoaded || !pack.clipboardText} @click=${() => this._contextAction(clearClipboardContext)}>Clear clipboard context</button>
                 <span>${pack.clipboardText ? `${pack.clipboardText.length} characters saved` : 'No clipboard text saved'}</span></div>
             <fieldset class="cloud-context" ?disabled=${sharingLocked}>
                 <legend>Cloud context sharing</legend>

@@ -22,7 +22,8 @@
             async getConfig() {
                 await persistenceQueue;
                 const result = await ipcRenderer.invoke('storage:get-config');
-                return result.success ? result.data : {};
+                if (!result?.success) throw new Error('Configuration could not be loaded. Retry before editing.');
+                return result.data;
             },
             async updateConfig(key, value) { return persistStorage('storage:update-config', key, value); },
             async getCredentialStatus() {
@@ -83,7 +84,7 @@
             },
             async clearLocalData(scope) {
                 const result = await persistStorage('storage:clear-data', scope);
-                if (scope !== 'downloads') pendingSessions.clear();
+                if (!result.cancelled && scope !== 'downloads') pendingSessions.clear();
                 return result;
             },
         };

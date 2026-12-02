@@ -1321,7 +1321,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
                 const mode = local ? 'local' : ['groq', 'mistral'].includes(args[3]) ? args[3] : 'byok';
                 const options = args[local ? 5 : 4];
                 require('./windowsRuntimeMain').prepareWindowsProvider(mode, options?.uiEpoch);
-                require('./runtimeHardeningMain').prepareRuntimeProvider(mode);
+                require('./runtimeHardeningMain').prepareRuntimeProvider(mode, options?.uiEpoch);
             }
             const generation = liveGeneration;
             try {

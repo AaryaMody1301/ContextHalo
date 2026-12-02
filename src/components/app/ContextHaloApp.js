@@ -35,6 +35,7 @@ export class ContextHaloApp extends LitElement {
         providerMode: { state: true },
         providerError: { state: true },
         requestError: { state: true },
+        voiceError: { state: true },
         shortcut: { state: true },
         visibilityShortcut: { state: true },
         shortcutWarning: { state: true },
@@ -97,6 +98,7 @@ export class ContextHaloApp extends LitElement {
         this._captureRestartPromise = null;
         this._captureSourceRevision = 0;
         this.startError = '';
+        this.voiceError = null;
         this.selectedProfile = 'interview';
         this.selectedLanguage = 'en-US';
         this.selectedScreenshotInterval = '5';
@@ -180,6 +182,8 @@ export class ContextHaloApp extends LitElement {
         listen('provider-state', (_, state) => this.setProviderState(state));
         listen('search-state', (_, state) => { this.searchState = state; });
         listen('provider-request-error', (_, failure, metadata) => this.handleRequestError(failure, metadata));
+        listen('voice-state', (_, state) => this.setVoiceState(state));
+        listen('window-close-requested', () => this.handleClose());
         listen('shortcut', (_, shortcut) => contextHalo.handleShortcut(shortcut));
         listen('click-through-toggled', (_, isEnabled) => {
             this._isClickThrough = isEnabled;
@@ -315,9 +319,19 @@ export class ContextHaloApp extends LitElement {
 
     _scheduleRecoveryRefresh() {
         clearTimeout(this._recoveryTimer);
-        const retryAt = Math.max(this.providerError?.retryAt || 0, this.requestError?.retryAt || 0);
-        if (retryAt > Date.now()) this._recoveryTimer = setTimeout(() => this.requestUpdate(), Math.min(2147483647, retryAt - Date.now() + 30));
+        const retries = [this.providerError?.retryAt, this.requestError?.retryAt, this.voiceError?.retryAt].filter(value => value > Date.now());
+        if (retries.length) this._recoveryTimer = setTimeout(() => {
+            if (this.voiceError?.retryAt && this.voiceError.retryAt <= Date.now()) this.voiceError = null;
+            this._scheduleRecoveryRefresh();
+        }, Math.min(2147483647, Math.min(...retries) - Date.now() + 30));
         this.requestUpdate();
+    }
+
+    setVoiceState(data) {
+        if (data?.provider !== 'groq' || this.providerMode !== 'groq' || data.uiEpoch !== this._uiSessionEpoch
+            || (!this.sessionActive && !this.isInitializing) || !['paused', 'ready'].includes(data.state)) return;
+        this.voiceError = data.state === 'paused' ? data.error || null : null;
+        this._scheduleRecoveryRefresh();
     }
 
     refreshShortcuts(bindings = {}, conflicts = {}) {
@@ -450,6 +464,12 @@ export class ContextHaloApp extends LitElement {
         if (this.sessionActive) return this.confirmEndSession();
         if (this.isInitializing || this.currentView === 'assistant') return this.endSession();
         if (this._unsavedSession && !(await this.retrySave()).success) return;
+        try { await contextHalo.storage.flushPendingSessions?.(); }
+        catch {
+            this._unsavedSession = true;
+            this.startError = 'Unsaved session history is retained in memory. Retry saving before closing.';
+            return;
+        }
         await window.electronAPI.invoke('quit-application');
     }
 
@@ -473,6 +493,7 @@ export class ContextHaloApp extends LitElement {
         this.closeSessionDetails();
         this.shadowRoot?.querySelector('.phase4-overlay')?.close();
         this._uiSessionEpoch += 1;
+        this.voiceError = null;
         this._requestOwners = {};
         this._requestErrors = {};
         this.requestError = null;
@@ -554,6 +575,7 @@ export class ContextHaloApp extends LitElement {
 
     async _prepareSession(epoch, options) {
         this.startError = '';
+        this.voiceError = null;
         this.providerError = null;
         this.providerState = 'disconnected';
         this._localRuntime = null;
@@ -1024,7 +1046,7 @@ export class ContextHaloApp extends LitElement {
                 <span class="search-state" title="Search availability can differ between Live audio and text/screen requests. Open Session details for each path.">
                     ${this.searchState.liveEffective && !this.searchState.httpEffective ? 'Search: Live only' : this.searchState.httpEffective && !this.searchState.liveEffective ? 'Search: text/screen only' : this.searchState.status === 'pending' ? 'Search pending' : this.searchState.status === 'not-supported' ? 'Search unavailable' : this.searchState.liveEffective ? 'Search on' : this.searchState.requested ? 'Search off (session)' : 'Search off'}
                 </span>
-                <button type="button" aria-haspopup="dialog" @click=${() => this.openSessionDetails()}>${this.providerError || this.requestError || this.captureState.warning || !this.captureState.screen ? 'Resolve issue' : 'Session details'}</button>
+                <button type="button" aria-haspopup="dialog" @click=${() => this.openSessionDetails()}>${this.providerError || this.requestError || this.voiceError || this.captureState.warning || !this.captureState.screen ? 'Resolve issue' : 'Session details'}</button>
             </div>
         `;
     }
@@ -1035,6 +1057,8 @@ export class ContextHaloApp extends LitElement {
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
         if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen) return this._captureStatus();
         if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
+        if (this.voiceError) return this.voiceError.retryAt > Date.now()
+            ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
         return `${this._providerStatus()} · ${this.providerMode === 'mistral' ? 'audio off'
             : this.captureState.audioReady ? 'audio active' : 'audio stopped'}`;
     }
@@ -1093,6 +1117,9 @@ export class ContextHaloApp extends LitElement {
                 <p role="status">${this._providerStatus()}</p>
                 <p role="status">${this._captureStatus()}</p>
                 ${this.captureState.warning ? html`<p>${this.captureState.warning}</p>` : ''}
+                ${this.voiceError ? html`<h3>Voice transcription</h3>
+                    <p role="status">${this.voiceError.message}</p>
+                    <p>${this.voiceError.retryAt > Date.now() ? `Voice resumes after ${new Date(this.voiceError.retryAt).toLocaleTimeString()}. Repeat your question then.` : 'Repeat your question or review the speech provider settings.'} Typed questions and screenshots remain available.</p>` : ''}
                 ${this.sessionActive ? html`<div class="session-actions" role="group" aria-label="Capture recovery">
                     <button type="button" aria-disabled=${this.isInitializing ? 'true' : 'false'} @click=${this.restartCapture}>Restart capture</button>
                     <button type="button" @click=${() => this.openSessionSetting('capture')}>Choose capture source</button>

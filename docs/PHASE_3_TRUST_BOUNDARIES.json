@@ -139,7 +139,9 @@
       "local-ai-download-progress",
       "groq-rate-limit",
       "live-transcript",
-      "capture-source-invalidated"
+      "capture-source-invalidated",
+      "voice-state",
+      "window-close-requested"
     ],
     "boundary": "preload exposes subscription wrappers only and strips the Electron event object before renderer callbacks"
   },

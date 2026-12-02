@@ -5,8 +5,9 @@ const { runSessionRequest, assertCurrentRequest, getRequestSignal, cancelSession
 const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
 let runtimeProviderMode = 'byok';
+let runtimeUiEpoch;
 let groqVoiceScope = '';
-let groqVoiceCooldown = null;
+const groqVoiceCooldowns = new Map();
 let originalIpcHandle = null;
 const registeredHandlers = new Map();
 
@@ -20,6 +21,19 @@ const GROQ_VAD = {
 };
 
 let groqVadState = createGroqVadState();
+
+function voiceCooldown(scope = groqVoiceScope) {
+    for (const [key, failure] of groqVoiceCooldowns) {
+        if (!(failure.retryAt > Date.now())) groqVoiceCooldowns.delete(key);
+    }
+    return groqVoiceCooldowns.get(scope);
+}
+
+function publishVoiceState(error) {
+    const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed());
+    window?.webContents.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch,
+        state: error ? 'paused' : 'ready', error: error || null });
+}
 
 function createGroqVadState() {
     return {
@@ -85,6 +99,12 @@ function pcmToWavBuffer(pcm, sampleRate = 24000) {
 async function transcribeGroqUtterance(pcm, sampleRate) {
     const apiKey = storage.getGroqApiKey();
     if (!apiKey) throw new Error('No Groq API key configured');
+    const model = storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo';
+    const scope = `${apiKey}\0${model}`;
+    assertCurrentRequest();
+    groqVoiceScope = scope;
+    const cooling = voiceCooldown(scope);
+    if (cooling) throw Object.assign(new Error(cooling.message), { failure: cooling });
 
     const preferences = storage.getPreferences();
     const selectedLanguage = String(preferences.selectedLanguage || 'en-US').split('-')[0].toLowerCase();
@@ -92,7 +112,7 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
 
     const result = await (async () => {
         const form = new FormData();
-        form.append('model', storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo');
+        form.append('model', model);
         form.append('response_format', 'verbose_json');
         form.append('temperature', '0');
         form.append('file', new Blob([pcmToWavBuffer(pcm, sampleRate)], { type: 'audio/wav' }), 'utterance.wav');
@@ -117,9 +137,10 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
 
     assertCurrentRequest();
     if (!result?.success) {
-        if (result.failure?.retryAt > Date.now()) groqVoiceCooldown = { scope: groqVoiceScope, failure: result.failure };
+        if (result.failure?.retryAt > Date.now()) groqVoiceCooldowns.set(scope, result.failure);
         throw Object.assign(new Error(result?.error || 'Groq transcription failed'), { failure: result.failure });
     }
+    publishVoiceState(null);
     return result.text || '';
 }
 
@@ -141,7 +162,8 @@ function queueGroqUtterance(event, state) {
             // Keep transcripts and provider-returned error bodies out of diagnostics.
             const windows = BrowserWindow.getAllWindows();
             if (windows.length > 0 && !windows[0].isDestroyed()) {
-                if (error.failure) windows[0].webContents.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId });
+                if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
+                if (error.failure) windows[0].webContents.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
                 windows[0].webContents.send('update-status', 'Groq voice error: ' + error.message);
             }
         })
@@ -204,9 +226,12 @@ function processGroqVadFrame(event, pcm, sampleRate) {
 }
 
 function processGroqVadChunk(event, data, mimeType) {
-    if (groqVoiceCooldown?.scope === groqVoiceScope && groqVoiceCooldown.failure.retryAt > Date.now()) {
-        return { success: true, ignored: true, retryAt: groqVoiceCooldown.failure.retryAt };
+    const wasCooling = groqVoiceCooldowns.has(groqVoiceScope);
+    const cooling = voiceCooldown();
+    if (cooling) {
+        return { success: true, ignored: true, retryAt: cooling.retryAt };
     }
+    if (wasCooling) publishVoiceState(null);
     if (!data) return { success: true };
     const pcm = Buffer.from(data, 'base64');
     if (pcm.length % 2) return { success: false, error: 'Invalid PCM audio' };
@@ -262,10 +287,12 @@ function wrapIpcHandler(channel, handler) {
     return handler;
 }
 
-function prepareRuntimeProvider(mode) {
+function prepareRuntimeProvider(mode, uiEpoch) {
     runtimeProviderMode = mode;
+    runtimeUiEpoch = uiEpoch;
     if (mode === 'groq') groqVoiceScope = `${storage.getGroqApiKey()}\0${storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo'}`;
     resetGroqVad();
+    if (mode === 'groq') publishVoiceState(voiceCooldown());
 }
 
 function installIpcHandlerHardening() {

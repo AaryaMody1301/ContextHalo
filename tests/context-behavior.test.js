@@ -270,3 +270,56 @@ test('a flush waiting on answer retries cannot save a replacement session', asyn
         assert.equal(writes.length, 0);
     } finally { dispose(); }
 });
+
+test('failed session-pack hydration cannot turn an empty fallback into a saved pack', async () => {
+    let fail = true;
+    const writes = [];
+    const f = rendererModule('src/utils/contextCaptureRenderer.js', ['loadContextState', 'saveSessionPack', 'setPackField', 'getContextState'], {
+        getPreferences: async () => { if (fail) throw Error('Preferences temporarily unavailable'); return { sessionPack: { title: 'Real saved title' } }; },
+        updatePreference: async (_key, data) => { writes.push(data); return { success: true }; },
+    });
+    await assert.rejects(f.api.loadContextState(), /temporarily unavailable/);
+    await assert.rejects(f.api.saveSessionPack(), /temporarily unavailable/);
+    assert.equal(writes.length, 0);
+    fail = false;
+    await f.api.saveSessionPack();
+    assert.equal(writes.length, 0, 'starting without edits must not rewrite the pack');
+    f.api.setPackField('goal', 'New goal');
+    await f.api.saveSessionPack();
+    assert.equal(writes[0].title, 'Real saved title');
+    assert.equal(writes[0].goal, 'New goal');
+});
+
+test('saving a pack awaits hydration and does not write the initial empty state', async () => {
+    const preferences = Promise.withResolvers();
+    const writes = [];
+    const f = rendererModule('src/utils/contextCaptureRenderer.js', ['loadContextState', 'saveSessionPack', 'getContextState'], {
+        getPreferences: () => preferences.promise,
+        updatePreference: async (_key, data) => { writes.push(data); return { success: true }; },
+    });
+    const loading = f.api.loadContextState();
+    const saving = f.api.saveSessionPack();
+    await new Promise(resolve => setImmediate(resolve));
+    const earlyWrites = writes.length;
+    preferences.resolve({ sessionPack: { title: 'Saved context' } });
+    await Promise.all([loading, saving]);
+    assert.equal(earlyWrites, 0);
+    assert.equal(writes.length, 0);
+    assert.equal(f.api.getContextState().sessionPack.title, 'Saved context');
+});
+
+for (const lateFinal of [true, false]) {
+    test(`a late ${lateFinal ? 'final' : 'interim'} cannot displace newer speech for a marker`, async () => {
+        const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'addMarker', 'getRealtimeState'], {
+            saveSession: async () => ({ success: true }), getSession: async () => ({}),
+        });
+        const dispose = f.api.initRealtimeContext();
+        try {
+            f.ipc.emit('save-session-context', null, { sessionId: 'one' });
+            f.ipc.emit('live-transcript', null, { sessionId: 'one', provider: 'gemini', text: 'Newest statement', timestamp: 200, final: false });
+            f.ipc.emit('live-transcript', null, { sessionId: 'one', provider: 'gemini', text: 'Older statement', timestamp: 100, final: lateFinal });
+            await f.api.addMarker('decision');
+            assert.equal(f.api.getRealtimeState().markers.at(-1).transcript, 'Newest statement');
+        } finally { dispose(); }
+    });
+}

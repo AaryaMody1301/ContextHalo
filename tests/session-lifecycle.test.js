@@ -177,3 +177,28 @@ test('a failed Home capture choice restores the displayed saved selection', asyn
     await home._changeCaptureSource(select);
     assert.equal(select.value, 'active-display');
 });
+
+test('session-scoped voice status reaches the renderer without blocking typed or screen requests', async () => {
+    const f = appFixture({ mode: 'groq' });
+    await f.app.handleStart();
+    const listeners = new Map();
+    f.context.window.electronAPI.on = (channel, handler) => { listeners.set(channel, handler); };
+    f.app.connectedCallback();
+    try {
+        const receiver = listeners.get('voice-state');
+        assert.equal(typeof receiver, 'function');
+        const error = { operation: 'transcription', model: 'whisper-large-v3-turbo', message: 'Groq voice reached a rate limit', retryAt: Date.now() + 120000 };
+        receiver(null, { provider: 'groq', uiEpoch: f.app._uiSessionEpoch, state: 'paused', error });
+        assert.equal(f.app.voiceError.retryAt, error.retryAt);
+        assert.match(f.app.sessionStatusSummary(), /voice.*paused/i);
+        assert.match(f.app.renderSessionDetails(), /Voice transcription/);
+        assert.equal(f.app.requestError, null);
+        assert.equal(f.app.providerError, null);
+        receiver(null, { provider: 'groq', uiEpoch: f.app._uiSessionEpoch - 1, state: 'ready' });
+        assert.ok(f.app.voiceError);
+        receiver(null, { provider: 'mistral', uiEpoch: f.app._uiSessionEpoch, state: 'ready' });
+        assert.ok(f.app.voiceError);
+        receiver(null, { provider: 'groq', uiEpoch: f.app._uiSessionEpoch, state: 'ready' });
+        assert.equal(f.app.voiceError, null);
+    } finally { await f.app.endSession(); f.app.disconnectedCallback(); }
+});

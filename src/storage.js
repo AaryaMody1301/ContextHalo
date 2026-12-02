@@ -287,14 +287,26 @@ async function initializeCredentialStorage() {
         credentialCache = decoded.credentials;
         credentialStorageReady = true;
         credentialStorageLocked = false;
-        if (decoded.shouldReEncrypt && !await writeCredentialsFileAsync(decoded.credentials, safeStorage)) {
-            console.warn('Windows credential key rotation could not be persisted; the decrypted keys remain available for this session.');
+        if (decoded.shouldReEncrypt) {
+            try {
+                if (!await writeCredentialsFileAsync(decoded.credentials, safeStorage)) throw new Error('Could not save key rotation');
+            } catch {
+                console.warn('Windows credential key rotation could not be persisted; the decrypted keys remain available for this session.');
+            }
         }
         return true;
     }
 
     const normalized = normalizeCredentials({ ...DEFAULT_CREDENTIALS, ...rawCredentials });
-    return writeCredentialsFileAsync(normalized, safeStorage);
+    try {
+        return await writeCredentialsFileAsync(normalized, safeStorage);
+    } catch {
+        credentialCache = { ...DEFAULT_CREDENTIALS };
+        credentialStorageReady = false;
+        credentialStorageLocked = true;
+        console.warn('Windows credential encryption could not complete; existing keys were left unchanged.');
+        return false;
+    }
 }
 
 function normalizeFontSize(value) {
@@ -420,7 +432,7 @@ function migrateProviderHistoryFiles(now = Date.now()) {
     }
 }
 
-function getConfig() { return migrateConfig(readJsonFile(getConfigPath(), {})); }
+function getConfig(strict = false) { return migrateConfig(readJsonFile(getConfigPath(), {}, strict)); }
 function setConfig(config) { return writeJsonFile(getConfigPath(), migrateConfig({ ...readJsonFile(getConfigPath(), {}, true), ...config })); }
 function updateConfig(key, value) {
     if (key === 'mistralModel' && !MISTRAL_MODELS.some(model => model.id === value)) throw new Error('Choose a supported Mistral model.');
@@ -445,7 +457,7 @@ function getGroqApiKey() { return credentialCache.groqApiKey || ''; }
 function setGroqApiKey(groqApiKey) { return setCredentials({ groqApiKey }); }
 function getMistralApiKey() { return credentialCache.mistralApiKey || ''; }
 function setMistralApiKey(mistralApiKey) { return setCredentials({ mistralApiKey }); }
-function getPreferences() { return migratePreferences(readJsonFile(getPreferencesPath(), {})); }
+function getPreferences(strict = false) { return migratePreferences(readJsonFile(getPreferencesPath(), {}, strict)); }
 function setPreferences(preferences) { return writeJsonFile(getPreferencesPath(), migratePreferences({ ...readJsonFile(getPreferencesPath(), {}, true), ...preferences })); }
 function updatePreference(key, value) { return setPreferences({ [key]: value }); }
 function getKeybinds() { return readJsonFile(getKeybindsPath(), DEFAULT_KEYBINDS); }

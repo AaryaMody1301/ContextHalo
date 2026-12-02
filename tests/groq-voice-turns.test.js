@@ -211,3 +211,33 @@ test('Groq Mandarin transcription sends the documented ISO-639-1 language code',
     await audio(f, 1, true); await audio(f, 1.7, false); await settle();
     assert.equal(uploads[0].body.get('language'), 'zh');
 });
+
+test('Groq retains independent transcription cooldowns across A to B to A model changes', async t => {
+    const { fixture: f, uploads } = voiceFixture({ transcribe: async () => new Response('', { status: 429, headers: { 'retry-after': '120' } }) });
+    t.after(() => f.close());
+    for (const [model, expectedUploads] of [['whisper-large-v3-turbo', 1], ['whisper-large-v3', 2], ['whisper-large-v3-turbo', 2]]) {
+        f.config.groqTranscriptionModel = model;
+        await f.start('groq', { uiEpoch: 17 });
+        await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+        assert.equal(uploads.length, expectedUploads, model);
+        const paused = f.events.filter(([channel, data]) => channel === 'voice-state' && data.error?.retryAt).at(-1)?.[1];
+        assert.equal(paused?.uiEpoch, 17);
+        assert.equal(paused?.error.model, model);
+        await f.close();
+    }
+});
+
+test('Groq binds a cooldown to the model actually uploaded rather than startup configuration', async t => {
+    const { fixture: f, uploads } = voiceFixture({ transcribe: async () => new Response('', { status: 429, headers: { 'retry-after': '120' } }) });
+    t.after(() => f.close());
+    f.config.groqTranscriptionModel = 'whisper-large-v3-turbo';
+    await f.start('groq', { uiEpoch: 17 });
+    f.config.groqTranscriptionModel = 'whisper-large-v3';
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads[0].body.get('model'), 'whisper-large-v3');
+    await f.close();
+    f.config.groqTranscriptionModel = 'whisper-large-v3-turbo';
+    await f.start('groq', { uiEpoch: 18 });
+    await audio(f, 1, true); await audio(f, 1.7, false); await settle();
+    assert.equal(uploads.length, 2, 'the unused startup model must not inherit the uploaded model cooldown');
+});

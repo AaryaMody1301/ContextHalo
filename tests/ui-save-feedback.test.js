@@ -197,3 +197,25 @@ for (const action of ['deleteSession', 'deleteAllSessions', 'clearLocalData']) {
         assert.equal(rows.has('123'), false);
     });
 }
+
+for (const scope of ['personal', 'all']) {
+    test(`cancelling ${scope} deletion preserves unsaved answer and screen retries`, async () => {
+        let fail = true;
+        const saved = [];
+        const f = rendererFixture({ invoke: (channel, id, data) => {
+            if (channel === 'storage:clear-data') return Promise.resolve({ success: true, cancelled: true });
+            if (channel !== 'storage:save-session') return;
+            if (fail) return Promise.resolve({ success: false, error: 'Disk unavailable' });
+            saved.push(data);
+            return Promise.resolve({ success: true });
+        } });
+        await assert.rejects(f.api.storage.saveSession('123', {
+            conversationHistory: [{ ai_response: 'Retained answer' }], screenAnalysisHistory: [{ response: 'Retained screen' }],
+        }), /Disk unavailable/);
+        assert.equal((await f.api.storage.clearLocalData(scope)).cancelled, true);
+        fail = false;
+        await f.api.storage.flushPendingSessions();
+        assert.equal(saved.at(-1)?.conversationHistory[0].ai_response, 'Retained answer');
+        assert.equal(saved.at(-1)?.screenAnalysisHistory[0].response, 'Retained screen');
+    });
+}

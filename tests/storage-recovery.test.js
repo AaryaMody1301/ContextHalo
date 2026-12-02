@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { loadMain } = require('./helpers/native-boundary');
 
-function fixture(t, { available = true } = {}) {
+function fixture(t, { available = true, encrypt = async value => Buffer.from(value), rotate = false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'halo-storage-recovery-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const failures = new Set();
@@ -18,8 +18,8 @@ function fixture(t, { available = true } = {}) {
         fs: boundaryFs, os: { platform: () => 'win32', homedir: () => root },
         electron: { app: { isPackaged: true }, safeStorage: {
             isAsyncEncryptionAvailable: async () => available,
-            encryptStringAsync: async value => Buffer.from(value),
-            decryptStringAsync: async value => ({ result: value.toString(), shouldReEncrypt: false }),
+            encryptStringAsync: encrypt,
+            decryptStringAsync: async value => ({ result: value.toString(), shouldReEncrypt: rotate }),
         } },
     }, { console: { log() {}, warn() {}, error() {} } });
     const directory = storage.getConfigDir();
@@ -76,3 +76,33 @@ test('first Windows launch can continue without encryption while key writes rema
     await assert.rejects(f.storage.setApiKey('synthetic-key'), /encryption is unavailable/i);
     assert.equal(fs.existsSync(f.file('credentials.json')), false);
 });
+
+test('encryption rejection during legacy migration leaves startup recoverable and the file untouched', async t => {
+    const f = fixture(t, { encrypt: async () => { throw Error('Encryption temporarily unavailable'); } });
+    const original = JSON.stringify({ apiKey: 'synthetic-legacy-key' });
+    fs.writeFileSync(f.file('credentials.json'), original);
+    f.storage.initializeStorage();
+    assert.equal(await f.storage.initializeCredentialStorage(), false);
+    assert.equal(fs.readFileSync(f.file('credentials.json'), 'utf8'), original);
+    await assert.rejects(f.storage.setApiKey('replacement'), /encryption is unavailable/i);
+    assert.equal(fs.readFileSync(f.file('credentials.json'), 'utf8'), original);
+});
+
+test('failed key rotation preserves readable credentials without aborting startup', async t => {
+    const f = fixture(t, { rotate: true, encrypt: async () => { throw Error('Encryption temporarily unavailable'); } });
+    const original = JSON.stringify({ format: 'windows-safe-storage-v1', encrypted: { apiKey: Buffer.from('synthetic-rotating-key').toString('base64') } });
+    fs.writeFileSync(f.file('credentials.json'), original);
+    f.storage.initializeStorage();
+    assert.equal(await f.storage.initializeCredentialStorage(), true);
+    assert.equal(f.storage.getApiKey(), 'synthetic-rotating-key');
+    assert.equal(fs.readFileSync(f.file('credentials.json'), 'utf8'), original);
+});
+
+for (const [name, getter] of [['preferences.json', 'getPreferences'], ['config.json', 'getConfig']]) {
+    test(`editable ${getter} consumers receive a read error instead of defaults`, t => {
+        const f = fixture(t);
+        f.storage.initializeStorage();
+        f.failures.add(name);
+        assert.throws(() => f.storage[getter](true), { code: 'STORAGE_UNREADABLE' });
+    });
+}

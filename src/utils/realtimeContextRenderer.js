@@ -116,9 +116,12 @@ function handleTranscript(_event, payload) {
     };
     if (entry.final) {
         transcriptEntries = mergeByTimestamp(transcriptEntries, [entry]);
-        interimTranscript = null;
+        if (!interimTranscript || entry.timestamp >= interimTranscript.timestamp) interimTranscript = null;
         schedulePersist();
-    } else { interimTranscript = entry; }
+    } else if ((!interimTranscript || entry.timestamp >= interimTranscript.timestamp)
+        && (!transcriptEntries.length || entry.timestamp >= transcriptEntries.at(-1).timestamp)) {
+        interimTranscript = entry;
+    }
     changed();
 }
 export async function addMarker(type) {

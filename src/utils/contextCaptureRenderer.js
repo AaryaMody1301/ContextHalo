@@ -6,6 +6,7 @@ let captureState = { kind: 'active-display', sourceId: null, displayId: null, la
 let captureSources = [];
 let packSaveTimer = null;
 let loaded = false;
+let packDirty = false;
 let loadPromise = null;
 let sourcePromise = null;
 let sourceRevision = 0;
@@ -43,7 +44,7 @@ function changed() { window.dispatchEvent(new CustomEvent('session-context-chang
 export function getContextState() {
     const captureSourceUnavailable = captureSources.length > 0 && ['screen', 'window'].includes(captureState.kind)
         && !captureSources.some(source => source.key === selectionKey(captureState));
-    return { sessionPack, cloudContext, cloudConsentSaving, captureState, captureSources, captureSourceUnavailable, error };
+    return { loaded, sessionPack, cloudContext, cloudConsentSaving, captureState, captureSources, captureSourceUnavailable, error };
 }
 export function loadContextState() {
     if (loaded) return Promise.resolve();
@@ -55,7 +56,7 @@ export function loadContextState() {
             cloudKnowledgeEnabled: preferences.cloudKnowledgeEnabled === true,
             cloudClipboardEnabled: preferences.cloudClipboardEnabled === true,
         };
-        await refreshCaptureSources(); loaded = true;
+        await refreshCaptureSources(); loaded = true; changed();
     })().finally(() => { loadPromise = null; });
     return loadPromise;
 }
@@ -92,19 +93,26 @@ export async function setCloudContextSharing(key, value) {
 }
 export async function saveSessionPack() {
     clearTimeout(packSaveTimer);
-    const result = await contextHalo.storage.updatePreference('sessionPack', sanitizePack(sessionPack));
+    await loadContextState();
+    if (!packDirty) return;
+    const snapshot = sessionPack;
+    const result = await contextHalo.storage.updatePreference('sessionPack', sanitizePack(snapshot));
     if (result?.success === false) throw new Error('Could not save session context.');
+    if (sessionPack === snapshot) packDirty = false;
     error = ''; changed();
 }
 export function setPackField(field, value) {
+    if (!loaded) return;
     if (!['title', 'goal', 'notes'].includes(field)) return;
     sessionPack = sanitizePack({ ...sessionPack, [field]: value });
+    packDirty = true;
     clearTimeout(packSaveTimer);
     packSaveTimer = setTimeout(() => saveSessionPack().catch(() => {
         error = 'Context could not be saved. Your edits are still here; try starting again.'; changed();
     }), 150);
 }
 export async function persistPackToCurrentSession() {
+    await loadContextState();
     const result = await ipcRenderer.invoke('get-current-session');
     const id = result?.success ? result.data?.sessionId : null;
     if (id) {
@@ -142,13 +150,17 @@ export function setCaptureSource(key) {
     return operation;
 }
 export async function captureClipboardText() {
+    await loadContextState();
     const result = await ipcRenderer.invoke('context-capture:read-clipboard');
     if (!result?.success) { error = 'The clipboard does not contain readable text.'; changed(); return; }
     sessionPack = sanitizePack({ ...sessionPack, clipboardText: result.text });
+    packDirty = true;
     await saveSessionPack();
 }
 export async function clearClipboardContext() {
+    await loadContextState();
     sessionPack = { ...sessionPack, clipboardText: '' };
+    packDirty = true;
     await saveSessionPack();
 }
 export async function selectAndAnalyzeRegion(assistant) {
