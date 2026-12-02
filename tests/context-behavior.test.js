@@ -208,3 +208,19 @@ test('late transcription from a closed provider session is discarded', async () 
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, [['live-transcript', '300', 'Current text']]);
 });
+
+for (const [timestamp, expected] of [[200, 'Current unfinished statement'], [50, 'Previous completed statement']]) {
+    test(`markers attach to the newest transcript when interim timestamp is ${timestamp}`, async () => {
+        const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'addMarker', 'getRealtimeState'], {
+            saveSession: async () => ({ success: true }), getSession: async () => ({}),
+        });
+        const dispose = f.api.initRealtimeContext();
+        try {
+            f.ipc.emit('save-session-context', null, { sessionId: 'one' });
+            f.ipc.emit('live-transcript', null, { sessionId: 'one', provider: 'gemini', text: 'Previous completed statement', timestamp: 100, final: true });
+            f.ipc.emit('live-transcript', null, { sessionId: 'one', provider: 'gemini', text: 'Current unfinished statement', timestamp, final: false });
+            await f.api.addMarker('decision');
+            assert.equal(f.api.getRealtimeState().markers.at(-1).transcript, expected);
+        } finally { dispose(); }
+    });
+}

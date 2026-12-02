@@ -275,3 +275,40 @@ test('cancelled asynchronous Vulkan extraction never promotes its partial files'
     assert.equal(fs.existsSync(destination), false);
     assert.deepEqual(fs.readdirSync(directory), []);
 });
+
+for (const provider of ['groq', 'local']) {
+    for (const channel of ['send-audio-content', 'send-mic-audio-content']) {
+        test(`${provider} mixed mode delivers fresh ${channel} frames when the other input is missing`, async () => {
+            let now = 10000;
+            const deliveries = [];
+            const handlers = new Map();
+            const frame = {};
+            const contents = { id: 1, mainFrame: frame, send() {} };
+            const ipcMain = { handle: (name, handler) => handlers.set(name, handler) };
+            const runtime = loadMain('src/utils/windowsRuntimeMain.js', {
+                electron: { ipcMain, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: contents }] } },
+                '../storage': { getPreferences: () => ({ audioMode: 'both' }) },
+                './windowsProviderTransport': { resetProviderSession() {}, abortProviderSession() {} },
+            }, { process: { platform: 'win32' }, Date: class extends Date { static now() { return now; } } });
+            const restore = runtime.installWindowsIpcHardening();
+            ipcMain.handle('send-audio-content', async (_event, payload) => { deliveries.push({ ...payload, deliveredAt: now }); return { success: true }; });
+            ipcMain.handle('send-mic-audio-content', async () => { throw new Error('Fallback must use the single provider audio channel'); });
+            restore();
+            runtime.prepareWindowsProvider(provider, 7);
+            const event = { sender: contents, senderFrame: frame };
+            const pcm = Buffer.from([1, 0, 2, 0]).toString('base64');
+            for (let i = 0; i < 40; i++) {
+                await handlers.get(channel)(event, { data: pcm, mimeType: 'audio/pcm;rate=24000', capturedAtMs: now, uiEpoch: 7 });
+                now += 100;
+            }
+            assert.ok(deliveries.length >= 35, 'single-source fallback must keep delivering instead of aging out every frame');
+            assert.ok(deliveries.every(item => item.deliveredAt - item.capturedAtMs < 900));
+            assert.ok(deliveries.every(item => item.data === pcm));
+            const count = deliveries.length;
+            runtime.resetAudioMixer();
+            await handlers.get(channel)(event, { data: pcm, capturedAtMs: now - 1000, uiEpoch: 7 });
+            await handlers.get(channel)(event, { data: pcm, capturedAtMs: now, uiEpoch: 6 });
+            assert.equal(deliveries.length, count, 'stale source and session frames remain rejected');
+        });
+    }
+}

@@ -21,6 +21,7 @@ let mixerGeneration = 0;
 let lastAudioFallbackNoticeAt = 0;
 
 const MAX_UNPAIRED_AUDIO_CHUNKS = 12;
+const MAX_UNPAIRED_AUDIO_WAIT_MS = 200;
 const MAX_MIXED_DISPATCH_CHUNKS = 6;
 const MAX_MIXED_DISPATCH_AGE_MS = 900;
 
@@ -84,7 +85,11 @@ function dispatchMixedPayload(event, payload) {
 }
 
 function flushUnpairedAudioIfNeeded() {
-    if (systemAudioQueue.length > MAX_UNPAIRED_AUDIO_CHUNKS) {
+    // Bound pairing latency as well as memory: 12 x 100 ms chunks would
+    // already be stale by the time the dispatch queue receives them.
+    const ready = queue => queue.length && (queue.length > MAX_UNPAIRED_AUDIO_CHUNKS
+        || Date.now() - queue[0].queuedAt >= MAX_UNPAIRED_AUDIO_WAIT_MS);
+    while (ready(systemAudioQueue)) {
         const entry = systemAudioQueue.shift();
         dispatchMixedPayload(entry.event, entry.payload);
         const now = Date.now();
@@ -94,7 +99,7 @@ function flushUnpairedAudioIfNeeded() {
         }
     }
 
-    if (microphoneAudioQueue.length > MAX_UNPAIRED_AUDIO_CHUNKS) {
+    while (ready(microphoneAudioQueue)) {
         const entry = microphoneAudioQueue.shift();
         // Route microphone-only fallback through the system channel so Groq's
         // single VAD pipeline and the other providers receive one coherent stream.

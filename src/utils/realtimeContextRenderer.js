@@ -124,7 +124,9 @@ export async function addMarker(type) {
     const epoch = generation;
     const id = await resolveSessionId();
     if (!id || epoch !== generation || id !== currentSessionId) return;
-    const latest = transcriptEntries.at(-1) || interimTranscript;
+    const completed = transcriptEntries.at(-1);
+    const latest = interimTranscript && (!completed || interimTranscript.timestamp >= completed.timestamp)
+        ? interimTranscript : completed;
     markers = [...markers, { type, timestamp: Date.now(), transcript: latest?.text || '' }].slice(-500);
     notice = `Marked ${MARKER_TYPES.find(marker => marker.id === type).label}`;
     schedulePersist(); changed();
