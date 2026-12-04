@@ -106,8 +106,8 @@ test('provider package and defaults match the audited 2026 contracts', () => {
     assert.equal(pkg.scripts.make, undefined);
 
     const storage = read('src/storage.js');
-    assert.match(storage, /geminiLiveModel: 'gemini-3\.8-live'/);
-    assert.match(storage, /geminiHttpModel: 'gemini-3\.8-flash'/);
+    assert.match(storage, /geminiLiveModel: 'gemini-4-live'/);
+    assert.match(storage, /geminiHttpModel: 'gemini-4-live'/);
     assert.match(storage, /groqModel: 'openai\/gpt-oss-120b'/);
     assert.match(storage, /groqImageModel: 'qwen\/qwen3\.8-27b'/);
     assert.match(storage, /groqTranscriptionModel: 'whisper-large-v3-turbo'/);

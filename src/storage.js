@@ -11,8 +11,8 @@ const DEFAULT_CONFIG = {
     configVersion: CONFIG_VERSION,
     onboarded: false,
     layout: 'normal',
-    geminiLiveModel: 'gemini-3.8-live',
-    geminiHttpModel: 'gemini-3.8-flash',
+    geminiLiveModel: 'gemini-4-live',
+    geminiHttpModel: 'gemini-4-live',
     geminiScreenModel: 'same-as-text',
     groqModel: 'openai/gpt-oss-120b',
     groqImageModel: 'qwen/qwen3.8-27b',
@@ -434,6 +434,20 @@ function migrateProviderHistoryFiles(now = Date.now()) {
 }
 
 function getConfig(strict = false) { return migrateConfig(readJsonFile(getConfigPath(), {}, strict)); }
+function setGeminiModels(models) {
+    const { geminiModelRouteError, geminiModelPolicy } = require('./utils/geminiModelPolicy');
+    const keys = ['geminiLiveModel', 'geminiHttpModel', 'geminiScreenModel'];
+    if (!models || typeof models !== 'object' || Array.isArray(models) || Object.keys(models).length !== keys.length
+        || keys.some(key => typeof models[key] !== 'string')) throw new Error('Invalid Gemini model settings');
+    if (geminiModelRouteError(models.geminiLiveModel, 'live')
+        || (!geminiModelPolicy(models.geminiLiveModel)?.roles.includes('live') && models.geminiLiveModel !== getConfig().geminiLiveModel)
+        || (geminiModelRouteError(models.geminiHttpModel, 'generate') && !geminiModelPolicy(models.geminiHttpModel)?.roles.includes('text'))
+        || (models.geminiScreenModel !== 'same-as-text' && !geminiModelPolicy(models.geminiScreenModel)?.roles.includes('screen'))) {
+        throw new Error('Choose compatible Gemini models in Home');
+    }
+    return setConfig(Object.fromEntries(keys.map(key => [key, models[key]])));
+}
+
 function setConfig(config) { return writeJsonFile(getConfigPath(), migrateConfig({ ...readJsonFile(getConfigPath(), {}, true), ...config })); }
 function updateConfig(key, value) {
     if (key === 'geminiScreenModel') {
@@ -711,6 +725,7 @@ module.exports = {
     getConfigDir,
     getConfig,
     updateConfig,
+    setGeminiModels,
     getApiKey,
     setApiKey,
     getGroqApiKey,

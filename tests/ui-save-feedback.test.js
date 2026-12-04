@@ -219,3 +219,29 @@ for (const scope of ['personal', 'all']) {
         assert.equal(saved.at(-1)?.screenAnalysisHistory[0].response, 'Retained screen');
     });
 }
+
+test('Gemini Live preset and later model edits persist one atomic snapshot and retry the latest choices', async () => {
+    let fail = true; const writes = [];
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView', { contextHalo: { storage: {
+        setGeminiModels: async models => { writes.push(models); return { success: !fail }; },
+    } } });
+    const view = Object.assign(Object.create(Target.prototype), {
+        _geminiLiveModel: 'gemini-3.8-live', _geminiHttpModel: 'gemini-3.8-flash', _geminiScreenModel: 'same-as-text',
+        _configurationVersion: 0, _configurationWrites: Promise.resolve(), _failedConfigurationWrites: new Map(),
+    });
+    assert.equal(await view._useGeminiLiveModels(), false);
+    assert.equal(view._saveState, 'failed');
+    assert.equal(view._geminiHttpModel, 'gemini-4-live');
+    assert.equal(await view._saveGeminiHttpModel('gemini-3.8-live'), false);
+    fail = false; await view._retryConfiguration();
+    assert.equal(view._saveState, 'saved');
+    assert.equal(writes.at(-1).geminiHttpModel, 'gemini-3.8-live');
+    assert.equal(writes.at(-1).geminiLiveModel, 'gemini-4-live');
+    assert.equal(writes.at(-1).geminiScreenModel, 'same-as-text');
+    const count = writes.length;
+    view.sessionActive = true;
+    assert.equal(view._useGeminiLiveModels(), false);
+    view.sessionActive = false; view.isInitializing = true;
+    assert.equal(view._useGeminiLiveModels(), false);
+    assert.equal(writes.length, count);
+});

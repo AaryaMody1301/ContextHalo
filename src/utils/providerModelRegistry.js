@@ -86,10 +86,12 @@ function buildGeminiCatalog(rawModels) {
         liveMapped,
         generate,
         screen,
+        textLive: live.filter(model => geminiModelPolicy(model.id)?.roles.includes('text')),
         screenLive: live.filter(model => geminiModelPolicy(model.id)?.roles.includes('screen')),
         recommended: {
-            live: pick(live, ['gemini-3.8-live']),
-            screen: pick(screen.filter(model => !geminiModelPolicy(model.id)?.paidOnly),
+            live: pick(live, ['gemini-4-live', 'gemini-3.8-live']),
+            text: pick(live, ['gemini-4-live', 'gemini-3.8-live']),
+            screen: pick(live, ['gemini-4-live', 'gemini-3.8-live']) || pick(screen.filter(model => !geminiModelPolicy(model.id)?.paidOnly),
                 ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']),
         },
     };

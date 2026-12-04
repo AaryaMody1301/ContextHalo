@@ -174,6 +174,10 @@ function setupStorageIpcHandlers() {
     });
 
     handle('storage:get-config', () => ({ success: true, data: storage.getConfig(true) }));
+    handle('storage:set-gemini-models', models => {
+        if (isProviderBusy()) throw new Error('End the current session before changing models.');
+        saved(storage.setGeminiModels(models)); return { success: true };
+    });
     handle('storage:update-config', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid config key');
         saved(storage.updateConfig(key, value)); return { success: true };

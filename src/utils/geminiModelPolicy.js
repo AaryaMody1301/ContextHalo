@@ -16,6 +16,12 @@ function gemini4GeneratePolicy(thinkingLevels, defaultThinking, paidOnly = false
     });
 }
 
+function livePreviewPolicy({ roles, inputs, thinkingLevels, defaultThinking, outputTokenLimit = 65536, shutdownDate }) {
+    return Object.freeze({ lifecycle: 'preview', route: 'live', roles: Object.freeze(roles), inputs: Object.freeze(inputs),
+        outputs: Object.freeze(['audio', 'transcription']), search: true, live: true, thinkingLevels: Object.freeze(thinkingLevels),
+        defaultThinking, inputTokenLimit: 131072, outputTokenLimit, shutdownDate, contextHaloCompatibility: 'supported' });
+}
+
 const GEMINI_MODEL_POLICY = Object.freeze({
     'gemini-4-hydrogen': gemini4GeneratePolicy(['low', 'medium', 'high', 'xhigh'], 'high'),
     'gemini-4-carbon': gemini4GeneratePolicy(['low', 'medium', 'high'], 'medium', true),
@@ -123,10 +129,18 @@ const GEMINI_MODEL_POLICY = Object.freeze({
         outputTokenLimit: 65536,
         contextHaloCompatibility: 'supported',
     }),
+    'gemini-3.1-flash-live-preview': livePreviewPolicy({
+        roles: ['live', 'text', 'screen'], inputs: ['text', 'image', 'audio'],
+        thinkingLevels: ['minimal', 'low', 'medium', 'high'], defaultThinking: 'minimal',
+    }),
+    'gemini-2.5-flash-native-audio-preview-12-2025': livePreviewPolicy({
+        roles: ['live', 'text'], inputs: ['text', 'audio', 'video'], thinkingLevels: [], defaultThinking: 'budget-default',
+        outputTokenLimit: 8192, shutdownDate: '2027-03-31',
+    }),
     'gemini-4-live': Object.freeze({
         lifecycle: 'stable',
         route: 'live',
-        roles: Object.freeze(['live', 'screen']),
+        roles: Object.freeze(['live', 'text', 'screen']),
         inputs: Object.freeze(['text', 'image', 'audio', 'video']),
         outputs: Object.freeze(['audio', 'transcription']),
         search: true,
@@ -140,7 +154,7 @@ const GEMINI_MODEL_POLICY = Object.freeze({
     'gemini-3.8-live': Object.freeze({
         lifecycle: 'stable',
         route: 'live',
-        roles: Object.freeze(['live']),
+        roles: Object.freeze(['live', 'text', 'screen']),
         inputs: Object.freeze(['text', 'image', 'audio', 'video']),
         outputs: Object.freeze(['text', 'audio']),
         search: true,
@@ -154,7 +168,7 @@ const GEMINI_MODEL_POLICY = Object.freeze({
     'gemini-3.8-live-extended-thinking': Object.freeze({
         lifecycle: 'stable',
         route: 'live',
-        roles: Object.freeze(['live']),
+        roles: Object.freeze(['live', 'text', 'screen']),
         inputs: Object.freeze(['text', 'image', 'audio', 'video']),
         outputs: Object.freeze(['text', 'audio']),
         search: true,
@@ -174,12 +188,12 @@ const GEMINI_SCREEN_MODEL_IDS = Object.freeze(Object.entries(GEMINI_MODEL_POLICY
     .map(([id]) => id));
 
 const GEMINI_LIVE_SELECTABLE_IDS = Object.freeze(Object.entries(GEMINI_MODEL_POLICY)
-    .filter(([, policy]) => policy.route === 'live' && policy.lifecycle === 'stable'
+    .filter(([, policy]) => policy.route === 'live' && ['stable', 'preview'].includes(policy.lifecycle)
         && policy.contextHaloCompatibility === 'supported')
     .map(([id]) => id));
 
 const GEMINI_LIVE_MAPPED_IDS = Object.freeze(Object.entries(GEMINI_MODEL_POLICY)
-    .filter(([, policy]) => policy.route === 'live' && policy.lifecycle === 'stable')
+    .filter(([, policy]) => policy.route === 'live' && ['stable', 'preview'].includes(policy.lifecycle))
     .map(([id]) => id));
 
 function normalizeGeminiModelId(value) {
@@ -207,11 +221,14 @@ function geminiCapabilityLabel(model) {
     if (policy.lifecycle === 'legacy') return 'Legacy project access · Text/Image · Search';
     if (policy.lifecycle === 'deprecated') return `Deprecated · ${policy.redirectDate ? `Redirects to ${policy.replacement} from ${policy.redirectDate}` : `Google routes requests to ${policy.replacement}`}; select a current model explicitly`;
     if (policy.route === 'live') {
-        if (policy.roles.includes('screen')) return 'Stable · Live audio / screen · Spoken-answer transcript · Fast mode';
+        if (policy.lifecycle === 'preview') return 'Preview · Live audio / text'
+            + (policy.roles.includes('screen') ? ' / screen' : ' · Choose a separate screen model')
+            + ' · Spoken-answer transcript' + (policy.shutdownDate ? ` · Shuts down ${policy.shutdownDate}` : '');
         if (policy.requiresInteractionStatus) {
-            return 'Stable · Live audio · Search · Extended Thinking';
+            return 'Stable · Live audio / text / screen · Spoken-answer transcript · Extended Thinking';
         }
-        return 'Stable · Live audio · Search · fixed interleaved thinking';
+        return 'Stable · Live audio / text / screen · Spoken-answer transcript · '
+            + (policy.defaultThinking === 'minimal' ? 'Fast mode' : 'fixed interleaved thinking');
     }
     const thinking = policy.thinkingLevels.length ? `Thinking ${policy.thinkingLevels.join('/')}` : 'Thinking unavailable';
     return `Stable · ${policy.paidOnly ? 'Paid tier · ' : ''}Text/Image · Search · ${thinking}`;

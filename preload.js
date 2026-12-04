@@ -4,6 +4,7 @@ const allowedChannels = {
     invoke: [
         'storage:get-config',
         'storage:update-config',
+        'storage:set-gemini-models',
         'storage:credential-status',
         'storage:set-api-key',
         'storage:set-groq-api-key',

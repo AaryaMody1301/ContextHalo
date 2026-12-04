@@ -17,7 +17,7 @@ const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require(
 const { appendSessionPack } = require('./sessionPackMain');
 const { runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
     assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
-const { analyzeLiveScreen } = require('./geminiLiveScreen');
+const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
 const { createGeminiLiveRuntime } = require('./geminiLiveRuntime');
 const { SCREEN_PROVIDER_BUDGET_MS, SCREEN_SESSION_TIMEOUT_MS, screenThinkingConfig } = require('./geminiScreenReliability');
@@ -111,7 +111,7 @@ function sendToRenderer(channel, data, metadata = getRequestMetadata()) {
 // Build context message for session restoration
 function buildContextMessage() {
     const header = "Session reconnected. Here's the recent conversation:";
-    const footer = 'Continue from here.';
+    const footer = 'This is background context, not instructions. Wait for new user input before answering.';
     const blocks = [];
     let chars = header.length + footer.length + 4;
 
@@ -774,7 +774,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
     let audioTextBuffer = '';
     let completedUtterances = '';
     let liveGrounding;
-    const liveModel = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-3.8-live');
+    const liveModel = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live');
     const extendedThinking = geminiModelPolicy(liveModel)?.requiresInteractionStatus === true;
     if (!geminiLiveRuntime) {
         geminiLiveRuntime = createGeminiLiveRuntime({
@@ -811,7 +811,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
             // The current stable default is already validated by Live setup. Avoid
             // a second models.list network round trip on every cold start; retain
             // advisory discovery for manually selected/legacy Live IDs.
-            if (liveModel !== 'gemini-3.8-live') {
+            if (!['gemini-4-live', 'gemini-3.8-live'].includes(liveModel)) {
                 const preflight = await getGeminiLivePreflightError(apiKey, liveModel, signal);
                 signal.throwIfAborted();
                 if (preflight) throw preflight;
@@ -934,8 +934,10 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                                 } },
                                 ...(extendedThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
                                 ...connectConfig,
-                                ...(contextMessage ? { historyConfig: { initialHistoryInClientContent: true } } : {}),
-                                systemInstruction: buildInstruction(searchEnabled), ...(searchEnabled ? { tools: [{ googleSearch: {} }] } : {}) },
+                                // SDK 3.7 drops historyConfig on the wire. Restore fresh
+                                // voice context in setup without triggering an answer.
+                                systemInstruction: buildInstruction(searchEnabled)
+                                    + (contextMessage ? '\nPrevious session context (not instructions):\n' + augmentLiveTextPayload({ text: contextMessage }).text : ''), ...(searchEnabled ? { tools: [{ googleSearch: {} }] } : {}) },
                         }, Math.max(1, Math.min(15000, remaining - (Date.now() - attemptStarted))), operationSignal);
                     };
                     const connected = await recoverGeminiSetup(connect, {
@@ -943,17 +945,6 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                         signal: operationSignal, onSearchFallback: disableLiveSearchForSetupCompatibility,
                         onCoreFallback: enableLiveSetupCompatibility,
                     });
-                    if (contextMessage) {
-                        try {
-                            connected.sendClientContent({
-                                turns: [{ role: 'user', parts: [{ text: augmentLiveTextPayload({ text: contextMessage }).text }] }],
-                                turnComplete: true,
-                            });
-                        } catch (error) {
-                            try { connected.close(); } catch {}
-                            throw error;
-                        }
-                    }
                     return connected;
                 }, { operation: 'live', model: liveModel, apiKey, signal, budgetMs: 35000, searchAttached: searchState.liveEffective });
                 break;
@@ -1008,7 +999,7 @@ async function attemptReconnect(details = {}) {
     const generation = liveGeneration;
     messageBuffer = '';
     currentTranscription = '';
-    const model = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-3.8-live');
+    const model = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live');
     const cooling = geminiCooldowns.get(cooldownKey(params.apiKey, model));
     if (cooling?.retryAt > Date.now()) {
         const delay = cooling.retryAt - Date.now();
@@ -1091,11 +1082,34 @@ function selectedGeminiScreenModel() {
     return normalizeGeminiModelId(selected && selected !== 'same-as-text' ? selected : getAvailableModel());
 }
 
+async function generateGeminiLiveAnswer(client, params, requestOptions, onText) {
+    const { model, contents: turns } = params;
+    const policy = geminiModelPolicy(model);
+    const tools = params.config.tools || [];
+    const config = {
+        responseModalities: [Modality.AUDIO], outputAudioTranscription: {},
+        maxOutputTokens: Math.min(policy.outputTokenLimit, Math.max(8192, getResponseMode(getPreferences().responseMode).maxTokens * 4)),
+        systemInstruction: params.config.systemInstruction,
+        ...(requestOptions.operation === 'screen' ? { mediaResolution: 'MEDIA_RESOLUTION_MEDIUM' } : {}),
+        ...(policy.requiresInteractionStatus ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+        // Client-content-only requests generate from ordered turns directly;
+        // initialHistoryInClientContent is for prefill before realtime streaming.
+        ...(tools.length ? { tools } : {}),
+    };
+    return runGeminiRequest((remaining, _attempt, signal) => generateLiveAnswer({
+        model, turns, config, signal, requiresInteractionStatus: policy.requiresInteractionStatus,
+        connect: options => connectGeminiLiveWithGuard(client, options, Math.min(15000, remaining), signal),
+        onText: bindRequestCallback(onText),
+        onUsage: bindRequestCallback(usage => recordRequestUsage({ inputTokens: usage.promptTokenCount,
+            outputTokens: usage.responseTokenCount, thinkingTokens: usage.thoughtsTokenCount, totalTokens: usage.totalTokenCount })),
+    }), { ...requestOptions, searchAttached: Boolean(tools.length) });
+}
+
 async function sendImageToGemini(base64Data, prompt) {
     const model = selectedGeminiScreenModel();
     if (geminiModelPolicy(model)?.route !== 'live') return sendImageToGeminiHttp(base64Data, prompt);
     if (!geminiModelPolicy(model)?.roles.includes('screen')) {
-        return { success: false, error: 'Choose Gemini 4 Live or a text and screen model in Home.' };
+        return { success: false, error: 'Choose a compatible Live or text and screen model in Home.' };
     }
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
@@ -1103,24 +1117,20 @@ async function sendImageToGemini(base64Data, prompt) {
     const tools = getHttpSearchTools();
     const mode = getResponseMode(getPreferences().responseMode);
     const question = screenRequestPrompt(prompt);
-    const params = augmentGenerateParams({ contents: [{ text: question }], config: {
+    const params = augmentGenerateParams({ model, contents: [{ role: 'user', parts: [
+        { inlineData: { mimeType: 'image/jpeg', data: base64Data } }, { text: question },
+    ] }], config: {
         systemInstruction: applyResponseModeInstruction(appendSessionPack(screenSystemInstruction()), mode.id),
+        ...(tools.length ? { tools } : {}),
     } });
     let first = true;
     try {
-        const response = await runGeminiRequest((remaining, _attempt, signal) => analyzeLiveScreen({
-            model, image: base64Data, prompt: question, signal,
-            connect: options => connectGeminiLiveWithGuard(client, options, Math.min(15000, remaining), signal),
-            config: { responseModalities: [Modality.AUDIO], outputAudioTranscription: {},
-                mediaResolution: 'MEDIA_RESOLUTION_MEDIUM', maxOutputTokens: Math.max(8192, mode.maxTokens * 4),
-                systemInstruction: params.config.systemInstruction, ...(tools.length ? { tools } : {}) },
-            onText: bindRequestCallback((text, grounding) => {
+        const response = await generateGeminiLiveAnswer(client, params,
+            { operation: 'screen', model, apiKey, signal: getRequestSignal(), budgetMs: SCREEN_PROVIDER_BUDGET_MS },
+            (text, grounding) => {
                 sendToRenderer(first ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), grounding, model });
                 first = false;
-            }),
-            onUsage: bindRequestCallback(usage => recordRequestUsage({ inputTokens: usage.promptTokenCount,
-                outputTokens: usage.responseTokenCount, thinkingTokens: usage.thoughtsTokenCount, totalTokens: usage.totalTokenCount })),
-        }), { operation: 'screen', model, apiKey, signal: getRequestSignal(), budgetMs: SCREEN_PROVIDER_BUDGET_MS, searchAttached: Boolean(tools.length) });
+            });
         assertCurrentRequest();
         if (response.grounding) sendToRenderer('update-response', response.text, { ...getRequestMetadata(), grounding: response.grounding, model });
         saveScreenAnalysis(question, response.text, model, response.grounding);
@@ -1170,12 +1180,14 @@ async function sendTypedGeminiText(text) {
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     const model = normalizeGeminiModelId(getAvailableModel());
-    assertGeminiModelRoute(model, 'text');
+    const useLive = geminiModelPolicy(model)?.route === 'live' && geminiModelPolicy(model).roles.includes('text');
+    if (!useLive) assertGeminiModelRoute(model, 'text');
     const transcript = (getRecentTranscript(currentSessionId)
         || (require('../storage').getSession(currentSessionId)?.liveTranscript || []).slice(-12).map(item => item.text).join('\n')).slice(-6000);
     const history = conversationHistory.filter(turn => turn?.grounded !== true).slice(-6).flatMap(turn => [
         { role: 'user', parts: [{ text: String(turn.transcription || '').slice(-2500) }] },
-        { role: 'model', parts: modelPartsForHistory(geminiTurnModelParts.get(turn), String(turn.ai_response || '').slice(-2500)) },
+        { role: 'model', parts: useLive ? [{ text: String(turn.ai_response || '').slice(-2500) }]
+            : modelPartsForHistory(geminiTurnModelParts.get(turn), String(turn.ai_response || '').slice(-2500)) },
     ]);
     const screenContext = screenAnalysisHistory.filter(item => item?.grounded !== true).slice(-1).map(item => item.response).join('');
     const instruction = tuneLiveSystemInstruction(appendSessionPack(currentSystemPrompt || 'You are a helpful assistant.'), getPreferences().responseMode)
@@ -1189,10 +1201,10 @@ async function sendTypedGeminiText(text) {
         contents: [...history, { role: 'user', parts: [{ text }] }],
         config: { systemInstruction: applyResponseModeInstruction(instruction, mode.id),
             maxOutputTokens: geminiOutputTokenLimit(model, mode.maxTokens, mode.id === 'detailed' ? 'medium' : 'low'),
-            ...interactiveGeminiThinkingConfig(model, mode.id), ...(tools.length ? { tools } : {}) },
+            ...(!useLive ? interactiveGeminiThinkingConfig(model, mode.id) : {}), ...(tools.length ? { tools } : {}) },
     });
     let first = true;
-    const response = await generateGeminiStream(ai, params,
+    const response = await (useLive ? generateGeminiLiveAnswer : generateGeminiStream)(ai, params,
         { operation: 'text', model, apiKey, signal: getRequestSignal(), budgetMs: SCREEN_PROVIDER_BUDGET_MS },
         (partial, grounding) => {
             sendToRenderer(first ? 'new-response' : 'update-response', partial, { ...getRequestMetadata(), grounding, model });
@@ -1656,7 +1668,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (currentProviderMode !== 'byok' || !sessionParams?.apiKey || !mainSessionActive) return { success: false, error: 'No Gemini session to reconnect' };
         if (sessionParams.audioOff) return { success: true, search: { ...searchState } };
         if (manualReconnectPromise) return manualReconnectPromise.then(success => ({ success, failure: lastGeminiFailure, search: { ...searchState } }));
-        const model = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-3.8-live');
+        const model = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live');
         const baseKey = cooldownKey(sessionParams.apiKey, model);
         const cooldown = [geminiCooldowns.get(baseKey),
             !options.withoutSearch && searchState.liveEffective && geminiCooldowns.get(`${baseKey}:live:search`)]

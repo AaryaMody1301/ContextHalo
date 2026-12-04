@@ -93,8 +93,8 @@ test('storage v10 migration upgrades provider models without deleting user data'
 
     const config = storage.getConfig();
     assert.equal(config.configVersion, 10);
-    assert.equal(config.geminiLiveModel, 'gemini-3.8-live');
-    assert.equal(config.geminiHttpModel, 'gemini-3.8-flash');
+    assert.equal(config.geminiLiveModel, 'gemini-4-live');
+    assert.equal(config.geminiHttpModel, 'gemini-4-live');
     assert.equal(config.groqModel, 'openai/gpt-oss-120b');
     assert.equal(config.groqImageModel, 'qwen/qwen3.8-27b');
     assert.equal(config.groqTranscriptionModel, 'whisper-large-v3-turbo');
@@ -107,7 +107,7 @@ test('storage v10 migration upgrades provider models without deleting user data'
     assert.equal(preferences.whisperModel, 'tiny.en');
     assert.equal(preferences.googleSearchEnabled, true);
 
-    assert.equal(storage.getAvailableModel(), 'gemini-3.8-flash');
+    assert.equal(storage.getAvailableModel(), 'gemini-4-live');
     assert.equal(storage.getApiKey(), 'gemini-secret');
     assert.equal(storage.getGroqApiKey(), 'groq-secret');
     assert.equal(fs.existsSync(path.join(historyDir, '123.json')), true);
@@ -139,8 +139,8 @@ test('storage v10 migrates persisted Gemini 2.5 defaults and the old Local AI de
         localLlmModel: 'unsloth/Qwen3.5-4B-GGUF:Q4_K_M',
     }));
     storage.initializeStorage();
-    assert.equal(storage.getConfig().geminiLiveModel, 'gemini-3.8-live');
-    assert.equal(storage.getConfig().geminiHttpModel, 'gemini-3.8-flash');
+    assert.equal(storage.getConfig().geminiLiveModel, 'gemini-4-live');
+    assert.equal(storage.getConfig().geminiHttpModel, 'gemini-4-live');
     assert.equal(storage.getPreferences().localLlmModel, 'unsloth/Qwen3.5-2B-GGUF:Q4_K_M');
 });
 
@@ -177,7 +177,7 @@ test('storage preserves a supported explicitly configured Gemini 3.7 model', { c
     storage.initializeStorage();
     const config = storage.getConfig();
     assert.equal(config.configVersion, 10);
-    assert.equal(config.geminiLiveModel, 'gemini-3.8-live', 'legacy Live selections migrate to the current stable low-latency model');
+    assert.equal(config.geminiLiveModel, 'gemini-4-live', 'legacy Live selections migrate to the current stable low-latency model');
     assert.equal(config.geminiHttpModel, 'gemini-3.7-flash');
 });
 
@@ -232,9 +232,22 @@ test('screen model is independent of typed Gemini selection and rejects unsuppor
     storage.updateConfig('geminiScreenModel', 'gemini-4-live');
     assert.equal(storage.getConfig().geminiScreenModel, 'gemini-4-live');
     assert.equal(storage.getAvailableModel(), 'gemini-3.8-flash');
-    assert.throws(() => storage.updateConfig('geminiScreenModel', 'gemini-3.8-live'), /supported screen/);
+    assert.throws(() => storage.updateConfig('geminiScreenModel', 'gemini-4-live-translate'), /supported screen/);
     assert.equal(storage.getConfig().geminiScreenModel, 'gemini-4-live');
-    storage.updateConfig('geminiScreenModel', 'same-as-text');
+    storage.updateConfig('geminiScreenModel', 'gemini-3.8-live');
+    assert.equal(storage.getConfig().geminiScreenModel, 'gemini-3.8-live');
+    assert.equal(storage.setGeminiModels({ geminiLiveModel: 'gemini-4-live', geminiHttpModel: 'gemini-4-live', geminiScreenModel: 'same-as-text' }), true);
+    const preset = storage.getConfig();
+    assert.equal(preset.geminiHttpModel, 'gemini-4-live');
+    assert.equal(preset.geminiLiveModel, 'gemini-4-live');
+    assert.equal(preset.geminiScreenModel, 'same-as-text');
+    for (const invalid of [null, {}, { ...preset },
+        { geminiLiveModel: 'gemini-4-live-translate', geminiHttpModel: 'gemini-4-live', geminiScreenModel: 'same-as-text' },
+        { geminiLiveModel: 'gemini-4-live', geminiHttpModel: 'gemini-3.5-transcribe-live', geminiScreenModel: 'same-as-text' },
+        { geminiLiveModel: 'gemini-4-live', geminiHttpModel: 'gemini-4-live', geminiScreenModel: 'gemini-4-live-translate' }]) {
+        assert.throws(() => storage.setGeminiModels(invalid), /Invalid|compatible/);
+        assert.deepEqual(storage.getConfig(), preset, 'invalid batches cannot partially change saved models');
+    }
 });
 
 test('supported Electron runtime and lockfile stay aligned', () => {

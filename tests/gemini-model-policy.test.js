@@ -23,8 +23,8 @@ test('Gemini policy covers current stable text, screen and Live model families',
         'gemini-3.1-flash-lite',
     ]);
     assert.deepEqual(geminiModelPolicy('gemini-4-hydrogen').thinkingLevels, ['low', 'medium', 'high', 'xhigh']);
-    assert.deepEqual(GEMINI_LIVE_SELECTABLE_IDS, ['gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
-    assert.deepEqual(GEMINI_LIVE_MAPPED_IDS, ['gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(GEMINI_LIVE_SELECTABLE_IDS, ['gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-preview-12-2025', 'gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(GEMINI_LIVE_MAPPED_IDS, ['gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-preview-12-2025', 'gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
 
     for (const id of GEMINI_SCREEN_MODEL_IDS.filter(id => geminiModelPolicy(id).lifecycle === 'stable')) {
         const policy = geminiModelPolicy(id);
@@ -105,5 +105,5 @@ test('model picker renders capability metadata returned by provider discovery', 
     assert.match(source, /model\.capabilityLabel/);
     const main = fs.readFileSync('src/components/views/MainView.js', 'utf8');
     assert.match(main, /Extended Thinking can continue reasoning/);
-    assert.match(main, /Hydrogen supports typed requests and screenshots/);
+    assert.match(main, /Live models answer typed questions/);
 });
