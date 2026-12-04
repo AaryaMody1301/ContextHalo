@@ -15,12 +15,12 @@ test('ContextHalo pins official Windows Local AI runtimes to upstream releases a
         '../storage': { getConfigDir: () => '/tmp/unused' },
     });
     assert.deepEqual(native.WINDOWS_X64_RELEASES.llama, {
-        tag: 'b12774',
-        commit: '171527522610996f5f0acf12334e185156ca8f44',
-        archive: 'llama-b12774-bin-win-cpu-x64.zip',
+        tag: 'b12977',
+        commit: '1579b02545274244eb159d204218d8dfab37baf0',
+        archive: 'llama-b12977-bin-win-cpu-x64.zip',
         executable: 'llama-server.exe',
-        sha256: '44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836',
-        url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip',
+        sha256: '1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8',
+        url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-cpu-x64.zip',
     });
     assert.deepEqual(native.WINDOWS_X64_RELEASES.whisper, {
         tag: 'b5907',
@@ -167,7 +167,7 @@ test('native runner diagnostics handle split offload lines without exposing them
     assert.deepEqual(child.gpuLayers, { offloaded: 8, total: 12 });
 });
 
-test('both official b12774 llama runners use the same cache-reuse CLI contract', () => {
+test('both official b12977 llama runners use the same cache-reuse CLI contract', () => {
     const source = read('src/utils/localai.js');
     assert.ok(source.includes("'--cache-reuse'"));
     assert.doesNotMatch(source, /old CPU|fallback's conservative CLI/);

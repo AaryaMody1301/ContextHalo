@@ -258,6 +258,7 @@ async function requestLlama(messages, onText) {
     }
 
     const response = await fetch(`${llamaBaseUrl}/v1/chat/completions`, {
+        contextHaloContextTokens: localContextTokens(llamaModel),
         method: 'POST',
         signal: getRequestSignal(),
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${llamaApiKey}` },

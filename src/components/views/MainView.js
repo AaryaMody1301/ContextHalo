@@ -858,16 +858,17 @@ export class MainView extends LitElement {
         const pending = this._configurationWrites.catch(() => {}).then(async () => {
             try {
                 const result = await write();
-                if (result?.success === false) throw new Error('Write failed');
+                if (result?.success === false) throw new Error(result.error || 'Configuration could not be saved.');
                 this._failedConfigurationWrites.delete(key);
                 return true;
-            } catch {
+            } catch (error) {
+                this._configurationFailureMessage = error?.message || '';
                 this._failedConfigurationWrites.set(key, { kind, key, value });
                 return false;
             } finally {
                 if (version === this._configurationVersion) {
                     this._saveState = this._failedConfigurationWrites.size ? 'failed' : 'saved';
-                    this._saveError = this._failedConfigurationWrites.size ? 'Configuration changes were not saved. Your edits are retained; retry before starting.' : '';
+                    this._saveError = this._failedConfigurationWrites.size ? (this._configurationFailureMessage || 'Configuration changes were not saved. Your edits are retained; retry before starting.') : '';
                 }
             }
         });
@@ -972,12 +973,14 @@ export class MainView extends LitElement {
     }
 
     _saveGeminiHttpModel(value) {
+        if (this.sessionActive || this.isInitializing) return false;
         this._geminiHttpModel = value;
         this.requestUpdate();
         return this._persistGeminiModels();
     }
 
     _saveGeminiScreenModel(value) {
+        if (this.sessionActive || this.isInitializing) return false;
         this._geminiScreenModel = value;
         this.requestUpdate();
         return this._persistGeminiModels();
@@ -997,6 +1000,7 @@ export class MainView extends LitElement {
     }
 
     _saveGeminiLiveModel(value) {
+        if (this.sessionActive || this.isInitializing) return false;
         this._geminiLiveModel = value;
         this.requestUpdate();
         return this._persistGeminiModels();

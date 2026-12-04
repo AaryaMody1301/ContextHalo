@@ -59,8 +59,6 @@ const DEFAULT_LIMITS = { data: [] };
 const RETIRED_GEMINI_LIVE_MODELS = new Set([
     'gemini-live-2.5-flash',
     'gemini-2.5-flash-native-audio-preview-09-2025',
-    'gemini-2.5-flash-native-audio-preview-12-2025',
-    'gemini-3.1-flash-live-preview',
     'gemini-2.0-flash-live-001',
 ]);
 const RETIRED_GEMINI_HTTP_MODELS = new Set([
@@ -439,11 +437,16 @@ function setGeminiModels(models) {
     const keys = ['geminiLiveModel', 'geminiHttpModel', 'geminiScreenModel'];
     if (!models || typeof models !== 'object' || Array.isArray(models) || Object.keys(models).length !== keys.length
         || keys.some(key => typeof models[key] !== 'string')) throw new Error('Invalid Gemini model settings');
-    if (geminiModelRouteError(models.geminiLiveModel, 'live')
-        || (!geminiModelPolicy(models.geminiLiveModel)?.roles.includes('live') && models.geminiLiveModel !== getConfig().geminiLiveModel)
+    const previous = getConfig();
+    if ((models.geminiLiveModel !== previous.geminiLiveModel && geminiModelRouteError(models.geminiLiveModel, 'live'))
+        || (!geminiModelPolicy(models.geminiLiveModel)?.roles.includes('live') && models.geminiLiveModel !== previous.geminiLiveModel)
         || (geminiModelRouteError(models.geminiHttpModel, 'generate') && !geminiModelPolicy(models.geminiHttpModel)?.roles.includes('text'))
         || (models.geminiScreenModel !== 'same-as-text' && !geminiModelPolicy(models.geminiScreenModel)?.roles.includes('screen'))) {
         throw new Error('Choose compatible Gemini models in Home');
+    }
+    const effectiveScreen = models.geminiScreenModel === 'same-as-text' ? models.geminiHttpModel : models.geminiScreenModel;
+    if (geminiModelPolicy(effectiveScreen)?.route === 'live' && !geminiModelPolicy(effectiveScreen).roles.includes('screen')) {
+        throw new Error('Choose a separate screen model; the selected text model does not support screen analysis.');
     }
     return setConfig(Object.fromEntries(keys.map(key => [key, models[key]])));
 }

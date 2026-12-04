@@ -55,7 +55,7 @@ function renderModelPicker(view, options) {
         return html`
             <div class="form-group">
                 <label class="form-label" for=${fieldId}>${label}</label>
-                <input id=${fieldId} type="text" spellcheck="false" aria-describedby=${status ? statusId : ''}
+                <input ?disabled=${view.sessionActive || view.isInitializing} id=${fieldId} type="text" spellcheck="false" aria-describedby=${status ? statusId : ''}
                     .value=${value || ''} @input=${event => onSave.call(view, event.target.value)} />
                 ${status ? html`<div id=${statusId} class="form-hint" role="status">${status}</div>` : ''}
                 ${helper ? html`<div class="form-hint">${helper}</div>` : ''}
@@ -68,7 +68,7 @@ function renderModelPicker(view, options) {
     return html`
         <div class="form-group">
             <label class="form-label" for=${fieldId}>${label}</label>
-            <select id=${fieldId} aria-describedby=${status ? statusId : ''} @change=${event => onSave.call(view, event.target.value)}>
+            <select ?disabled=${view.sessionActive || view.isInitializing} id=${fieldId} aria-describedby=${status ? statusId : ''} @change=${event => onSave.call(view, event.target.value)}>
                 ${preferredModels.length ? html`
                     <optgroup label="Compatible / recommended">
                         ${preferredModels.map(model => html`
