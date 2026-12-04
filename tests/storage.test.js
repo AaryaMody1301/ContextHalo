@@ -139,7 +139,7 @@ test('storage v10 migrates persisted Gemini 2.5 defaults and the old Local AI de
         localLlmModel: 'unsloth/Qwen3.5-4B-GGUF:Q4_K_M',
     }));
     storage.initializeStorage();
-    assert.equal(storage.getConfig().geminiLiveModel, 'gemini-4-live');
+    assert.equal(storage.getConfig().geminiLiveModel, 'gemini-2.5-flash-native-audio-preview-12-2025');
     assert.equal(storage.getConfig().geminiHttpModel, 'gemini-4-live');
     assert.equal(storage.getPreferences().localLlmModel, 'unsloth/Qwen3.5-2B-GGUF:Q4_K_M');
 });
@@ -177,7 +177,7 @@ test('storage preserves a supported explicitly configured Gemini 3.7 model', { c
     storage.initializeStorage();
     const config = storage.getConfig();
     assert.equal(config.configVersion, 10);
-    assert.equal(config.geminiLiveModel, 'gemini-4-live', 'legacy Live selections migrate to the current stable low-latency model');
+    assert.equal(config.geminiLiveModel, 'gemini-3.1-flash-live-preview', 'supported explicit Live selections survive migration');
     assert.equal(config.geminiHttpModel, 'gemini-3.7-flash');
 });
 
@@ -237,6 +237,7 @@ test('screen model is independent of typed Gemini selection and rejects unsuppor
     storage.updateConfig('geminiScreenModel', 'gemini-3.8-live');
     assert.equal(storage.getConfig().geminiScreenModel, 'gemini-3.8-live');
     assert.equal(storage.setGeminiModels({ geminiLiveModel: 'gemini-4-live', geminiHttpModel: 'gemini-4-live', geminiScreenModel: 'same-as-text' }), true);
+    assert.throws(() => storage.setGeminiModels({ geminiLiveModel: 'gemini-4-live', geminiHttpModel: 'gemini-2.5-flash-native-audio-preview-12-2025', geminiScreenModel: 'same-as-text' }), /separate screen model/);
     const preset = storage.getConfig();
     assert.equal(preset.geminiHttpModel, 'gemini-4-live');
     assert.equal(preset.geminiLiveModel, 'gemini-4-live');

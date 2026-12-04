@@ -1,4 +1,5 @@
 const storage = require('../storage');
+const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
 const { formatGroqMessages } = require('./groqRequestPolicy');
 const { augmentMessages } = require('./knowledgeRagMain');
@@ -86,7 +87,21 @@ function composeChatRequest(kind, init, body) {
 function createProviderFetch(send, getActiveSessionId = () => null) {
     return async (input, init = {}) => {
         const { kind, body } = inspectProviderRequest(input, init);
-        const requestInit = composeChatRequest(kind, init, body);
+        let requestInit = composeChatRequest(kind, init, body);
+        if (kind?.startsWith('local-') && init.contextHaloContextTokens && body?.messages) {
+            const contextTokens = init.contextHaloContextTokens || 8192;
+            const fitted = await fitLocalRequest(JSON.parse(requestInit.body), body.messages, contextTokens, async content => {
+                const response = await send(new URL('/tokenize', input).href, {
+                    method: 'POST', signal: init.signal, redirect: 'error', headers: init.headers,
+                    body: JSON.stringify({ content, add_special: true }),
+                }, 'local-tokenize');
+                if (!response.ok) throw new Error('The local tokenizer is unavailable. Restart Local AI and retry.');
+                const result = await response.json();
+                if (!Array.isArray(result.tokens)) throw new Error('The local tokenizer returned an invalid response.');
+                return result.tokens.length;
+            });
+            requestInit = { ...requestInit, body: JSON.stringify(fitted) };
+        }
         const transcription = kind === 'groq-transcription' ? 'groq' : kind === 'local-whisper' ? 'local' : null;
         if (!transcription) return send(input, requestInit, kind);
 

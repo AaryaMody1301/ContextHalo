@@ -245,3 +245,13 @@ test('Gemini Live preset and later model edits persist one atomic snapshot and r
     assert.equal(view._useGeminiLiveModels(), false);
     assert.equal(writes.length, count);
 });
+
+test('Gemini model controls cannot mutate drafts while active or initializing', async () => {
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
+    const view = Object.assign(Object.create(Target.prototype), { sessionActive: true, _geminiHttpModel: 'original',
+        _geminiLiveModel: 'original', _geminiScreenModel: 'original' });
+    for (const method of ['_saveGeminiHttpModel', '_saveGeminiLiveModel', '_saveGeminiScreenModel']) assert.equal(view[method]('changed'), false);
+    view.sessionActive = false; view.isInitializing = true;
+    assert.equal(view._saveGeminiHttpModel('changed'), false);
+    assert.equal(view._geminiHttpModel, 'original');
+});

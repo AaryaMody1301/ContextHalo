@@ -168,7 +168,7 @@ test('Local AI HTTP and CLI fields match the audited server contracts where prov
     assert.match(local, /'--host', '127\.0\.0\.1'/);
     assert.match(local, /['"]--alias['"][\s\S]{0,80}['"]local['"]/);
     assert.match(local, /'--mmproj'/);
-    assert.match(windowsRuntime, /tag:\s*'b12774'/);
+    assert.match(windowsRuntime, /tag:\s*'b12977'/);
 });
 
 test('typed cancellation validates epoch and suppresses late provider answers', async t => {

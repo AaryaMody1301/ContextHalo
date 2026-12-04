@@ -182,10 +182,10 @@ test('Hugging Face Xet helpers require SHA-256 ETags and safe model references',
 });
 
 test('Windows Local AI pins and validates the official Vulkan llama.cpp runtime', async () => {
-    assert.equal(VULKAN_LLAMA_RELEASE.tag, 'b12774');
-    assert.equal(VULKAN_LLAMA_RELEASE.commit, '171527522610996f5f0acf12334e185156ca8f44');
-    assert.equal(VULKAN_LLAMA_RELEASE.sha256, 'd29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22');
-    assert.match(VULKAN_LLAMA_RELEASE.url, /^https:\/\/github\.com\/ggml-org\/llama\.cpp\/releases\/download\/b12774\//);
+    assert.equal(VULKAN_LLAMA_RELEASE.tag, 'b12977');
+    assert.equal(VULKAN_LLAMA_RELEASE.commit, '1579b02545274244eb159d204218d8dfab37baf0');
+    assert.equal(VULKAN_LLAMA_RELEASE.sha256, '7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f');
+    assert.match(VULKAN_LLAMA_RELEASE.url, /^https:\/\/github\.com\/ggml-org\/llama\.cpp\/releases\/download\/b12977\//);
 
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'contexthalo-vulkan-'));
     const runtimeDirectory = path.join(tempRoot, 'runtime');

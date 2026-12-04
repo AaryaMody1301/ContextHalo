@@ -6,13 +6,13 @@ const { execFile } = require('node:child_process');
 const runFile = require('node:util').promisify(execFile);
 
 const VULKAN_LLAMA_RELEASE = Object.freeze({
-    tag: 'b12774',
-    commit: '171527522610996f5f0acf12334e185156ca8f44',
-    archive: 'llama-b12774-bin-win-vulkan-x64.zip',
-    sha256: 'd29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22',
+    tag: 'b12977',
+    commit: '1579b02545274244eb159d204218d8dfab37baf0',
+    archive: 'llama-b12977-bin-win-vulkan-x64.zip',
+    sha256: '7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f',
     executable: 'llama-server.exe',
     backend: 'ggml-vulkan.dll',
-    url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip',
+    url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-vulkan-x64.zip',
 });
 
 function encodePathParts(value) {

@@ -19,7 +19,9 @@
         "check": "node scripts/check-source.js && npm run lint",
         "lint": "eslint --config scripts/eslint.config.js src tests scripts preload.js",
         "test": "node --test --test-concurrency=1 tests/*.test.js",
-        "audit:readiness": "node scripts/final-readiness-audit.js"
+        "audit:readiness": "node scripts/final-readiness-audit.js",
+        "prepackage": "node scripts/check-packaging-path.js",
+        "prebuild:portable": "node scripts/check-packaging-path.js"
     },
     "engines": {
         "node": ">=22.16.0",
@@ -90,6 +92,8 @@
     },
     "overrides": {
         "minimatch@>=7 <11.0.8": "11.0.10",
-        "tar@>=7 <8.0.2": "8.0.2"
+        "tar@>=7 <8.0.2": "8.0.2",
+        "@electron/asar": "4.3.4",
+        "glob@>=14 <14.0.6": "14.0.6"
     }
 }
