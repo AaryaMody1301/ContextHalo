@@ -21,7 +21,7 @@ function geminiFixture(options = {}) {
     const preparations = [];
     const frame = {};
     const webContents = { id: 1, mainFrame: frame, getURL: () => 'file:///app/src/index.html', send: (...args) => events.push(args) };
-    const electron = { BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents }] },
+    const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents }] },
         ipcMain: { handle: (key, fn) => handlers.set(key, fn) } };
     const preferences = { googleSearchEnabled: options.search === true, responseMode: 'balanced', ...options.preferences };
     const config = { geminiLiveModel: 'gemini-3.8-live', groqModel: 'test-chat', ...options.config };

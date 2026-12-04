@@ -14,7 +14,7 @@ for (const reason of ['length', 'content_filter', 'tool_calls', null, 'EOF']) {
         const f = geminiFixture({ fetch: async () => response(reason) });
         t.after(() => f.close()); await f.start('groq');
         const typed = await f.call('send-text-message', 'Explain this');
-        const screen = await f.call('send-image-content', { data: Buffer.alloc(1100).toString('base64'), prompt: 'Read the code' });
+        const screen = await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, prompt: 'Read the code' });
         assert.equal(typed.success, false);
         assert.equal(screen.success, false);
         assert.equal(f.events.filter(([channel]) => ['save-screen-analysis', 'save-conversation-turn'].includes(channel)).length, 0);

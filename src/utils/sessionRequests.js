@@ -59,6 +59,13 @@ function getRequestSignal() {
     return context.getStore()?.signal;
 }
 
+function bindRequestCallback(callback) {
+    const request = context.getStore();
+    return (...args) => context.run(request, () => {
+        if (requestIsCurrent()) return callback(...args);
+    });
+}
+
 function markFirstResponse() {
     const request = context.getStore();
     if (request && request.firstResponseAt === undefined) request.firstResponseAt = performance.now();
@@ -126,5 +133,5 @@ function runSessionRequest(kind, work, options = {}) {
 module.exports = {
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,
-    markFirstResponse, recordRequestUsage, getRequestMetrics,
+    markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback,
 };

@@ -3,7 +3,24 @@ const assert = require('node:assert/strict');
 const { geminiFixture } = require('./helpers/gemini-fixture');
 const { loadMain } = require('./helpers/native-boundary');
 
-const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(1200)]).toString('base64');
+const jpeg = require('./helpers/screen-image').jpeg;
+
+test('Mistral Large 4 uses supported low reasoning, a thinking budget, and visible text chunks only', async t => {
+    const requests = [];
+    const f = geminiFixture({ config: { mistralModel: 'mistral-large-4-0' }, preferences: { responseMode: 'instant' },
+        fetch: async (_url, init) => {
+            requests.push(JSON.parse(init.body));
+            return new Response('data:' + JSON.stringify({ choices: [{ delta: { content: [
+                { type: 'thinking', thinking: 'Private thought' }, { type: 'text', text: 'Visible Large 4 answer' },
+            ] }, finish_reason: 'stop' }] }) + '\n\ndata:[DONE]\n\n');
+        } });
+    t.after(() => f.close()); await f.start('mistral');
+    assert.equal((await f.call('send-text-message', 'Explain')).text, 'Visible Large 4 answer');
+    assert.equal((await f.call('send-image-content', { data: jpeg, prompt: 'Read' })).text, 'Visible Large 4 answer');
+    assert.ok(requests.every(body => body.model === 'mistral-large-4-0' && body.reasoning_effort === 'low' && body.max_tokens === 8192));
+    assert.equal(f.connections.length, 0);
+    assert.equal(f.events.some(([name, text]) => ['new-response', 'update-response'].includes(name) && text.includes('Private thought')), false);
+});
 const completion = text => new Response(`data:${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } })}\n\ndata:[DONE]\n\n`);
 
 test('explicit Ministral models use compatible payloads and the selected session model stays pinned', async () => {

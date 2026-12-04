@@ -4,7 +4,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { geminiFixture } = require('./helpers/gemini-fixture');
 const { loadMain } = require('./helpers/native-boundary');
 
-const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(1300, 7)]).toString('base64');
+const jpeg = require('./helpers/screen-image').jpeg;
 const spokenQuestion = 'Which blue badge belongs to the final column?';
 
 for (const [provider, model] of [

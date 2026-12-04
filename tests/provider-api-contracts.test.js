@@ -38,7 +38,7 @@ test('Groq typed and vision requests serialize the documented current contracts'
     assert.equal(typed.success, true, typed.error);
 
     const image = await fixture.call('send-image-content', {
-        data: Buffer.alloc(1200, 1).toString('base64'),
+        data: require('./helpers/screen-image').jpeg,
         prompt: 'Read the visible code',
     });
     assert.equal(image.success, true, image.error);
@@ -77,7 +77,7 @@ test('Groq text, screen and transcription keep raw HTTP errors out of answers an
     const fixture = geminiFixture({ config: { groqImageModel: 'qwen/qwen3.8-27b' }, fetch: denial });
     t.after(() => fixture.close());
     assert.equal((await fixture.start('groq')).success, true);
-    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(1200)]).toString('base64');
+    const jpeg = require('./helpers/screen-image').jpeg;
     const { groqHttpFailure } = require('../src/utils/groqRequestPolicy');
     const results = [await fixture.call('send-text-message', 'Synthetic question'),
         await fixture.call('send-image-content', { data: jpeg, prompt: 'Read fixture' }),
@@ -123,7 +123,7 @@ test('Groq preserves the complete newest question at the history and IPC boundar
 
 test('final Groq requests combine all context before applying Qwen roles', async t => {
     const bodies = [];
-    const image = Buffer.alloc(1100).toString('base64');
+    const image = require('./helpers/screen-image').jpeg;
     const f = geminiFixture({
         config: { groqModel: 'qwen/qwen3.8-27b', groqImageModel: 'qwen/qwen3.8-27b' },
         preferences: {

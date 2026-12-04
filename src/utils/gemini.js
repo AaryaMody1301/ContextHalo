@@ -1,7 +1,7 @@
 const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
-const { BrowserWindow, ipcMain } = require('electron');
+const { BrowserWindow, ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
@@ -16,7 +16,9 @@ const { getResponseMode, applyResponseModeInstruction } = require('./realtimeCon
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
 const { runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
-    assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics } = require('./sessionRequests');
+    assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
+const { analyzeLiveScreen } = require('./geminiLiveScreen');
+const { validateScreenImage } = require('./screenImage');
 const { createGeminiLiveRuntime } = require('./geminiLiveRuntime');
 const { SCREEN_PROVIDER_BUDGET_MS, SCREEN_SESSION_TIMEOUT_MS, screenThinkingConfig } = require('./geminiScreenReliability');
 const { classifyGeminiFailure } = require('./geminiFailure');
@@ -1084,8 +1086,54 @@ function screenRequestPrompt(prompt) {
         + (transcript ? '\nRecent conversation context:\n' + transcript.slice(-6000) : '');
 }
 
+function selectedGeminiScreenModel() {
+    const selected = getConfig().geminiScreenModel;
+    return normalizeGeminiModelId(selected && selected !== 'same-as-text' ? selected : getAvailableModel());
+}
+
+async function sendImageToGemini(base64Data, prompt) {
+    const model = selectedGeminiScreenModel();
+    if (geminiModelPolicy(model)?.route !== 'live') return sendImageToGeminiHttp(base64Data, prompt);
+    if (!geminiModelPolicy(model)?.roles.includes('screen')) {
+        return { success: false, error: 'Choose Gemini 4 Live or a text and screen model in Home.' };
+    }
+    const apiKey = getApiKey();
+    if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
+    const client = createGeminiDeveloperClient(apiKey);
+    const tools = getHttpSearchTools();
+    const mode = getResponseMode(getPreferences().responseMode);
+    const question = screenRequestPrompt(prompt);
+    const params = augmentGenerateParams({ contents: [{ text: question }], config: {
+        systemInstruction: applyResponseModeInstruction(appendSessionPack(screenSystemInstruction()), mode.id),
+    } });
+    let first = true;
+    try {
+        const response = await runGeminiRequest((remaining, _attempt, signal) => analyzeLiveScreen({
+            model, image: base64Data, prompt: question, signal,
+            connect: options => connectGeminiLiveWithGuard(client, options, Math.min(15000, remaining), signal),
+            config: { responseModalities: [Modality.AUDIO], outputAudioTranscription: {},
+                mediaResolution: 'MEDIA_RESOLUTION_MEDIUM', maxOutputTokens: Math.max(8192, mode.maxTokens * 4),
+                systemInstruction: params.config.systemInstruction, ...(tools.length ? { tools } : {}) },
+            onText: bindRequestCallback((text, grounding) => {
+                sendToRenderer(first ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), grounding, model });
+                first = false;
+            }),
+            onUsage: bindRequestCallback(usage => recordRequestUsage({ inputTokens: usage.promptTokenCount,
+                outputTokens: usage.responseTokenCount, thinkingTokens: usage.thoughtsTokenCount, totalTokens: usage.totalTokenCount })),
+        }), { operation: 'screen', model, apiKey, signal: getRequestSignal(), budgetMs: SCREEN_PROVIDER_BUDGET_MS, searchAttached: Boolean(tools.length) });
+        assertCurrentRequest();
+        if (response.grounding) sendToRenderer('update-response', response.text, { ...getRequestMetadata(), grounding: response.grounding, model });
+        saveScreenAnalysis(question, response.text, model, response.grounding);
+        incrementLimitCount(model);
+        return { success: true, ...response, model };
+    } catch (error) {
+        const failure = classifyGeminiFailure(error, 'screen', model);
+        return { success: false, cancelled: failure.category === 'cancelled', error: failure.message, failure };
+    }
+}
+
 async function sendImageToGeminiHttp(base64Data, prompt) {
-    const model = normalizeGeminiModelId(getAvailableModel());
+    const model = selectedGeminiScreenModel();
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     try {
@@ -1204,7 +1252,7 @@ function validateUserRequestContext(value) {
 
 function userRequestFailure(error, operation) {
     const cancelled = error?.name === 'AbortError' && !/timed? out|timeout/i.test(error.message || '');
-    const failure = currentProviderMode === 'byok' ? classifyGeminiFailure(error, operation, getAvailableModel())
+    const failure = currentProviderMode === 'byok' ? classifyGeminiFailure(error, operation, operation === 'screen' ? selectedGeminiScreenModel() : getAvailableModel())
         : currentProviderMode === 'mistral' ? classifyMistralFailure(error, operation, currentMistralModel)
         : { operation, category: cancelled ? 'cancelled' : 'request-failed',
             message: cancelled ? 'Request cancelled.' : `${currentProviderMode === 'local' ? 'Local AI' : 'Groq'} could not complete this request. Check provider settings and retry; your draft is retained.` };
@@ -1344,7 +1392,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         };
         if (['send-audio-content', 'send-mic-audio-content', 'audio-stream-end'].includes(channel)) {
             const audioEpoch = args[0]?.uiEpoch;
-            if (!mainSessionActive || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
+            if (!mainSessionActive || getPreferences().audioMode === 'off' || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
                 return { success: true, ignored: true };
             }
         }
@@ -1406,6 +1454,17 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         }
 
         currentProviderMode = 'byok';
+        if (getPreferences().audioMode === 'off') {
+            geminiSessionRef.current = null;
+            currentSystemPrompt = getSystemPrompt(profile, customPrompt, searchState.httpEffective);
+            initializeNewSession(profile, customPrompt);
+            sessionParams = { apiKey, language, profile, customPrompt, provider: 'byok', audioOff: true };
+            searchState = { ...searchState, liveEffective: false, liveReason: 'Audio is off for this session.',
+                status: searchState.httpEffective ? 'enabled' : searchState.status };
+            sendToRenderer('search-state', { ...searchState });
+            publishProviderState('ready');
+            return { success: true, provider: 'gemini', audioReady: false, search: { ...searchState } };
+        }
         const session = await initializeGeminiSession(apiKey, customPrompt, profile, language);
         if (session) {
             geminiSessionRef.current = session;
@@ -1525,18 +1584,17 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
 
     register('send-image-content', async (event, payload) => {
         const { data, prompt } = payload || {};
-        if (typeof data !== 'string' || data.length > 20000000 || typeof prompt !== 'string' || prompt.length > 32000) {
-            return { success: false, error: 'Invalid image request' };
+        if (typeof prompt !== 'string' || prompt.length > 32000 || !validateScreenImage(data, nativeImage)) {
+            return { success: false, error: 'Invalid JPEG screenshot. Capture the screen again or select a smaller region.' };
         }
         const request = validateUserRequestContext(payload.request);
         return runSessionRequest('screen', async () => {
             sendToRenderer('screen-analysis-started', null);
             let result;
             try {
-                if (Buffer.from(data, 'base64').length < 1000) result = { success: false, error: 'Image buffer too small' };
-                else if (currentProviderMode === 'local') result = await getLocalAi().sendLocalImage(data, prompt);
+                if (currentProviderMode === 'local') result = await getLocalAi().sendLocalImage(data, prompt);
                 else if (currentProviderMode === 'mistral') result = await sendToMistral(prompt, data);
-                else result = currentProviderMode === 'groq' ? await sendImageToGroq(data, prompt) : await sendImageToGeminiHttp(data, prompt);
+                else result = currentProviderMode === 'groq' ? await sendImageToGroq(data, prompt) : await sendImageToGemini(data, prompt);
             } catch (error) { result = userRequestFailure(error, 'screen'); }
             result = reportUserRequestResult(result, 'screen');
             sendToRenderer('screen-analysis-complete', result);
@@ -1596,6 +1654,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     register('retry-session-connection', async (_event, options = {}) => {
         if (!options || typeof options !== 'object' || typeof options.withoutSearch !== 'boolean') return { success: false, error: 'Invalid recovery options' };
         if (currentProviderMode !== 'byok' || !sessionParams?.apiKey || !mainSessionActive) return { success: false, error: 'No Gemini session to reconnect' };
+        if (sessionParams.audioOff) return { success: true, search: { ...searchState } };
         if (manualReconnectPromise) return manualReconnectPromise.then(success => ({ success, failure: lastGeminiFailure, search: { ...searchState } }));
         const model = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-3.8-live');
         const baseKey = cooldownKey(sessionParams.apiKey, model);

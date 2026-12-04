@@ -11,7 +11,7 @@ const {
 const { geminiFixture } = require('./helpers/gemini-fixture');
 
 const imagePayload = () => ({
-    data: Buffer.alloc(1100).toString('base64'),
+    data: require('./helpers/screen-image').jpeg,
     mimeType: 'image/jpeg',
     prompt: 'Analyze the visible interview question',
 });

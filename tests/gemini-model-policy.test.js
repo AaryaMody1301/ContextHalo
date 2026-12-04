@@ -17,15 +17,14 @@ test('Gemini policy covers current stable text, screen and Live model families',
         'gemini-4-hydrogen',
         'gemini-4-carbon',
         'gemini-4-neon',
-        'gemini-4-argon',
         'gemini-3.8-flash',
         'gemini-3.6-flash',
         'gemini-3.5-flash-lite',
         'gemini-3.1-flash-lite',
     ]);
     assert.deepEqual(geminiModelPolicy('gemini-4-hydrogen').thinkingLevels, ['low', 'medium', 'high', 'xhigh']);
-    assert.deepEqual(GEMINI_LIVE_SELECTABLE_IDS, ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
-    assert.deepEqual(GEMINI_LIVE_MAPPED_IDS, ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(GEMINI_LIVE_SELECTABLE_IDS, ['gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(GEMINI_LIVE_MAPPED_IDS, ['gemini-4-live', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
 
     for (const id of GEMINI_SCREEN_MODEL_IDS.filter(id => geminiModelPolicy(id).lifecycle === 'stable')) {
         const policy = geminiModelPolicy(id);
@@ -51,7 +50,7 @@ test('Gemini 2.5 Flash-Lite is offered for eligible projects and uses the legacy
 });
 
 test('deprecated Gemini aliases disclose provider redirects without changing saved selections', () => {
-    for (const [id, replacement] of [['gemini-3.7-flash', 'gemini-3.8-flash'], ['gemini-3.5-flash', 'gemini-3.6-flash']]) {
+    for (const [id, replacement] of [['gemini-4-argon', 'gemini-4-carbon'], ['gemini-3.7-flash', 'gemini-3.8-flash'], ['gemini-3.5-flash', 'gemini-3.6-flash']]) {
         assert.equal(geminiModelPolicy(id).lifecycle, 'deprecated');
         assert.equal(geminiModelPolicy(id).replacement, replacement);
         assert.match(geminiCapabilityLabel(id), /Deprecated/);
@@ -59,6 +58,13 @@ test('deprecated Gemini aliases disclose provider redirects without changing sav
         assert.ok(!GEMINI_SCREEN_MODEL_IDS.includes(id));
         assert.deepEqual(screenThinkingConfigForModel(id), { thinkingConfig: { thinkingLevel: 'low' } });
     }
+});
+
+test('Gemini 4 Live exposes explicit screen support and Argon discloses its redirect date', () => {
+    assert.equal(geminiModelPolicy('gemini-4-live').route, 'live');
+    assert.ok(geminiModelPolicy('gemini-4-live').roles.includes('screen'));
+    assert.match(geminiCapabilityLabel('gemini-4-live'), /Spoken-answer transcript/);
+    assert.match(geminiCapabilityLabel('gemini-4-argon'), /2026-12-15/);
 });
 
 test('mapped Flash thinking options stay compatible with documented provider redirects', () => {

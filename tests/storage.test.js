@@ -210,12 +210,31 @@ test('backend keeps providers isolated and routes screenshots to the matching pr
     const gemini = fs.readFileSync(path.join(process.cwd(), 'src', 'utils', 'gemini.js'), 'utf8');
     assert.match(gemini, /currentProviderMode = 'groq'/);
     assert.match(gemini, /geminiSessionRef\.current = null/);
-    assert.match(gemini, /currentProviderMode === 'groq' \? await sendImageToGroq\(data, prompt\) : await sendImageToGeminiHttp\(data, prompt\)/);
+    assert.match(gemini, /currentProviderMode === 'groq' \? await sendImageToGroq\(data, prompt\) : await sendImageToGemini\(data, prompt\)/);
     const audio = fs.readFileSync(path.join(process.cwd(), 'src', 'utils', 'runtimeHardeningMain.js'), 'utf8');
     assert.match(audio, /groqTranscriptionModel/);
     assert.match(audio, /whisper-large-v3-turbo/);
     assert.match(gemini, /const liveModel = normalizeGeminiModelId\(getConfig\(\)\.geminiLiveModel/);
     assert.match(gemini, /model: liveModel/);
+});
+
+test('screen model is independent of typed Gemini selection and rejects unsupported screen routes', t => {
+    const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'halo-screen-selection-'));
+    const originalHomedir = os.homedir;
+    os.homedir = () => tempHome;
+    const storagePath = require.resolve('../src/storage');
+    delete require.cache[storagePath];
+    const storage = require(storagePath);
+    t.after(() => { delete require.cache[storagePath]; os.homedir = originalHomedir; fs.rmSync(tempHome, { recursive: true, force: true }); });
+    storage.initializeStorage();
+    storage.updateConfig('geminiHttpModel', 'gemini-3.8-flash');
+    assert.equal(storage.getConfig().geminiScreenModel, 'same-as-text');
+    storage.updateConfig('geminiScreenModel', 'gemini-4-live');
+    assert.equal(storage.getConfig().geminiScreenModel, 'gemini-4-live');
+    assert.equal(storage.getAvailableModel(), 'gemini-3.8-flash');
+    assert.throws(() => storage.updateConfig('geminiScreenModel', 'gemini-3.8-live'), /supported screen/);
+    assert.equal(storage.getConfig().geminiScreenModel, 'gemini-4-live');
+    storage.updateConfig('geminiScreenModel', 'same-as-text');
 });
 
 test('supported Electron runtime and lockfile stay aligned', () => {

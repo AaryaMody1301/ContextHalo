@@ -214,6 +214,7 @@ function wrapWindowsIpcHandler(channel, handler) {
             if (!acceptingAudio || (sessionEpoch !== undefined && payload?.uiEpoch !== sessionEpoch)) return { success: true, ignored: true };
             if (!payload || typeof payload.data !== 'string' || payload.data.length > 262144) return { success: false, error: 'Invalid audio payload' };
             const mode = storage.getPreferences().audioMode || 'speaker_only';
+            if (mode === 'off') return { success: true, ignored: true };
             if (process.platform === 'win32' && mode === 'both') {
                 return enqueueMixedWindowsAudio(channel, event, payload);
             }

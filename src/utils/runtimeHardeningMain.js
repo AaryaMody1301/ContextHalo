@@ -250,6 +250,7 @@ function processGroqVadChunk(event, data, mimeType) {
 
 function shouldForwardAudioChannel(channel) {
     const mode = storage.getPreferences().audioMode || 'speaker_only';
+    if (mode === 'off') return false;
 
     if (runtimeProviderMode === 'groq') {
         if (mode === 'mic_only') return channel === 'send-mic-audio-content';

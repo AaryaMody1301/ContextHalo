@@ -4,7 +4,7 @@ const { setImmediate: tick } = require('node:timers/promises');
 const { geminiFixture } = require('./helpers/gemini-fixture');
 
 const screenPayload = () => ({
-    data: Buffer.alloc(1200).toString('base64'),
+    data: require('./helpers/screen-image').jpeg,
     mimeType: 'image/jpeg',
     prompt: 'Analyze the visible interview question',
 });

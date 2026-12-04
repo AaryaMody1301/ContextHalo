@@ -274,7 +274,7 @@ export class ContextHaloApp extends LitElement {
         if (state === 'preparing' || state === 'recovering') return 'Capture starting';
         const screenStatus = screen ? 'Screen capture active' : 'Screen capture stopped';
         if (this.providerMode === 'mistral') return `${screenStatus} · audio off`;
-        if (!audioReady) return `${screenStatus} · audio stopped`;
+        if (!audioReady) return `${screenStatus} · ${this.captureState.audioMode === 'off' ? 'audio off' : 'audio stopped'}`;
         const inputs = [microphone ? 'microphone' : '', system ? 'speaker audio' : ''].filter(Boolean).join(' + ');
         return `${screenStatus} · ${inputs || 'audio'} active`;
     }
@@ -849,6 +849,7 @@ export class ContextHaloApp extends LitElement {
             case 'customize':
                 return html`
                     <customize-view
+                        .sessionActive=${this.sessionActive || this.isInitializing}
                         .selectedProfile=${this.selectedProfile}
                         .selectedLanguage=${this.selectedLanguage}
                         .selectedScreenshotInterval=${this.selectedScreenshotInterval}

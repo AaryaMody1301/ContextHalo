@@ -86,6 +86,7 @@ function buildGeminiCatalog(rawModels) {
         liveMapped,
         generate,
         screen,
+        screenLive: live.filter(model => geminiModelPolicy(model.id)?.roles.includes('screen')),
         recommended: {
             live: pick(live, ['gemini-3.8-live']),
             screen: pick(screen.filter(model => !geminiModelPolicy(model.id)?.paidOnly),

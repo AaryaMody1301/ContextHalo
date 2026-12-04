@@ -30,12 +30,44 @@ test('duplicate capture starts share permission work, and cancelled permission r
     assert.equal(f.api.getCaptureState().state, 'stopped');
 });
 
-test('denied microphone-only capture cleans the screen and never reports audio ready', async () => {
+test('denied microphone-only capture retains the screen and never reports audio ready', async t => {
     const f = rendererFixture({ audioMode: 'mic_only', mic: async () => { throw new Error('Denied'); } });
-    assert.equal(await f.api.startCapture(), false);
+    t.after(() => f.api.stopCapture());
+    assert.equal(await f.api.startCapture(), true);
     assert.equal(f.api.getCaptureState().audioReady, false);
-    assert.match(f.api.getCaptureState().warning, /Microphone capture is unavailable/);
-    assert.ok(f.media.getTracks().every(track => track.readyState === 'ended'));
+    assert.match(f.api.getCaptureState().warning, /Microphone unavailable; screen analysis remains available/);
+    assert.equal((await f.api.captureManualScreenshot()).success, true);
+});
+
+test('audio-off screen capture neither requests nor forwards audio', async t => {
+    const f = rendererFixture({ audioMode: 'off', media: stream('video') });
+    t.after(() => f.api.stopCapture());
+    assert.equal(await f.api.startCapture(), true);
+    assert.equal(f.api.getCaptureState().audioReady, false);
+    assert.equal(f.api.getCaptureState().screen, true);
+    assert.equal(f.calls.find(([name]) => name === 'display')[1].audio, false);
+    assert.equal(f.calls.some(([name]) => name === 'microphone'), false);
+    assert.equal((await f.api.captureManualScreenshot()).success, true);
+});
+
+test('missing system audio preserves working screen analysis with an explicit warning', async t => {
+    const f = rendererFixture({ audioMode: 'speaker_only', media: stream('video') });
+    t.after(() => f.api.stopCapture());
+    assert.equal(await f.api.startCapture(), true);
+    assert.equal(f.api.getCaptureState().audioReady, false);
+    assert.match(f.api.getCaptureState().warning, /System audio loopback is unavailable/);
+    assert.equal((await f.api.captureManualScreenshot()).success, true);
+});
+
+test('failed microphone processing releases the granted microphone while preserving speaker and screen', async t => {
+    let modules = 0;
+    const f = rendererFixture({ audioMode: 'both', addModule: async () => { if (++modules === 2) throw new Error('Processor failed'); } });
+    t.after(() => f.api.stopCapture());
+    assert.equal(await f.api.startCapture(), true);
+    assert.equal(f.api.getCaptureState().microphone, false);
+    assert.equal(f.api.getCaptureState().system, true);
+    assert.ok(f.microphone.getTracks().every(track => track.readyState === 'ended'));
+    assert.equal((await f.api.captureManualScreenshot()).success, true);
 });
 
 test('mixed-mode microphone denial is explicit speaker-only degradation, not fake mixed audio', async t => {

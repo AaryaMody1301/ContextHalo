@@ -176,6 +176,7 @@ export class CustomizeView extends LitElement {
     ];
 
     static properties = {
+        sessionActive: { type: Boolean },
         selectedProfile: { type: String },
         selectedLanguage: { type: String },
         selectedScreenshotInterval: { type: String },
@@ -377,6 +378,7 @@ export class CustomizeView extends LitElement {
     }
 
     handleAudioModeSelect(e) {
+        if (this.sessionActive) return;
         this.audioMode = e.target.value;
         this.requestUpdate();
         return this._savePreference('audioMode', this.audioMode);
@@ -627,13 +629,15 @@ export class CustomizeView extends LitElement {
                 <div class="form-grid">
                     <div class="form-group">
                         <label class="form-label" for="audio-mode">Audio Mode</label>
-                        <select id="audio-mode" class="control" .value=${this.audioMode} @change=${this.handleAudioModeSelect}>
+                        <select id="audio-mode" class="control" .value=${this.audioMode} ?disabled=${this.sessionActive} @change=${this.handleAudioModeSelect}>
                             <option value="speaker_only">Speaker Only (Interviewer)</option>
                             <option value="mic_only">Microphone Only (Me)</option>
                             <option value="both">Both Speaker and Microphone</option>
+                            <option value="off">Audio Off (Text and Screenshots)</option>
                         </select>
+                        <p class="form-hint">End the active session before changing audio mode.</p>
                     </div>
-                    ${this.audioMode !== 'speaker_only' ? html`
+                    ${['mic_only', 'both'].includes(this.audioMode) ? html`
                         <div class="warning-callout">Microphone capture requires permission. Mixed audio includes both your voice and speaker audio; use headphones to reduce echo.</div>
                     ` : ''}
                     <div class="form-group">

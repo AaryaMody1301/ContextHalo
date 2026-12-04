@@ -92,7 +92,7 @@ test('Search on/off is applied consistently to Live, typed and screen calls; SDK
         const f = fixture(t, { search });
         assert.equal((await f.start()).success, true);
         assert.equal((await f.call('send-text-message', 'Question')).success, true);
-        assert.equal((await f.call('send-image-content', { data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Analyze' })).success, true);
+        assert.equal((await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Analyze' })).success, true);
         assert.equal(Boolean(f.connections[0].config.tools?.length), search);
         assert.equal(f.generated.length, 2);
         for (const request of f.generated) {
@@ -126,7 +126,7 @@ test('explicit continue-without-Search covers subsequent Live, typed, screen and
     assert.equal(f.connections[1].config.tools, undefined);
     assert.doesNotMatch(f.connections[1].config.systemInstruction, /SEARCH TOOL USAGE/);
     await f.call('send-text-message', 'Second question');
-    await f.call('send-image-content', { data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Analyze' });
+    await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Analyze' });
     for (const request of f.generated.slice(1)) {
         assert.equal(request.config.tools, undefined);
         assert.doesNotMatch(request.config.systemInstruction, /SEARCH TOOL USAGE/);

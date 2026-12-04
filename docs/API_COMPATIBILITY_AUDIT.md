@@ -1,5 +1,7 @@
 # API compatibility and release gates - 2026-09-21
 
+Current follow-up: [4 December 2026 provider and Live screen update](PROVIDER_UPDATE_2026-12-04.md). The dated sections below retain their original validation scope.
+
 Latest review: [API documentation and code deep check, October 12](API_DEEP_CHECK_2026-10-12.md). Earlier implementation and dependency changes: [API compatibility implementation, October 9](API_COMPATIBILITY_IMPLEMENTATION_2026-10-09.md). The September results below are historical; their recorded versions and validation results are preserved.
 
 October 12 latency follow-up: Gemini text/screen calls now make at most three attempts (initial request plus two retries), reducing persistent-failure backoff from 15 to 3 seconds before jitter and provider delays. Error-body reads are limited to one second after HTTP failure headers arrive, preserving status and Retry-After instead of waiting for the generation deadline. Screenshots and Instant text use `minimal` thinking only on explicitly selected models that support it; Flash 3.8 and its 3.7 alias retain `low`. These changes do not eliminate provider overload or establish live Gemini/Groq latency parity. References: [Google API errors](https://ai.google.dev/gemini-api/docs/api-errors) and [Generate Content thinking](https://ai.google.dev/gemini-api/docs/generate-content/thinking).

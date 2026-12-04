@@ -292,9 +292,20 @@ async function rendererBehaviorSmoke() {
     } finally { home._useCustomLocalLlmModel = customModel; }
     const savedLocalSettings = await api.storage.getPreferences();
     const savedHttpModel = (await api.storage.getConfig()).geminiHttpModel;
+    const savedScreenModel = (await api.storage.getConfig()).geminiScreenModel;
+    const savedScreenUi = { _geminiCatalog: home._geminiCatalog, _geminiScreenModel: home._geminiScreenModel };
     try {
         await api.storage.updateConfig('geminiHttpModel', 'gemini-2.5-flash-lite');
         verify((await api.storage.getConfig()).geminiHttpModel === 'gemini-2.5-flash-lite', 'Gemini HTTP selection survives a real storage round trip');
+        home._geminiScreenModel = 'same-as-text';
+        home._geminiCatalog = { all: [{ id: 'gemini-4-live' }], screen: [], live: [{ id: 'gemini-4-live' }], screenLive: [{ id: 'gemini-4-live' }] };
+        render(home._renderHostedProvider('gemini'), picker);
+        const screenModel = picker.querySelector('#screen-analysis-model');
+        verify(screenModel?.value === 'same-as-text' && [...screenModel.options].some(option => option.value === 'gemini-4-live'), 'Gemini Live screen analysis is an explicit model choice');
+        screenModel.value = 'gemini-4-live'; screenModel.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites;
+        const screenConfig = await api.storage.getConfig();
+        verify(screenConfig.geminiScreenModel === 'gemini-4-live' && screenConfig.geminiHttpModel === 'gemini-2.5-flash-lite', 'Screen model selection persists without changing typed requests');
         await api.storage.updatePreference('localBackend', 'cpu');
         await api.storage.updatePreference('localOffline', true);
         await api.storage.updatePreference('providerMode', 'local');
@@ -318,6 +329,8 @@ async function rendererBehaviorSmoke() {
         await api.storage.updatePreference('localOffline', savedLocalSettings.localOffline);
         await api.storage.updatePreference('localBackend', savedLocalSettings.localBackend);
         await api.storage.updateConfig('geminiHttpModel', savedHttpModel);
+        await api.storage.updateConfig('geminiScreenModel', savedScreenModel || 'same-as-text');
+        Object.assign(home, savedScreenUi);
     }
 
     const settingsPrototype = customElements.get('customize-view').prototype;
@@ -653,6 +666,15 @@ function installWindowsSmokeCheck(window) {
                 loop.disable();
             }
             const { checks, measurements } = smoke;
+            const jpeg = await window.webContents.executeJavaScript(`(() => {
+                const canvas = document.createElement('canvas'); canvas.width = 32; canvas.height = 24;
+                canvas.getContext('2d').fillRect(0, 0, 32, 24);
+                return canvas.toDataURL('image/jpeg').split(',')[1];
+            })()`, true);
+            const { validateScreenImage } = require('../src/utils/screenImage');
+            if (!validateScreenImage(jpeg, require('electron').nativeImage)
+                || validateScreenImage('!' + jpeg, require('electron').nativeImage)) throw new Error('Native screenshot JPEG validation failed');
+            checks.push('native screenshot JPEG decoding and invalid-input rejection');
             const performanceEvidence = { ...measurements, idle, mainLoopP95Ms: loop.percentile(95) / 1e6 };
             console.log('[Windows behavior smoke] ' + JSON.stringify(checks));
             console.log('[Windows performance] ' + JSON.stringify(performanceEvidence));

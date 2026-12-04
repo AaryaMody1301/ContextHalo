@@ -47,7 +47,7 @@ test('HTTP operation enforces its own budget even if an SDK ignores cancellation
 test('typed and screen calls receive a bounded operation signal and no 27-second attempt cap', async t => {
     const f = geminiFixture({ model: 'gemini-3.8-flash' }); t.after(f.close); await f.start();
     assert.equal((await f.call('send-text-message', 'Explain the SQL join')).success, true);
-    assert.equal((await f.call('send-image-content', { data: Buffer.alloc(1200).toString('base64'), prompt: 'Read code' })).success, true);
+    assert.equal((await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, prompt: 'Read code' })).success, true);
     for (const call of f.generated) {
         assert.ok(call.config.httpOptions.timeout > 60000);
         assert.ok(call.config.abortSignal);
@@ -295,7 +295,7 @@ test('sixty minutes of virtual 100 ms audio plus six rotations stays bounded and
             await fake.next();
             assert.equal(f.connections.at(-1).config.sessionResumption.handle, `minute-${minute}`);
         }
-        if (minute % 5 === 0) assert.equal((await f.call('send-image-content', { data: Buffer.alloc(1200).toString('base64'), prompt: 'Screen during interview' })).success, true);
+        if (minute % 5 === 0) assert.equal((await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, prompt: 'Screen during interview' })).success, true);
     }
     assert.equal(sent, 36000); assert.equal(f.connections.length, 7);
     assert.equal(f.generated.length, 12); assert.equal(fake.live().length, 0);

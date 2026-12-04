@@ -20,7 +20,8 @@ const GEMINI_MODEL_POLICY = Object.freeze({
     'gemini-4-hydrogen': gemini4GeneratePolicy(['low', 'medium', 'high', 'xhigh'], 'high'),
     'gemini-4-carbon': gemini4GeneratePolicy(['low', 'medium', 'high'], 'medium', true),
     'gemini-4-neon': gemini4GeneratePolicy(['low', 'medium', 'high', 'xhigh'], 'high', true),
-    'gemini-4-argon': gemini4GeneratePolicy(['low', 'medium', 'high'], 'medium', true),
+    'gemini-4-argon': Object.freeze({ ...gemini4GeneratePolicy(['low', 'medium', 'high'], 'medium', true),
+        lifecycle: 'deprecated', replacement: 'gemini-4-carbon', redirectDate: '2026-12-15' }),
     'gemini-3.8-flash': Object.freeze({
         lifecycle: 'stable',
         route: 'generate',
@@ -122,6 +123,20 @@ const GEMINI_MODEL_POLICY = Object.freeze({
         outputTokenLimit: 65536,
         contextHaloCompatibility: 'supported',
     }),
+    'gemini-4-live': Object.freeze({
+        lifecycle: 'stable',
+        route: 'live',
+        roles: Object.freeze(['live', 'screen']),
+        inputs: Object.freeze(['text', 'image', 'audio', 'video']),
+        outputs: Object.freeze(['audio', 'transcription']),
+        search: true,
+        live: true,
+        thinkingLevels: Object.freeze(['minimal', 'low', 'medium', 'high']),
+        defaultThinking: 'minimal',
+        inputTokenLimit: 131072,
+        outputTokenLimit: 65536,
+        contextHaloCompatibility: 'supported',
+    }),
     'gemini-3.8-live': Object.freeze({
         lifecycle: 'stable',
         route: 'live',
@@ -190,8 +205,9 @@ function geminiCapabilityLabel(model) {
     const policy = geminiModelPolicy(model);
     if (!policy) return '';
     if (policy.lifecycle === 'legacy') return 'Legacy project access · Text/Image · Search';
-    if (policy.lifecycle === 'deprecated') return `Deprecated · Google routes requests to ${policy.replacement}; select a current model explicitly`;
+    if (policy.lifecycle === 'deprecated') return `Deprecated · ${policy.redirectDate ? `Redirects to ${policy.replacement} from ${policy.redirectDate}` : `Google routes requests to ${policy.replacement}`}; select a current model explicitly`;
     if (policy.route === 'live') {
+        if (policy.roles.includes('screen')) return 'Stable · Live audio / screen · Spoken-answer transcript · Fast mode';
         if (policy.requiresInteractionStatus) {
             return 'Stable · Live audio · Search · Extended Thinking';
         }

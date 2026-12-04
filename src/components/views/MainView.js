@@ -691,6 +691,7 @@ export class MainView extends LitElement {
         _mistralKey: { state: true },
         _mistralModel: { state: true },
         _geminiLiveModel: { state: true },
+        _geminiScreenModel: { state: true },
         _groqModel: { state: true },
         _groqImageModel: { state: true },
         _disableGroqThinking: { state: true },
@@ -736,6 +737,7 @@ export class MainView extends LitElement {
         this._mistralKey = '';
         this._mistralModel = MISTRAL_MODELS.find(model => model.recommended).id;
         this._geminiLiveModel = GEMINI_DEFAULTS.live;
+        this._geminiScreenModel = 'same-as-text';
         this._groqModel = GROQ_DEFAULTS.chat;
         this._groqImageModel = GROQ_DEFAULTS.vision;
         this._disableGroqThinking = true;
@@ -778,6 +780,7 @@ export class MainView extends LitElement {
             this._savedKeys = { gemini: credentialStatus.gemini === true, groq: credentialStatus.groq === true, mistral: credentialStatus.mistral === true };
             this._geminiLiveModel = config.geminiLiveModel || GEMINI_DEFAULTS.live;
             this._geminiHttpModel = config.geminiHttpModel || GEMINI_DEFAULTS.screen;
+            this._geminiScreenModel = config.geminiScreenModel || 'same-as-text';
             this._groqTranscriptionModel = config.groqTranscriptionModel || GROQ_DEFAULTS.transcription;
             this._groqModel = config.groqModel || GROQ_DEFAULTS.chat;
             this._groqImageModel = config.groqImageModel || GROQ_DEFAULTS.vision;
@@ -935,7 +938,8 @@ export class MainView extends LitElement {
             }
             if (!result?.success) throw new Error('Model discovery failed. Check the provider key or retry.');
             this[gemini ? '_geminiCatalog' : '_groqCatalog'] = result.data;
-            const selections = gemini ? [this._geminiLiveModel, this._geminiHttpModel]
+            const selections = gemini ? [this._geminiLiveModel, this._geminiHttpModel,
+                ...(this._geminiScreenModel && this._geminiScreenModel !== 'same-as-text' ? [this._geminiScreenModel] : [])]
                 : [this._groqModel, this._groqImageModel, this._groqTranscriptionModel];
             const missing = selections.filter(id => id && !result.data?.all?.some(model =>
                 model.id === (gemini ? id.trim().toLowerCase().replace(/^models\//, '') : id)));
@@ -954,6 +958,12 @@ export class MainView extends LitElement {
         this._geminiHttpModel = value;
         this.requestUpdate();
         return this._persistConfiguration('config', 'geminiHttpModel', value);
+    }
+
+    _saveGeminiScreenModel(value) {
+        this._geminiScreenModel = value;
+        this.requestUpdate();
+        return this._persistConfiguration('config', 'geminiScreenModel', value);
     }
 
     _saveGroqTranscriptionModel(value) {
@@ -1094,14 +1104,15 @@ export class MainView extends LitElement {
         if (!this._hasConfiguredProvider()) return 'First-time setup: add a provider key below, or choose Local AI.';
         if (this._mode === 'local' && this._localOffline) return 'Offline is selected. Start checks the cached runners and models.';
         if (this._mode === 'local') return 'Start checks your local runners and models. First use may require downloads.';
-        return this._mode === 'byok' ? 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
+        return this._mode === 'byok' ? this._audioMode === 'off' ? 'Audio is off. Text and screen access are checked on use.'
+            : 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
             : 'Start opens the session. Your provider checks key and model access on each request.';
     }
 
     _renderLaunch() {
         const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral' }[this._mode] || 'Provider';
         const audio = this._mode === 'mistral' ? 'Text and screenshots; audio off'
-            : { speaker_only: 'Speaker audio', mic_only: 'Microphone', both: 'Microphone and speaker audio' }[this._audioMode] || 'Audio input';
+            : { off: 'Audio off', speaker_only: 'Speaker audio', mic_only: 'Microphone', both: 'Microphone and speaker audio' }[this._audioMode] || 'Audio input';
         const { captureState, captureSourceUnavailable } = getContextState();
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
@@ -1254,11 +1265,16 @@ export class MainView extends LitElement {
         const fields = gemini ? [
             { label: 'Gemini Live Model', value: this._geminiLiveModel, preferred: catalog?.live, all: catalog?.live || [],
                 currentModel: all.find(model => model.id === this._geminiLiveModel), allowAdvanced: false, onSave: this._saveGeminiLiveModel,
-                helper: 'Choose a Live audio model listed for your key. Gemini 3.8 Live is the low-latency default. Extended Thinking can continue reasoning between spoken updates.' },
-            { label: 'Text / Screen Analysis Model', value: this._geminiHttpModel, preferred: catalog?.screen, all: catalog?.screen || [],
+                helper: 'Choose a Live audio model listed for your key. Gemini 4 Live uses its fast mode. Gemini 3.8 Live remains the default. Extended Thinking can continue reasoning between spoken updates.' },
+            { label: 'Text Model', value: this._geminiHttpModel, preferred: catalog?.screen, all: catalog?.screen || [],
                 currentModel: all.find(model => model.id === this._geminiHttpModel),
                 allowAdvanced: false, onSave: this._saveGeminiHttpModel,
                 helper: 'Gemini 4 Hydrogen supports typed requests and screenshots. Gemini 3.8 Flash is the default for new installs. Some models require a paid tier.' },
+            { label: 'Screen Analysis Model', value: this._geminiScreenModel,
+                preferred: [{ id: 'same-as-text', displayName: 'Same as Text Model' }, ...(catalog?.screen || []), ...(catalog?.screenLive || [])],
+                all: [], currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: false,
+                onSave: this._saveGeminiScreenModel,
+                helper: 'Gemini 4 Live returns a spoken-answer transcript. Use a text model for exact code or formatting. Live still has token limits; its screen requests share the project/model allowance with voice.' },
         ] : [
             { label: 'Text / Reasoning Model', value: this._groqModel, preferred: catalog?.chat, all, onSave: this._saveGroqModel },
             { label: 'Screenshot / Vision Model', value: this._groqImageModel, preferred: catalog?.vision, all, onSave: this._saveGroqImageModel,
@@ -1297,7 +1313,7 @@ export class MainView extends LitElement {
                         <select id="mistral-model" .value=${this._mistralModel} ?disabled=${this.sessionActive || this.isInitializing} @change=${event => this._saveMistralModel(event.target.value)}>
                             ${MISTRAL_MODELS.map(model => html`<option value=${model.id} ?selected=${model.id === this._mistralModel}>${model.displayName}${model.recommended ? ' (recommended)' : ''} · ${model.id}</option>`)}
                         </select>
-                        <p>All choices support text and screenshots. Use a Studio API key from a workspace with API access and available usage. Check the workspace allowance in Mistral Admin. Small 4 reasoning is off. End the session before changing models.</p>` : html`<details class="advanced-models"><summary>Advanced: model selection and capabilities</summary>
+                        <p>All choices support text and screenshots. Use a Studio API key from a workspace with API access and available usage. Check the workspace allowance in Mistral Admin. Small 4 reasoning is off; Large 4 uses low reasoning with a larger token budget and higher cost. End the session before changing models.</p>` : html`<details class="advanced-models"><summary>Advanced: model selection and capabilities</summary>
                         ${fields.map(field => renderModelPicker(this, { ...field, stale: catalog?.stale === true }))}
                     </details>`}
                     <div class="config-note">${gemini ? 'Search preferences apply to the next session. Live audio and text/screen Search may differ after recovery; Session details shows each route.' : `Google Search is not available in ${label} mode. Its saved preference is retained for Gemini.`}</div>

@@ -6,10 +6,10 @@
   "productionNpm": [
     {
       "package": "@google/genai",
-      "version": "3.6.1",
+      "version": "3.7.0",
       "license": "Apache-2.0",
-      "resolved": "https://registry.npmjs.org/@google/genai/-/genai-3.6.1.tgz",
-      "integrity": "sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==",
+      "resolved": "https://registry.npmjs.org/@google/genai/-/genai-3.7.0.tgz",
+      "integrity": "sha512-WiPge/smwzi7Mzg9q1UrUs5R9nNWkpvLf0eBwcBz3FPHomygGFnJ7A9/BxTNgyvr26Jx/kBpURSMa+nB7DBe/g==",
       "optional": false
     },
     {

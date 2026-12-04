@@ -20,7 +20,7 @@ test('a delayed screenshot cancellation cannot cancel a newer request or act on 
     t.after(() => f.close());
     await f.start('byok', { uiEpoch: 8 });
     const current = { requestId: 'current-screen', uiEpoch: 8 };
-    const pending = f.call('send-image-content', { data: Buffer.alloc(1200).toString('base64'), prompt: 'Synthetic screen', request: current });
+    const pending = f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, prompt: 'Synthetic screen', request: current });
     const signal = await started;
     assert.equal((await f.call('cancel-screen-analysis', { requestId: 'old-screen', uiEpoch: 8 })).success, true);
     assert.equal((await f.call('cancel-screen-analysis', { ...current, uiEpoch: 7 })).success, false);
@@ -117,7 +117,7 @@ for (const operation of ['text', 'screen']) test(`${operation}: explicit HTTP Se
     } }); t.after(() => f.close());
     await f.start('byok', { uiEpoch: 9 });
     const send = () => operation === 'text' ? f.call('send-text-message', 'Question')
-        : f.call('send-image-content', { data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Analyze' });
+        : f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Analyze' });
     const failed = await send();
     assert.equal(failed.success, false); assert.equal(failed.failure.canDisableSearch, true);
     assert.equal((await f.call('disable-http-search', { uiEpoch: 8 })).success, false);
