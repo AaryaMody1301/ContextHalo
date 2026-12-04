@@ -166,9 +166,9 @@ test('core Live reconnect replays local context rather than trusting an omitted 
     assert.equal(result.success, true, result.error);
     assert.equal(f.connections.length, 3);
     assert.equal(f.connections[2].config.sessionResumption, undefined);
-    assert.equal(f.connections[2].config.historyConfig.initialHistoryInClientContent, true);
-    assert.equal(clientContent.length, 1);
-    assert.match(JSON.stringify(clientContent), /Remember this question/);
+    assert.equal(f.connections[2].config.historyConfig, undefined);
+    assert.equal(clientContent.length, 0);
+    assert.match(f.connections[2].config.systemInstruction, /Remember this question/);
 });
 
 test('ending during HTTP retry backoff prevents a third attempt', async t => {

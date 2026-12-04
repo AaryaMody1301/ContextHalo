@@ -9,6 +9,8 @@ test('Gemini 4 Live is discoverable for voice and explicit screen use without en
     const catalog = buildGeminiCatalog([{ name: 'models/gemini-4-live', supportedGenerationMethods: ['bidiGenerateContent'] }]);
     assert.equal(catalog.live[0].id, 'gemini-4-live');
     assert.equal(catalog.screenLive[0].id, 'gemini-4-live');
+    assert.equal(catalog.textLive[0].id, 'gemini-4-live');
+    assert.equal(catalog.recommended.text, 'gemini-4-live');
     assert.equal(catalog.screen.length, 0);
     assert.equal(catalog.generate.length, 0);
 });
@@ -62,8 +64,8 @@ test('Gemini catalog separates Live and generateContent models from API metadata
         },
     ]);
 
-    assert.deepEqual(catalog.live.map(model => model.id).sort(), ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
-    assert.deepEqual(catalog.liveMapped.map(model => model.id).sort(), ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(catalog.live.map(model => model.id).sort(), ['gemini-3.1-flash-live-preview', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
+    assert.deepEqual(catalog.liveMapped.map(model => model.id).sort(), ['gemini-3.1-flash-live-preview', 'gemini-3.8-live', 'gemini-3.8-live-extended-thinking']);
     const extended = catalog.liveMapped.find(model => model.id === 'gemini-3.8-live-extended-thinking');
     assert.equal(extended.contextHaloCompatibility, 'supported');
     assert.match(extended.capabilityLabel, /Extended Thinking/);
@@ -79,7 +81,7 @@ test('Gemini catalog separates Live and generateContent models from API metadata
     assert.equal(catalog.screen.some(model => /pro-preview/.test(model.id)), false);
     assert.equal(catalog.all.find(model => model.id === 'gemini-3.7-flash').lifecycle, 'deprecated');
     assert.equal(catalog.recommended.live, 'gemini-3.8-live');
-    assert.equal(catalog.recommended.screen, 'gemini-4-hydrogen');
+    assert.equal(catalog.recommended.screen, 'gemini-3.8-live');
     assert.equal(catalog.generate.some(model => model.id === 'gemini-4-neon'), true);
     assert.equal(buildGeminiCatalog([{ name: 'models/gemini-4-neon', supportedActions: ['generateContent'] }]).recommended.screen, null);
     assert.match(catalog.screen.find(model => model.id === 'gemini-3.8-flash').capabilityLabel, /Thinking low\/medium\/high/);

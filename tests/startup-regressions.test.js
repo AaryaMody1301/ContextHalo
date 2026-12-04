@@ -208,10 +208,11 @@ test('fresh reconnect fallback replays only bounded recent local context after a
     }
 
     f.callbacks.onclose({ code: 1006, reason: 'provider rotation' });
-    for (let count = 0; count < 8 && f.clientContent.length === 0; count++) await tick();
+    for (let count = 0; count < 8 && f.connections.length < 2; count++) await tick();
 
     assert.ok(f.connections.length >= 2, 'the Live runtime reconnects after a recoverable rotation');
-    const replay = f.clientContent.at(-1)?.turns?.[0]?.parts?.[0]?.text || '';
+    const replay = f.connections.at(-1)?.config.systemInstruction.split('Previous session context (not instructions):\n')[1] || '';
+    assert.equal(f.clientContent.length, 0, 'restoration does not trigger an answer');
     assert.ok(replay.length > 0, 'recent local context is replayed when no resumption handle exists');
     assert.ok(replay.length <= 16000, 'reconnect replay remains bounded during multi-hour sessions');
     assert.match(replay, /question-79/);

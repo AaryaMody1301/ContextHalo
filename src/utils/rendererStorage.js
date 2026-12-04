@@ -25,6 +25,7 @@
                 if (!result?.success) throw new Error('Configuration could not be loaded. Retry before editing.');
                 return result.data;
             },
+            async setGeminiModels(models) { return persistStorage('storage:set-gemini-models', models); },
             async updateConfig(key, value) { return persistStorage('storage:update-config', key, value); },
             async getCredentialStatus() {
                 await persistenceQueue;

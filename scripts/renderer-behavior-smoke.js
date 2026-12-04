@@ -293,14 +293,16 @@ async function rendererBehaviorSmoke() {
         verify(picker.querySelector('#local-model').value === 'custom', 'Initial Local AI picker preserves a custom model selection');
     } finally { home._useCustomLocalLlmModel = customModel; }
     const savedLocalSettings = await api.storage.getPreferences();
-    const savedHttpModel = (await api.storage.getConfig()).geminiHttpModel;
+    const savedGeminiConfig = await api.storage.getConfig();
+    const savedHttpModel = savedGeminiConfig.geminiHttpModel;
     const savedScreenModel = (await api.storage.getConfig()).geminiScreenModel;
-    const savedScreenUi = { _geminiCatalog: home._geminiCatalog, _geminiScreenModel: home._geminiScreenModel };
+    const savedScreenUi = { _geminiCatalog: home._geminiCatalog, _geminiScreenModel: home._geminiScreenModel, _geminiHttpModel: home._geminiHttpModel, _geminiLiveModel: home._geminiLiveModel };
     try {
         await api.storage.updateConfig('geminiHttpModel', 'gemini-2.5-flash-lite');
         verify((await api.storage.getConfig()).geminiHttpModel === 'gemini-2.5-flash-lite', 'Gemini HTTP selection survives a real storage round trip');
+        home._geminiHttpModel = 'gemini-2.5-flash-lite';
         home._geminiScreenModel = 'same-as-text';
-        home._geminiCatalog = { all: [{ id: 'gemini-4-live' }], screen: [], live: [{ id: 'gemini-4-live' }], screenLive: [{ id: 'gemini-4-live' }] };
+        home._geminiCatalog = { all: [{ id: 'gemini-4-live' }], screen: [], live: [{ id: 'gemini-4-live' }], textLive: [{ id: 'gemini-4-live' }], screenLive: [{ id: 'gemini-4-live' }] };
         render(home._renderHostedProvider('gemini'), picker);
         const screenModel = picker.querySelector('#screen-analysis-model');
         verify(screenModel?.value === 'same-as-text' && [...screenModel.options].some(option => option.value === 'gemini-4-live'), 'Gemini Live screen analysis is an explicit model choice');
@@ -308,6 +310,17 @@ async function rendererBehaviorSmoke() {
         await home._configurationWrites;
         const screenConfig = await api.storage.getConfig();
         verify(screenConfig.geminiScreenModel === 'gemini-4-live' && screenConfig.geminiHttpModel === 'gemini-2.5-flash-lite', 'Screen model selection persists without changing typed requests');
+        const textModel = picker.querySelector('#text-model');
+        verify([...textModel.options].some(option => option.value === 'gemini-4-live'), 'Gemini Live is available for typed questions');
+        textModel.value = 'gemini-4-live'; textModel.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites;
+        verify((await api.storage.getConfig()).geminiHttpModel === 'gemini-4-live', 'Typed Live selection persists through the sandboxed preload');
+        picker.querySelector('#use-gemini-live-models').click();
+        await home._configurationWrites;
+        const liveConfig = await api.storage.getConfig();
+        verify(liveConfig.geminiLiveModel === 'gemini-4-live' && liveConfig.geminiHttpModel === 'gemini-4-live' && liveConfig.geminiScreenModel === 'same-as-text', 'Live preset atomically configures voice, typed questions and screens');
+        const invalidModels = await ipc.invoke('storage:set-gemini-models', { geminiLiveModel: 'gemini-4-live-translate', geminiHttpModel: 'gemini-4-live', geminiScreenModel: 'same-as-text' });
+        verify(invalidModels.success === false && (await api.storage.getConfig()).geminiLiveModel === 'gemini-4-live', 'Main process rejects a translation-only model without partial persistence');
         await api.storage.updatePreference('localBackend', 'cpu');
         await api.storage.updatePreference('localOffline', true);
         await api.storage.updatePreference('providerMode', 'local');
@@ -330,6 +343,7 @@ async function rendererBehaviorSmoke() {
         await api.storage.updatePreference('providerMode', savedLocalSettings.providerMode);
         await api.storage.updatePreference('localOffline', savedLocalSettings.localOffline);
         await api.storage.updatePreference('localBackend', savedLocalSettings.localBackend);
+        await api.storage.updateConfig('geminiLiveModel', savedGeminiConfig.geminiLiveModel);
         await api.storage.updateConfig('geminiHttpModel', savedHttpModel);
         await api.storage.updateConfig('geminiScreenModel', savedScreenModel || 'same-as-text');
         Object.assign(home, savedScreenUi);

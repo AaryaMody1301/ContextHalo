@@ -220,8 +220,8 @@ test('Search fallback on reconnect starts fresh rather than reusing a Search-ena
     assert.equal(f.connections[1].config.sessionResumption.handle, 'search-handle');
     assert.equal(f.connections[2].config.sessionResumption.handle, undefined);
     assert.equal(f.connections[2].config.tools, undefined);
-    assert.equal(f.connections[2].config.historyConfig.initialHistoryInClientContent, true);
-    assert.equal(content.length, 1);
-    assert.match(JSON.stringify(content), /Remember this/);
+    assert.equal(f.connections[2].config.historyConfig, undefined);
+    assert.equal(content.length, 0);
+    assert.match(f.connections[2].config.systemInstruction, /Remember this/);
     assert.equal(result.search.httpEffective, true);
 });

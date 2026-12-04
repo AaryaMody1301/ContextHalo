@@ -9,7 +9,7 @@ const { WebSocketServer } = createRequire(require.resolve('@google/genai'))('ws'
 const { geminiFixture } = require('./helpers/gemini-fixture');
 const { jpeg, nativeImage } = require('./helpers/screen-image');
 const { validateScreenImage } = require('../src/utils/screenImage');
-const { analyzeLiveScreen } = require('../src/utils/geminiLiveScreen');
+const { generateLiveAnswer } = require('../src/utils/geminiLiveRequest');
 
 function fixture(onScreen, options = {}) {
     const sessions = [];
@@ -162,7 +162,7 @@ test('Live screen deadline releases its socket and cannot publish late text', as
     let callbacks;
     let closed = 0;
     const texts = [];
-    const pending = analyzeLiveScreen({ model: 'gemini-4-live', image: jpeg, prompt: 'Test', config: {}, signal: controller.signal,
+    const pending = generateLiveAnswer({ model: 'gemini-4-live', turns: [{ role: 'user', parts: [{ text: 'Test' }] }], config: {}, signal: controller.signal,
         connect: async options => { callbacks = options.callbacks; return { sendClientContent() {}, close() { closed++; } }; },
         onText: value => texts.push(value) });
     await tick();

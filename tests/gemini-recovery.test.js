@@ -170,8 +170,9 @@ test('automatic transient reconnect retains history and invalidates old socket c
     old.onclose({ code: 1006, reason: 'network disconnect' }); await tick();
     assert.equal(f.connections.length, 2);
     assert.equal(f.events.filter(([channel]) => channel === 'save-session-context').length, 1);
-    assert.equal(f.connections[1].config.historyConfig?.initialHistoryInClientContent, true);
-    assert.ok(f.clientContent.some(item => item.turnComplete === true && JSON.stringify(item.turns).includes('Before reconnect')));
+    assert.equal(f.connections[1].config.historyConfig, undefined);
+    assert.match(f.connections[1].config.systemInstruction, /Before reconnect/);
+    assert.equal(f.clientContent.length, 0);
     const count = f.events.length;
     old.onmessage({ serverContent: { modelTurn: { parts: [{ text: 'stale' }] } } });
     assert.equal(f.events.length, count);

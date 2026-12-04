@@ -853,6 +853,7 @@ export class MainView extends LitElement {
         this._saveState = 'saving';
         this._saveError = '';
         const write = () => kind === 'profile' ? this.onProfileChange(value)
+            : kind === 'gemini-models' ? contextHalo.storage.setGeminiModels(value)
             : kind === 'config' ? contextHalo.storage.updateConfig(key, value) : contextHalo.storage.updatePreference(key, value);
         const pending = this._configurationWrites.catch(() => {}).then(async () => {
             try {
@@ -954,16 +955,32 @@ export class MainView extends LitElement {
         }
     }
 
+    _useGeminiLiveModels() {
+        if (this.sessionActive || this.isInitializing) return false;
+        this._geminiLiveModel = 'gemini-4-live';
+        this._geminiHttpModel = 'gemini-4-live';
+        this._geminiScreenModel = 'same-as-text';
+        return this._persistGeminiModels();
+    }
+
+    _persistGeminiModels() {
+        return this._persistConfiguration('gemini-models', 'gemini-models', {
+            geminiLiveModel: this._geminiLiveModel,
+            geminiHttpModel: this._geminiHttpModel,
+            geminiScreenModel: this._geminiScreenModel,
+        });
+    }
+
     _saveGeminiHttpModel(value) {
         this._geminiHttpModel = value;
         this.requestUpdate();
-        return this._persistConfiguration('config', 'geminiHttpModel', value);
+        return this._persistGeminiModels();
     }
 
     _saveGeminiScreenModel(value) {
         this._geminiScreenModel = value;
         this.requestUpdate();
-        return this._persistConfiguration('config', 'geminiScreenModel', value);
+        return this._persistGeminiModels();
     }
 
     _saveGroqTranscriptionModel(value) {
@@ -982,7 +999,7 @@ export class MainView extends LitElement {
     _saveGeminiLiveModel(value) {
         this._geminiLiveModel = value;
         this.requestUpdate();
-        return this._persistConfiguration('config', 'geminiLiveModel', value);
+        return this._persistGeminiModels();
     }
 
     _saveGroqModel(value) {
@@ -1265,16 +1282,16 @@ export class MainView extends LitElement {
         const fields = gemini ? [
             { label: 'Gemini Live Model', value: this._geminiLiveModel, preferred: catalog?.live, all: catalog?.live || [],
                 currentModel: all.find(model => model.id === this._geminiLiveModel), allowAdvanced: false, onSave: this._saveGeminiLiveModel,
-                helper: 'Choose a Live audio model listed for your key. Gemini 4 Live uses its fast mode. Gemini 3.8 Live remains the default. Extended Thinking can continue reasoning between spoken updates.' },
-            { label: 'Text Model', value: this._geminiHttpModel, preferred: catalog?.screen, all: catalog?.screen || [],
+                helper: 'Gemini 4 Live is recommended. Choose a compatible Live model listed for your key. Extended Thinking can continue reasoning between spoken updates.' },
+            { label: 'Text Model', value: this._geminiHttpModel, preferred: catalog?.textLive, all: catalog?.screen || [],
                 currentModel: all.find(model => model.id === this._geminiHttpModel),
-                allowAdvanced: false, onSave: this._saveGeminiHttpModel,
-                helper: 'Gemini 4 Hydrogen supports typed requests and screenshots. Gemini 3.8 Flash is the default for new installs. Some models require a paid tier.' },
+                allowAdvanced: true, onSave: this._saveGeminiHttpModel,
+                helper: 'Live models answer typed questions with a spoken-answer transcript. HTTP text models are optional for exact code and formatting. Some require a paid tier. Gemini 2.5 Native Audio needs a separate screen model.' },
             { label: 'Screen Analysis Model', value: this._geminiScreenModel,
-                preferred: [{ id: 'same-as-text', displayName: 'Same as Text Model' }, ...(catalog?.screen || []), ...(catalog?.screenLive || [])],
-                all: [], currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: false,
+                preferred: [{ id: 'same-as-text', displayName: 'Same as Text Model' }, ...(catalog?.screenLive || [])],
+                all: catalog?.screen || [], currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: true,
                 onSave: this._saveGeminiScreenModel,
-                helper: 'Gemini 4 Live returns a spoken-answer transcript. Use a text model for exact code or formatting. Voice and screens share token limits when using the same model; paid audio output is billed even when silent.' },
+                helper: 'Live models return spoken-answer transcripts. Voice, text and screens share token limits when using the same model; paid audio output is billed even when silent.' },
         ] : [
             { label: 'Text / Reasoning Model', value: this._groqModel, preferred: catalog?.chat, all, onSave: this._saveGroqModel },
             { label: 'Screenshot / Vision Model', value: this._groqImageModel, preferred: catalog?.vision, all, onSave: this._saveGroqImageModel,
@@ -1309,6 +1326,9 @@ export class MainView extends LitElement {
                         </div>
                         ${error ? html`<div class="config-note" role="status">${error}</div>` : ''}
                     </div>
+                    ${gemini ? html`<button type="button" id="use-gemini-live-models" class="mode-link"
+                        ?disabled=${this.sessionActive || this.isInitializing} @click=${() => this._useGeminiLiveModels()}>Use Live for voice, text and screens</button>
+                        <div class="config-note">Selects Gemini 4 Live for voice and text, with screens following text. Unlimited request counts still have token limits. Translation and transcription models cannot perform these tasks.</div>` : ''}
                     ${mistral ? html`<label for="mistral-model">Text and screenshot model</label>
                         <select id="mistral-model" .value=${this._mistralModel} ?disabled=${this.sessionActive || this.isInitializing} @change=${event => this._saveMistralModel(event.target.value)}>
                             ${MISTRAL_MODELS.map(model => html`<option value=${model.id} ?selected=${model.id === this._mistralModel}>${model.displayName}${model.recommended ? ' (recommended)' : ''} · ${model.id}</option>`)}

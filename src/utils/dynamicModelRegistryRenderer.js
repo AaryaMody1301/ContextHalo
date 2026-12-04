@@ -1,8 +1,8 @@
 import { html } from '../assets/lit-core-3.3.3.min.js';
 
 const GEMINI_DEFAULTS = {
-    live: 'gemini-3.8-live',
-    screen: 'gemini-3.8-flash',
+    live: 'gemini-4-live',
+    screen: 'gemini-4-live',
 };
 
 const GROQ_DEFAULTS = {

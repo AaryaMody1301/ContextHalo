@@ -60,7 +60,7 @@ test('Instant text and screenshots use minimal thinking only on explicitly selec
 });
 
 test('a Live-only selection is rejected by the independent HTTP routes', async t => {
-    const f = geminiFixture({ model: 'gemini-3.8-live' });
+    const f = geminiFixture({ model: 'gemini-4-live-translate' });
     t.after(() => f.close());
     assert.equal((await f.start()).success, true);
     for (const [channel, input] of [['send-text-message', 'What is next?'], ['send-image-content', screenshot]]) {
