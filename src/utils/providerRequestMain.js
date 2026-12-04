@@ -1,4 +1,5 @@
 const storage = require('../storage');
+const MISTRAL_MODELS = require('./mistralModels.json');
 const { formatGroqMessages } = require('./groqRequestPolicy');
 const { augmentMessages } = require('./knowledgeRagMain');
 const { appendPackToMessages } = require('./sessionPackMain');
@@ -64,7 +65,10 @@ function composeChatRequest(kind, init, body) {
     messages = appendPackToMessages(messages, scope, preferences);
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
 
-    if (kind.startsWith('mistral-')) request.max_tokens = Math.min(Number(request.max_tokens) || 2048, 2048);
+    if (kind.startsWith('mistral-')) {
+        const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
+        request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);
+    }
     if (kind.startsWith('groq-') && Array.isArray(request.messages)) request.messages = formatGroqMessages(request.model, request.messages);
     if (kind === 'groq-text' && String(request.model || '').startsWith('openai/gpt-oss-')) {
         request.reasoning_effort ??= 'low';

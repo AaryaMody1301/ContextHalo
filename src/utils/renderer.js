@@ -289,7 +289,8 @@ async function initializeGemini(profile = 'interview', language = 'en-US', optio
     contextHaloApp.setProviderState({ state: result?.success ? 'ready' : 'failed', provider, error: result?.failure, search: result?.search, uiEpoch: options.uiEpoch });
 
     if (result?.success) {
-        contextHaloApp.setStatus(result.provider === 'groq' ? 'Groq ready' : result.provider === 'mistral' ? 'Mistral ready for text and screenshots' : 'Gemini Live connected');
+        contextHaloApp.setStatus(result.provider === 'groq' ? 'Groq ready' : result.provider === 'mistral' ? 'Mistral ready for text and screenshots'
+            : result.audioReady === false ? 'Gemini ready for text and screenshots' : 'Gemini Live connected');
         return true;
     }
 
@@ -342,9 +343,9 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         await loadPreferencesCache();
         if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
         const preferences = getPreferencesCache() || {};
-        const audioMode = ['speaker_only', 'mic_only', 'both'].includes(preferences.audioMode)
+        const audioMode = ['off', 'speaker_only', 'mic_only', 'both'].includes(preferences.audioMode)
             ? preferences.audioMode : 'speaker_only';
-        const audioEnabled = preferences.providerMode !== 'mistral';
+        const audioEnabled = preferences.providerMode !== 'mistral' && audioMode !== 'off';
         const needsSystem = audioEnabled && audioMode !== 'mic_only';
         const needsMic = audioEnabled && audioMode !== 'speaker_only';
         let warning = '';
@@ -354,9 +355,17 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         }), epoch, signal);
         if (!mediaStream.getVideoTracks().some(track => track.readyState === 'live')) throw new Error('No live screen was selected.');
         if (!audioEnabled) for (const track of mediaStream.getAudioTracks()) track.stop();
-        const systemAvailable = audioEnabled && mediaStream.getAudioTracks().some(track => track.readyState === 'live');
-        if (needsSystem && !systemAvailable) throw new Error('System audio loopback is unavailable. Check the selected display and audio device, or choose microphone-only mode.');
-        if (systemAvailable) await setupSystemAudioProcessing(epoch, signal);
+        let systemAvailable = audioEnabled && mediaStream.getAudioTracks().some(track => track.readyState === 'live');
+        if (needsSystem && !systemAvailable) warning = 'System audio loopback is unavailable; screen analysis remains available. Check the audio device or select another audio mode.';
+        if (systemAvailable) {
+            try { await setupSystemAudioProcessing(epoch, signal); }
+            catch (error) {
+                if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
+                for (const track of mediaStream.getAudioTracks()) track.stop();
+                systemAvailable = false;
+                warning = 'Speaker audio could not start; screen analysis remains available. Check the audio device and restart capture.';
+            }
+        }
         if (needsMic) {
             try {
                 micMediaStream = await ownCaptureStream(navigator.mediaDevices.getUserMedia({
@@ -367,14 +376,16 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
                 await setupMicAudioProcessing(micMediaStream, epoch, signal);
             } catch (error) {
                 if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
-                if (audioMode === 'mic_only') throw new Error('Microphone capture is unavailable. Check microphone permissions and the selected input device.');
-                warning = 'Microphone unavailable; using speaker audio only. Restart capture after checking microphone permissions.';
+                for (const track of micMediaStream?.getTracks() || []) track.stop();
+                micMediaStream = null;
+                warning = systemAvailable ? 'Microphone unavailable; using speaker audio only. Restart capture after checking microphone permissions.'
+                    : 'Microphone unavailable; screen analysis remains available. Check microphone permissions and restart capture.';
             }
         }
         await waitForCapture(Promise.all([audioContext, micAudioContext].filter(Boolean).map(context =>
             context.state === 'suspended' ? context.resume() : undefined)), signal, 5000);
         if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
-        const microphone = Boolean(micMediaStream?.getAudioTracks().some(track => track.readyState === 'live'));
+        const microphone = Boolean(micAudioProcessor && micMediaStream?.getAudioTracks().some(track => track.readyState === 'live'));
         const audioReady = systemAvailable || microphone;
         publishCaptureState({ state: 'ready', screen: true, microphone, system: systemAvailable, audioReady, audioMode, warning });
         return true;
@@ -533,8 +544,8 @@ async function encodeScreenImage({ stream, signal, check, imageQuality, region, 
         canvas = document.createElement('canvas');
         const maxWidth = region ? REGION_CAPTURE_MAX_WIDTH : FULL_CAPTURE_MAX_WIDTH;
         const scale = Math.min(1, maxWidth / sw, 4096 / sh, Math.sqrt(8_000_000 / (sw * sh)));
-        canvas.width = Math.max(1, Math.round(sw * scale));
-        canvas.height = Math.max(1, Math.round(sh * scale));
+        canvas.width = Math.max(1, Math.floor(sw * scale));
+        canvas.height = Math.max(1, Math.floor(sh * scale));
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Screen image rendering is unavailable');
         context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);

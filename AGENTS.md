@@ -50,10 +50,10 @@ The supported target is Windows x64. Preserve these properties when changing win
 
 ## Provider integrations
 
-- Gemini Live handles real-time Gemini audio sessions.
-- Gemini Flash handles Gemini screen analysis with a bounded retry policy; model/provider changes require explicit user selection.
+- Gemini Live handles real-time Gemini audio sessions. Gemini 4 Live is also an explicit screen-analysis option, using a fresh, request-owned connection with ordered image/question content and output-audio transcription; it must not interrupt the voice socket.
+- Gemini screen analysis defaults to the selected HTTP text model. Keep typed, screen and voice selections independent, bound every screen request and preserve explicit model/provider selection after failures. Live screen output is a speech transcript, not guaranteed exact code or formatting.
 - Groq uses Whisper for transcription, GPT-OSS for text reasoning, and Qwen vision for screenshots.
-- Mistral uses an explicitly selected, pinned Ministral 3 or Mistral Small 4 model for text and screenshots; audio stays disabled. Never silently switch models after an access or quota failure.
+- Mistral uses an explicitly selected, pinned Ministral 3, Mistral Small 4 or Mistral Large 4 model for text and screenshots; audio stays disabled. Large 4 requires low/medium/high reasoning, never none. Never silently switch models after an access or quota failure.
 - Local AI uses checksum-verified native whisper.cpp and llama.cpp runners plus GGUF models.
 
 Provider model IDs and request fields can change over time. Check the current official provider documentation before changing models or API schemas.

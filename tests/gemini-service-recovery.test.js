@@ -82,7 +82,7 @@ test('Live-only Search fallback retains Search tools and instructions in text an
     assert.equal(started.search.liveEffective, false);
     assert.equal(started.search.httpEffective, true);
     await f.call('send-text-message', 'question');
-    await f.call('send-image-content', { data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Read the code' });
+    await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Read the code' });
     for (const params of f.generated) {
         assert.ok(params.config.tools?.some(tool => tool.googleSearch));
         assert.match(params.config.systemInstruction, /SEARCH TOOL USAGE/);

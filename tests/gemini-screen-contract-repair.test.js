@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { geminiFixture } = require('./helpers/gemini-fixture');
 const transport = require('../src/utils/windowsProviderTransport');
 
-const screenshot = { data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Explain the code' };
+const screenshot = { data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Explain the code' };
 
 for (const [response, category] of [
     [{ text: 'Incomplete answer', candidates: [{ finishReason: 'MAX_TOKENS' }] }, 'output-limit'],

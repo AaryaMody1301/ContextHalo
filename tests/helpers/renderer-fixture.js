@@ -90,7 +90,7 @@ function rendererFixture(options = {}) {
                 });
                 canvas.toBlob = callback => {
                     calls.push(['canvas-encoded', canvas.width, canvas.height]);
-                    callback(new Blob([new Uint8Array(1200)]));
+                    callback(new Blob([Buffer.from(require('./screen-image').jpeg, 'base64')]));
                 };
                 return canvas;
             }

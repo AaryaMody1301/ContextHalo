@@ -5,6 +5,14 @@ const registry = require('../src/utils/providerModelRegistry');
 
 const { buildGeminiCatalog, buildGroqCatalog } = registry._test;
 
+test('Gemini 4 Live is discoverable for voice and explicit screen use without entering the HTTP catalog', () => {
+    const catalog = buildGeminiCatalog([{ name: 'models/gemini-4-live', supportedGenerationMethods: ['bidiGenerateContent'] }]);
+    assert.equal(catalog.live[0].id, 'gemini-4-live');
+    assert.equal(catalog.screenLive[0].id, 'gemini-4-live');
+    assert.equal(catalog.screen.length, 0);
+    assert.equal(catalog.generate.length, 0);
+});
+
 test('Gemini catalog separates Live and generateContent models from API metadata', () => {
     const catalog = buildGeminiCatalog([
         {

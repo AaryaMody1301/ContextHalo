@@ -13,6 +13,7 @@ const DEFAULT_CONFIG = {
     layout: 'normal',
     geminiLiveModel: 'gemini-3.8-live',
     geminiHttpModel: 'gemini-3.8-flash',
+    geminiScreenModel: 'same-as-text',
     groqModel: 'openai/gpt-oss-120b',
     groqImageModel: 'qwen/qwen3.8-27b',
     groqTranscriptionModel: 'whisper-large-v3-turbo',
@@ -435,6 +436,13 @@ function migrateProviderHistoryFiles(now = Date.now()) {
 function getConfig(strict = false) { return migrateConfig(readJsonFile(getConfigPath(), {}, strict)); }
 function setConfig(config) { return writeJsonFile(getConfigPath(), migrateConfig({ ...readJsonFile(getConfigPath(), {}, true), ...config })); }
 function updateConfig(key, value) {
+    if (key === 'geminiScreenModel') {
+        const { geminiModelPolicy } = require('./utils/geminiModelPolicy');
+        const policy = geminiModelPolicy(value);
+        if (value !== 'same-as-text' && (!policy?.roles.includes('screen') || policy.contextHaloCompatibility !== 'supported')) {
+            throw new Error('Choose a supported screen analysis model.');
+        }
+    }
     if (key === 'mistralModel' && !MISTRAL_MODELS.some(model => model.id === value)) throw new Error('Choose a supported Mistral model.');
     return setConfig({ [key]: value });
 }

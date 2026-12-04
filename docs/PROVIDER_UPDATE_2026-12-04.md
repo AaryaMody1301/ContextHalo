@@ -1,0 +1,43 @@
+# Provider update — 4 December 2026
+
+## Behavior
+
+- Gemini 4 Live is an explicit voice option using its fast/default thinking mode.
+- The Gemini screen model is independent of the HTTP text model. Existing installs inherit the text model (`same-as-text`), preserving the current default.
+- Selecting Gemini 4 Live for screens creates a fresh connection per analysis. One ordered `sendClientContent` turn contains the exact JPEG and bounded question context. Voice, typed requests and screen requests keep separate ownership. There is no automatic provider/model fallback.
+- Live screen responses use `AUDIO` plus output transcription. Audio is not played, but paid audio generation is still billable. Transcripts are not a guarantee of exact code, equations or Markdown. Keep HTTP models available for those tasks.
+- Each screen connection closes on success, error, cancellation or its bounded deadline. Closing the app/session invalidates callbacks. A pre-answer transient error can retry within the existing budget; partial answers are not automatically replayed or saved as complete.
+- Live screen requests preserve response mode, session instructions, recent question context, consent-gated clipboard/knowledge, Search selection and ephemeral grounding. Successful screen history records the actual model and effective question; images and audio are not written to history.
+- Audio Off starts Gemini text/screens without a voice connection and captures video without requesting microphone or system audio. Missing audio no longer discards a working screen stream; the app reports the degradation explicitly.
+- Every provider's screen IPC path requires canonical base64 JPEG, bounded header dimensions before native allocation, successful Electron image decoding and bounded decoded dimensions. Capture still limits full-screen width to 2048, regions to 2560, height to 4096 and area to eight million pixels.
+- Argon is marked deprecated with its 15 December 2026 Carbon redirect. Saved choices are not rewritten.
+- `@google/genai` is pinned to 3.7.0 with updated lockfile and third-party provenance.
+- Mistral Large 4 (`mistral-large-4-0`) is an optional, higher-cost model. It uses supported `low` reasoning and an 8192-token budget shared by reasoning and visible output; Small 4 remains `none`. Ministral defaults are unchanged.
+- Groq defaults remain supported. The verified local CPU/Vulkan llama.cpp b12774 and Whisper b5907 artifacts remain pinned; stable releases still link those builds. New llama.cpp nightlies require separate hardware evaluation.
+
+## Quotas and limitations
+
+“Unlimited” Live RPM/RPD does not mean unlimited tokens, free paid-tier usage or unlimited capacity. The current free Gemini 4 Live allowance is 65,000 input tokens/minute; account limits can change. Screen and voice connections using the same model share project/model quotas. Search has its own allowance. Keeping connections separate does not multiply quota.
+
+This update adds manual screenshot analysis, not continuous screen sharing or proactive video. Fresh screen connections deliberately avoid retaining previous images or resuming cancelled answers. Consequently, they have setup overhead and do not inherit the voice server's hidden context; relevant bounded transcript/session context is sent explicitly instead.
+
+## Verification boundaries
+
+Automated coverage includes the installed Google SDK against a loopback WebSocket, ordered image/question serialization, independent text/voice/screen choices, output transcription, thought/audio exclusion, request IDs and token metrics, cancellation during setup and generation, late responses, session close, deadlines, transient retry, partial failure, empty output, JPEG boundaries and Mistral reasoning budgets. Existing regression suites remain required.
+
+The Windows workflow also runs the real sandboxed Electron renderer and portable EXE at its configured scale matrix. Its smoke checks exercise the screen model picker, persisted independent settings and actual Electron JPEG decoding. These checks do not substitute for live-account small-text/code accuracy, latency, billing, physical microphone/loopback, multi-monitor or long-duration hardware acceptance. No account-quality benchmark is claimed, and defaults are not promoted on synthetic evidence.
+
+## Official references
+
+- [Gemini 4 Live model and migration](https://aistudio.google.com/docs/models/gemini-4-live)
+- [Live modalities, transcription and media resolution](https://aistudio.google.com/docs/live-api/capabilities)
+- [Ordered client content and realtime ordering](https://aistudio.google.com/api-reference/live)
+- [Live session management](https://aistudio.google.com/docs/live-api/session-management)
+- [Gemini rate limits](https://aistudio.google.com/docs/rate-limits#gemini-4-live)
+- [Google model deprecations](https://aistudio.google.com/docs/deprecations)
+- [Google JavaScript SDK 3.7.0](https://github.com/googleapis/js-genai/releases/tag/v3.7.0)
+- [Groq current models](https://console.groq.com/docs/models)
+- [Mistral Large 4](https://docs.mistral.ai/models/mistral-large-4-0)
+- [Mistral Large 4 reasoning levels](https://docs.mistral.ai/inference/conversations/reasoning#mistral-large-4-reasoning-effort)
+- [llama.cpp stable release](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.0)
+- [Whisper stable release](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6)

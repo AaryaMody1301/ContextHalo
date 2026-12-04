@@ -58,7 +58,7 @@ for (const scenario of ['503-before-text', '503-after-text', '401', 'MAX_TOKENS'
         const f = geminiFixture({ model: 'gemini-3.8-flash', search: true, sdk: { GoogleGenAI: WireAI, Modality } });
         t.after(() => f.close()); await f.start();
         const result = await f.call('send-image-content', {
-            data: Buffer.alloc(1100).toString('base64'), mimeType: 'image/jpeg', prompt: 'Analyze code',
+            data: require('./helpers/screen-image').jpeg, mimeType: 'image/jpeg', prompt: 'Analyze code',
         });
         assert.equal(liveConnections, 1);
         assert.ok(requests.every(item => /\/v1beta\/models\/gemini-3\.8-flash:streamGenerateContent\?alt=sse$/.test(item.path)));
@@ -100,7 +100,7 @@ test('the installed SDK handles Analyze Screen for every selectable Gemini visio
             this.live = { connect: async () => ({ close() {}, sendRealtimeInput() {} }) };
         }
     }
-    const jpeg = Buffer.alloc(1100).toString('base64');
+    const jpeg = require('./helpers/screen-image').jpeg;
     for (const model of GEMINI_SCREEN_MODEL_IDS) {
         const fixture = geminiFixture({ model, search: false, sdk: { GoogleGenAI: WireAI, Modality } });
         try {

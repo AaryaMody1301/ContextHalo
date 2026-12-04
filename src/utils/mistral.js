@@ -133,7 +133,7 @@ async function streamMistral({ apiKey, messages, operation, signal, onText, mode
                     return fetch('https://api.mistral.ai/v1/chat/completions', {
                         method: 'POST', signal: request.signal,
                         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ model, messages, stream: true, max_tokens: 2048,
+                        body: JSON.stringify({ model, messages, stream: true, max_tokens: policy.maxOutputTokens || 2048,
                             ...(policy.reasoningEffort ? { reasoning_effort: policy.reasoningEffort } : {}) }),
                     });
                 }, request.signal);
