@@ -1274,7 +1274,7 @@ export class MainView extends LitElement {
                 preferred: [{ id: 'same-as-text', displayName: 'Same as Text Model' }, ...(catalog?.screen || []), ...(catalog?.screenLive || [])],
                 all: [], currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: false,
                 onSave: this._saveGeminiScreenModel,
-                helper: 'Gemini 4 Live returns a spoken-answer transcript. Use a text model for exact code or formatting. Live still has token limits; its screen requests share the project/model allowance with voice.' },
+                helper: 'Gemini 4 Live returns a spoken-answer transcript. Use a text model for exact code or formatting. Token limits are shared with voice; paid audio output is billed even when silent.' },
         ] : [
             { label: 'Text / Reasoning Model', value: this._groqModel, preferred: catalog?.chat, all, onSave: this._saveGroqModel },
             { label: 'Screenshot / Vision Model', value: this._groqImageModel, preferred: catalog?.vision, all, onSave: this._saveGroqImageModel,

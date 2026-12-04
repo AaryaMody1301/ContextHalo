@@ -544,8 +544,8 @@ async function encodeScreenImage({ stream, signal, check, imageQuality, region, 
         canvas = document.createElement('canvas');
         const maxWidth = region ? REGION_CAPTURE_MAX_WIDTH : FULL_CAPTURE_MAX_WIDTH;
         const scale = Math.min(1, maxWidth / sw, 4096 / sh, Math.sqrt(8_000_000 / (sw * sh)));
-        canvas.width = Math.max(1, Math.round(sw * scale));
-        canvas.height = Math.max(1, Math.round(sh * scale));
+        canvas.width = Math.max(1, Math.floor(sw * scale));
+        canvas.height = Math.max(1, Math.floor(sh * scale));
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Screen image rendering is unavailable');
         context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);

@@ -176,7 +176,9 @@ async function rendererBehaviorSmoke() {
         providerChoice.value = 'mistral'; providerChoice.dispatchEvent(new Event('change', { bubbles: true }));
         await home._configurationWrites; await settle(home);
         verify(home._mode === 'mistral' && (await api.storage.getPreferences()).providerMode === 'mistral', 'Home selects and persists the independent Mistral provider');
-        verify(home.shadowRoot.querySelector('#mistral-model')?.options.length === 4 && !home.shadowRoot.querySelector('.advanced-models'), 'Mistral offers four explicit pinned text/vision models without a Groq catalog');
+        verify(home.shadowRoot.querySelector('#mistral-model')?.options.length === 5
+            && [...home.shadowRoot.querySelector('#mistral-model').options].some(option => option.value === 'mistral-large-4-0')
+            && !home.shadowRoot.querySelector('.advanced-models'), 'Mistral offers five explicit pinned text/vision models including Large 4 without a Groq catalog');
         const mistralChoice = home.shadowRoot.querySelector('#mistral-model');
         const originalMistralModel = (await api.storage.getConfig()).mistralModel;
         mistralChoice.value = 'ministral-8b-2512'; mistralChoice.dispatchEvent(new Event('change', { bubbles: true }));

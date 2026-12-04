@@ -70,6 +70,15 @@ test('failed microphone processing releases the granted microphone while preserv
     assert.equal((await f.api.captureManualScreenshot()).success, true);
 });
 
+test('large region dimensions never round beyond the eight-million-pixel image boundary', async t => {
+    const f = rendererFixture({ audioMode: 'off', media: stream('video'), videoWidth: 3000, videoHeight: 4800 });
+    t.after(() => f.api.stopCapture()); await f.api.startCapture();
+    assert.equal((await f.api.captureManualScreenshot(null, { region: { x: 0, y: 0, width: 1, height: 1 } })).success, true);
+    const [, width, height] = f.calls.find(([name]) => name === 'canvas-encoded');
+    assert.ok(width * height <= 8000000, `${width} x ${height} must fit native validation`);
+    assert.ok(width <= 2560 && height <= 4096);
+});
+
 test('mixed-mode microphone denial is explicit speaker-only degradation, not fake mixed audio', async t => {
     const f = rendererFixture({ audioMode: 'both', mic: async () => { throw new Error('Denied'); } });
     t.after(() => f.api.stopCapture());
