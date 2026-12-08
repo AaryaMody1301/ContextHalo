@@ -1,0 +1,138 @@
+{
+  "environment": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v24.22.3",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "forcedGc": false
+  },
+  "warmups": 5,
+  "iterations": 30,
+  "results": [
+    {
+      "documents": 10,
+      "chunks": 70,
+      "corpusBytes": 348870,
+      "rankingSha256": "bfbae31d31a048a545a8b48821cce393faed88c4847b6db7f9352010ac00cb22",
+      "passes": [
+        {
+          "inMemory": {
+            "p50Ms": 0.31,
+            "p95Ms": 0.66
+          },
+          "fileBacked": {
+            "p50Ms": 0.47,
+            "p95Ms": 0.94
+          }
+        },
+        {
+          "inMemory": {
+            "p50Ms": 0.28,
+            "p95Ms": 0.52
+          },
+          "fileBacked": {
+            "p50Ms": 0.42,
+            "p95Ms": 1.51
+          }
+        }
+      ]
+    },
+    {
+      "documents": 100,
+      "chunks": 700,
+      "corpusBytes": 3647995,
+      "rankingSha256": "4452bf991ee614651afe7dc687e229400e2b16483e817ae53e5f9ec2f4deaed6",
+      "passes": [
+        {
+          "inMemory": {
+            "p50Ms": 5.74,
+            "p95Ms": 7.04
+          },
+          "fileBacked": {
+            "p50Ms": 3.22,
+            "p95Ms": 4.5
+          }
+        },
+        {
+          "inMemory": {
+            "p50Ms": 3.11,
+            "p95Ms": 3.41
+          },
+          "fileBacked": {
+            "p50Ms": 3.26,
+            "p95Ms": 3.61
+          }
+        }
+      ]
+    },
+    {
+      "documents": 500,
+      "chunks": 3500,
+      "corpusBytes": 18402640,
+      "rankingSha256": "e500c052e3a56d7796d9fdf5952769cf9045b8d3df6e07d5c4e224eac165a3e2",
+      "passes": [
+        {
+          "inMemory": {
+            "p50Ms": 20.52,
+            "p95Ms": 32.41
+          },
+          "fileBacked": {
+            "p50Ms": 18.54,
+            "p95Ms": 20.11
+          }
+        },
+        {
+          "inMemory": {
+            "p50Ms": 18.4,
+            "p95Ms": 19.52
+          },
+          "fileBacked": {
+            "p50Ms": 18.33,
+            "p95Ms": 20.5
+          }
+        }
+      ]
+    }
+  ],
+  "requestPipeline": [
+    {
+      "geminiScreen": {
+        "p50Ms": 19.67,
+        "p95Ms": 22.06
+      },
+      "groqText": {
+        "p50Ms": 17.62,
+        "p95Ms": 18.18
+      }
+    },
+    {
+      "geminiScreen": {
+        "p50Ms": 17.59,
+        "p95Ms": 19.71
+      },
+      "groqText": {
+        "p50Ms": 17.88,
+        "p95Ms": 19.63
+      }
+    }
+  ],
+  "eventLoopP95Ms": 20.99,
+  "history": [
+    {
+      "startupMs": 16.28,
+      "firstListMs": 18.59,
+      "sessions": 500
+    },
+    {
+      "startupMs": 14.52,
+      "firstListMs": 17.07,
+      "sessions": 500
+    }
+  ],
+  "idle": {
+    "elapsedMs": 1000.99,
+    "cpuMs": 0.87,
+    "rssMiB": 225.57,
+    "heapUsedMiB": 101.72
+  }
+}

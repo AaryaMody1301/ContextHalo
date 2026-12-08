@@ -1130,6 +1130,15 @@ export class MainView extends LitElement {
             : 'Start opens the session. Your provider checks key and model access on each request.';
     }
 
+    async _startScreenHelp() {
+        if (this.sessionActive || this.isInitializing || this._configurationLoading || this.downloadProgress?.active) return false;
+        this._audioMode = 'off';
+        if (!await this._persistConfiguration('preference', 'audioMode', 'off')) return false;
+        this.selectedProfile = 'assistant';
+        if (!await this._persistConfiguration('profile', 'selectedProfile', 'assistant')) return false;
+        return this._handleStart();
+    }
+
     _renderLaunch() {
         const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral' }[this._mode] || 'Provider';
         const audio = this._mode === 'mistral' ? 'Text and screenshots; audio off'
@@ -1137,6 +1146,10 @@ export class MainView extends LitElement {
         const { captureState, captureSourceUnavailable } = getContextState();
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
+            ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link"
+                ?disabled=${this.isInitializing || this._configurationLoading || this.downloadProgress?.active}
+                @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
+                <p class="form-hint">Uses the selected provider and General assistant profile. Capture exclusion and hidden HUD behavior stay enabled.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
             <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio}<br />
                 ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
@@ -1157,6 +1170,7 @@ export class MainView extends LitElement {
 
     _renderProfileSelector() {
         const profiles = [
+            ['assistant', 'General assistant'],
             ['interview', 'Job Interview'],
             ['sales', 'Sales Call'],
             ['meeting', 'Business Meeting'],

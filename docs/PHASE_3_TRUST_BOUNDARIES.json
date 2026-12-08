@@ -185,6 +185,39 @@
       "popups": "denied",
       "contentProtection": true,
       "csp": "self-only scripts/styles; no images/objects/forms/base"
+    },
+    {
+      "window": "benchmark-synthetic-image",
+      "owner": "src/utils/providerBenchmarkFixture.js",
+      "nodeIntegration": false,
+      "contextIsolation": true,
+      "sandbox": true,
+      "webSecurity": true,
+      "contentProtection": true,
+      "data": "hardcoded public synthetic fixtures only",
+      "scope": "explicit provider benchmark"
+    },
+    {
+      "window": "capture-test-backdrop",
+      "owner": "src/utils/captureExclusionAcceptance.js",
+      "nodeIntegration": false,
+      "contextIsolation": true,
+      "sandbox": true,
+      "webSecurity": true,
+      "contentProtection": false,
+      "data": "hardcoded public synthetic fixtures only",
+      "scope": "requires both isolated --ci-smoke-test and --capture-exclusion-test; never production user/account content"
+    },
+    {
+      "window": "capture-test-positive-control",
+      "owner": "src/utils/captureExclusionAcceptance.js",
+      "nodeIntegration": false,
+      "contextIsolation": true,
+      "sandbox": true,
+      "webSecurity": true,
+      "contentProtection": false,
+      "data": "hardcoded public synthetic fixtures only",
+      "scope": "requires both isolated --ci-smoke-test and --capture-exclusion-test; never production user/account content"
     }
   ],
   "networkDestinations": [

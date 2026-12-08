@@ -78,7 +78,9 @@ function createMainWindow() {
     mainWindow.on('close', event => closeController.request(event));
     setupContextCaptureMain(mainWindow, ipcMain, dataDeletion.isErasing);
     setupPhase4Main(mainWindow, ipcMain, dataDeletion.isErasing);
-    if (WINDOWS_SMOKE_MODE) require('../scripts/renderer-behavior-smoke').installWindowsSmokeCheck(mainWindow);
+    if (WINDOWS_SMOKE_MODE && process.argv.includes('--capture-exclusion-test')) {
+        require('./utils/captureExclusionAcceptance').installCaptureExclusionCheck(mainWindow);
+    } else if (WINDOWS_SMOKE_MODE) require('../scripts/renderer-behavior-smoke').installWindowsSmokeCheck(mainWindow);
     return mainWindow;
 }
 
@@ -98,6 +100,25 @@ app.whenReady().then(async () => {
     storage.initializeStorage();
     setOfflineMode(offlineSelected(storage.getPreferences()));
     await storage.initializeCredentialStorage();
+    if (process.argv.includes('--provider-benchmark')) {
+        const fixtureOnly = WINDOWS_SMOKE_MODE && process.argv.includes('--benchmark-fixture-test');
+        if (WINDOWS_SMOKE_MODE && !fixtureOnly || isOfflineMode()) { console.error('Live benchmark requires an explicit online run outside the smoke profile.'); app.exit(1); return; }
+        const path = require('node:path');
+        const directory = path.resolve(process.env.CONTEXTHALO_BENCHMARK_DIR || path.join(storage.getConfigDir(), 'benchmarks', String(Date.now())));
+        const image = await require('./utils/providerBenchmarkFixture').createSyntheticScreenshot();
+        const worker = require('electron').utilityProcess.fork(path.join(__dirname, 'utils/providerBenchmarkWorker.js'));
+        let finished = false;
+        const guard = setTimeout(() => { worker.kill(); app.exit(1); }, 30 * 60 * 1000);
+        worker.on('message', message => {
+            finished = true; clearTimeout(guard);
+            console.log(JSON.stringify(message));
+            app.exit(message.success ? 0 : 1);
+        });
+        worker.on('exit', () => { clearTimeout(guard); if (!finished) app.exit(1); });
+        worker.postMessage({ config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
+            localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) });
+        return;
+    }
     createMainWindow();
 
     if (RELIABILITY_ACCEPTANCE_MODE) {
@@ -156,7 +177,7 @@ app.whenReady().then(async () => {
     setupGeneralIpcHandlers();
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { if (!process.argv.includes('--provider-benchmark')) app.quit(); });
 
 app.on('before-quit', event => {
     if (!closeController.request(event)) return;

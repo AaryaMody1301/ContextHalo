@@ -278,6 +278,6 @@ test('every BrowserWindow in runtime source is represented by the Phase 3 window
         const source = fs.readFileSync(file, 'utf8');
         return Array.from({ length: (source.match(/new BrowserWindow\s*\(/g) || []).length }, () => path.relative(process.cwd(), file).split(path.sep).join('/'));
     });
-    assert.deepEqual(creations.sort(), ['src/utils/contextCaptureMain.js', 'src/utils/window.js']);
-    assert.equal(inventory.browserWindows.length, 2);
+    assert.deepEqual(creations.sort(), inventory.browserWindows.map(item => item.owner).sort());
+    assert.equal(inventory.browserWindows.filter(item => item.contentProtection === false).length, 2, 'only isolated synthetic capture controls are unprotected');
 });
