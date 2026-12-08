@@ -496,7 +496,7 @@ export class CustomizeView extends LitElement {
                 selectedLanguage: 'en-US',
                 selectedScreenshotInterval: '5',
                 selectedImageQuality: 'medium',
-                audioMode: 'speaker_only',
+                ...(!this.sessionActive && { audioMode: 'speaker_only' }),
                 fontSize: 20,
                 backgroundTransparency: 0.8,
                 googleSearchEnabled: false,
@@ -515,7 +515,7 @@ export class CustomizeView extends LitElement {
             this.selectedLanguage = defaults.selectedLanguage;
             this.selectedScreenshotInterval = defaults.selectedScreenshotInterval;
             this.selectedImageQuality = defaults.selectedImageQuality;
-            this.audioMode = defaults.audioMode;
+            this.audioMode = defaults.audioMode ?? this.audioMode;
             this.fontSize = defaults.fontSize;
             this.backgroundTransparency = defaults.backgroundTransparency;
             this.googleSearchEnabled = defaults.googleSearchEnabled;
@@ -534,7 +534,8 @@ export class CustomizeView extends LitElement {
             this.updateFontSize();
             await contextHalo.theme.save(defaults.theme);
 
-            this.clearStatusMessage = 'All settings restored to defaults';
+            this.clearStatusMessage = defaults.audioMode === undefined
+                ? 'Settings restored. End the session to reset audio mode.' : 'All settings restored to defaults';
             this.clearStatusType = 'success';
         } catch (error) {
             console.error('Error restoring settings:', error);

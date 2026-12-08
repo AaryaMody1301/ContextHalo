@@ -139,7 +139,33 @@ test('Home explains English-only Local AI before Start and permits a compatible 
     await f.view._handleStart();
     assert.equal(f.started(), 0); assert.match(f.view.startError, /English-only/);
     assert.match(f.view._readinessSummary(), /English-only/);
-    f.view.selectedLanguage = 'en-GB'; await f.view._handleStart(); assert.equal(f.started(), 1);
+    f.view._audioMode = 'off'; await f.view._handleStart(); assert.equal(f.started(), 1);
+    f.view._audioMode = 'speaker_only'; f.view.selectedLanguage = 'en-GB';
+    await f.view._handleStart(); assert.equal(f.started(), 2);
+});
+
+test('restoring Settings preserves the current audio mode until the session ends', async () => {
+    const saves = [];
+    const { Target } = componentClass('src/components/views/CustomizeView.js', 'CustomizeView', {
+        unifiedPageStyles: [], contextHalo: {
+            storage: { updatePreference: async (key, value) => { saves.push([key, value]); return { success: true }; } },
+            theme: { save: async () => {} },
+        },
+    });
+    const noop = () => {};
+    const view = Object.assign(Object.create(Target.prototype), {
+        sessionActive: true, audioMode: 'off', resetKeybinds: async () => true,
+        onProfileChange: noop, onLanguageChange: noop, onScreenshotIntervalChange: noop, onImageQualityChange: noop,
+        onLayoutModeChange: noop, updateBackgroundAppearance: noop, updateFontSize: noop,
+    });
+    await view.restoreAllSettings();
+    assert.equal(view.audioMode, 'off');
+    assert.equal(saves.some(([key]) => key === 'audioMode'), false);
+    assert.match(view.clearStatusMessage, /End the session/);
+    view.sessionActive = false;
+    await view.restoreAllSettings();
+    assert.equal(view.audioMode, 'speaker_only');
+    assert.deepEqual(saves.filter(([key]) => key === 'audioMode'), [['audioMode', 'speaker_only']]);
 });
 
 test('all appearance palettes retain readable text and native control contrast without whole-window opacity', () => {

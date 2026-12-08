@@ -1347,6 +1347,10 @@ function isProviderBusy() {
     return Boolean(initializePromise || mainSessionActive || global.geminiSessionRef?.current);
 }
 
+function isLocalProviderBusy() {
+    return currentProviderMode === 'local' && isProviderBusy();
+}
+
 function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     // Store the geminiSessionRef globally for reconnection access
     global.geminiSessionRef = geminiSessionRef;
@@ -1488,15 +1492,17 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     register('initialize-local', async (event, localLlmModel, whisperModel, profile, customPrompt, language = 'en-US', options = {}) => {
         if (!options || typeof options !== 'object' || Array.isArray(options)
             || (options.uiEpoch !== undefined && (!Number.isSafeInteger(options.uiEpoch) || options.uiEpoch < 0))) return { success: false, error: 'Invalid session options' };
+        const preferences = getPreferences();
+        const audioEnabled = preferences.audioMode !== 'off';
         if (typeof localLlmModel !== 'string' || !localLlmModel || localLlmModel.length > 4096
-            || typeof whisperModel !== 'string' || !whisperModel || whisperModel.length > 100
+            || typeof whisperModel !== 'string' || (audioEnabled && !whisperModel) || whisperModel.length > 100
             || typeof profile !== 'string' || profile.length > 100 || typeof customPrompt !== 'string' || customPrompt.length > 32000
             || typeof language !== 'string' || language.length > 32) return { success: false, error: 'Invalid local session configuration' };
         providerUiEpoch = Number.isSafeInteger(options?.uiEpoch) ? options.uiEpoch : undefined;
         configureSearch('local');
         currentProviderMode = 'local';
         const success = await getLocalAi().initializeLocalSession(localLlmModel, whisperModel, profile, customPrompt, language, {
-            offline: isOfflineMode(), cpuOnly: getPreferences().localBackend === 'cpu',
+            offline: isOfflineMode(), cpuOnly: preferences.localBackend === 'cpu', audioEnabled,
         });
         const failure = success ? null : getLocalAi().getLocalInitializationFailure?.();
         if (failure) publishProviderState('failed', failure);
@@ -1708,6 +1714,7 @@ module.exports = {
     sendImageToGeminiHttp,
     stopProviderForDataErase,
     isProviderBusy,
+    isLocalProviderBusy,
     setupGeminiIpcHandlers,
     classifyGeminiFailure, runGeminiRequest, connectGeminiLiveWithGuard, groundingFromResponse, configureSearch,
     formatSpeakerResults,

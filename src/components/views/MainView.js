@@ -1085,9 +1085,12 @@ export class MainView extends LitElement {
         const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
         await Promise.all([this._keySavePromise, this._configurationWrites]);
+        if (this._screenHelpPending) return;
         if (this._saveError || this._keyError || this.isInitializing) { this._setupOpen = true; return; }
         if (!this._hasConfiguredProvider()) {
-            this.startError = this._mode === 'local' ? 'Choose a local language model and transcription model before starting.' : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
+            this.startError = this._mode === 'local'
+                ? this._audioMode === 'off' ? 'Choose a local language model before starting.' : 'Choose a local language model and transcription model before starting.'
+                : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
             this._setupOpen = true;
             this._keyError = this._mode !== 'local';
             await this.updateComplete;
@@ -1103,16 +1106,17 @@ export class MainView extends LitElement {
                 return;
             }
         }
+        if (this._screenHelpPending || this._saveError || this._keyError || this.isInitializing) return;
         return this.onStart();
     }
 
     _localLanguageError() {
-        return this._mode === 'local' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
+        return this._mode === 'local' && this._audioMode !== 'off' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
             ? 'The selected local Whisper model is English-only. Select English in Settings or use Gemini/Groq for this language.' : '';
     }
 
     _hasConfiguredProvider() {
-        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && this._whisperModel.trim());
+        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && (this._audioMode === 'off' || this._whisperModel.trim()));
         if (this._mode === 'mistral') return Boolean(this._savedKeys?.mistral || this._mistralKey.trim()) && MISTRAL_MODELS.some(model => model.id === this._mistralModel);
         return this._mode === 'groq' ? Boolean((this._savedKeys?.groq || this._groqKey.trim()) && this._groqModel.trim() && this._groqImageModel.trim() && this._groqTranscriptionModel.trim())
             : Boolean((this._savedKeys?.gemini || this._geminiKey.trim()) && this._geminiLiveModel.trim() && this._geminiHttpModel.trim());

@@ -46,7 +46,7 @@ installWindowsProviderTransport(() => require('./utils/gemini').getActiveSession
 installWindowsLocalAiRuntime();
 
 const { createWindow, getShortcutState, saveGlobalShortcuts } = require('./utils/window');
-const { setupGeminiIpcHandlers, sendToRenderer, stopProviderForDataErase, isProviderBusy } = require('./utils/gemini');
+const { setupGeminiIpcHandlers, sendToRenderer, stopProviderForDataErase, isProviderBusy, isLocalProviderBusy } = require('./utils/gemini');
 const storage = require('./storage');
 const { listProviderModels, clearProviderModelCache } = require('./utils/providerModelRegistry');
 const { createPortableUpdateController } = require('./utils/updateMain');
@@ -252,6 +252,12 @@ function setupStorageIpcHandlers() {
     handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences(true) }));
     handle('storage:update-preference', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid preference key');
+        if (key === 'audioMode') {
+            if (!['off', 'speaker_only', 'mic_only', 'both'].includes(value)) throw new Error('Choose a supported audio mode.');
+            if (isLocalProviderBusy() && value !== (storage.getPreferences(true).audioMode || 'speaker_only')) {
+                throw new Error('End the Local AI session before changing audio mode.');
+            }
+        }
         if (key === 'localOffline' && typeof value !== 'boolean') throw new Error('Choose whether to enable Offline.');
         if (key === 'localBackend' && !['auto', 'cpu'].includes(value)) throw new Error('Choose a Local AI runner.');
         const networkSetting = key === 'providerMode' || key === 'localOffline';

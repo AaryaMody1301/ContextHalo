@@ -11,18 +11,21 @@ const { componentClass } = require('./helpers/component-fixture');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('release attestation fails closed when protected capture fails or is missing', () => {
-    const workflow = fs.readFileSync('.github/workflows/build-windows.yml', 'utf8');
-    const job = workflow.split('\n  attest-release:\n')[1].split(/\n  [\w-]+:\n/)[0];
-    const expression = job.match(/^    if: >-\n((?:      .+\n)+)/m)[1].trim().replace(/needs\.([\w-]+)/g, "needs['$1']");
-    for (const capture of ['failure', 'cancelled', 'skipped', 'success']) {
-        const actual = vm.runInNewContext(expression, {
-            github: { event_name: 'push', repository: 'AaryaMody1301/ContextHalo', ref: 'refs/heads/main' }, inputs: { publish: false },
-            needs: { 'source-check': { result: 'success' }, build: { result: 'success', outputs: { artifact_id: '88' } }, 'capture-exclusion': { result: capture } },
-            cancelled: () => false,
-        });
-        assert.equal(actual, capture === 'success', capture);
+    const raw = fs.readFileSync('.github/workflows/build-windows.yml', 'utf8');
+    for (const lineEnding of ['\n', '\r\n']) {
+        const workflow = raw.replace(/\r?\n/g, lineEnding).replace(/\r\n/g, '\n');
+        const job = workflow.split('\n  attest-release:\n')[1].split(/\n  [\w-]+:\n/)[0];
+        const expression = job.match(/^    if: >-\n((?:      .+\n)+)/m)[1].trim().replace(/needs\.([\w-]+)/g, "needs['$1']");
+        for (const capture of ['failure', 'cancelled', 'skipped', 'success']) {
+            const actual = vm.runInNewContext(expression, {
+                github: { event_name: 'push', repository: 'AaryaMody1301/ContextHalo', ref: 'refs/heads/main' }, inputs: { publish: false },
+                needs: { 'source-check': { result: 'success' }, build: { result: 'success', outputs: { artifact_id: '88' } }, 'capture-exclusion': { result: capture } },
+                cancelled: () => false,
+            });
+            assert.equal(actual, capture === 'success', capture);
+        }
+        assert.match(job, /needs: \[source-check, build, capture-exclusion\]/);
     }
-    assert.match(job, /needs: \[source-check, build, capture-exclusion\]/);
 });
 
 test('manual publication cannot select a legacy candidate without successful capture acceptance', async () => {
@@ -71,19 +74,47 @@ test('benchmark stops the selected Live provider after quota hidden in a socket 
 });
 
 test('normal Start cannot overtake the two pending screen-help saves', async () => {
-    let audioRelease, profileRelease, starts = 0, earlyStarts;
+    for (const normalFirst of [false, true]) {
+        let audioRelease, profileRelease, starts = 0, earlyStarts;
+        const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
+            contextHalo: { storage: { updatePreference: () => new Promise(resolve => { audioRelease = resolve; }) } },
+        });
+        const view = Object.assign(Object.create(Target.prototype), { _mode: 'byok', _geminiKey: '', downloadProgress: { active: false },
+            _configurationWrites: Promise.resolve(), _configurationVersion: 0, _failedConfigurationWrites: new Map(),
+            _hasConfiguredProvider: () => true, _localLanguageError: () => '', onStart: () => { starts++; },
+            onProfileChange: () => new Promise(resolve => { profileRelease = resolve; }) });
+        let quick, normal;
+        if (normalFirst) { normal = view._handleStart(); quick = view._startScreenHelp(); }
+        else { quick = view._startScreenHelp(); normal = view._handleStart(); }
+        try { await tick(); audioRelease({ success: true }); await tick(); earlyStarts = starts; }
+        finally { profileRelease?.({ success: true }); await Promise.all([quick, normal]); }
+        assert.equal(earlyStarts, 0, 'session must not start while profile save is unconfirmed');
+        assert.equal(starts, 1);
+    }
+});
+
+test('normal Start stays blocked when screen-help saves fail during capture refresh', async () => {
+    let releaseRefresh, starts = 0;
+    const context = { captureSourceUnavailable: true };
     const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
-        contextHalo: { storage: { updatePreference: () => new Promise(resolve => { audioRelease = resolve; }) } },
+        contextHalo: { storage: { updatePreference: async () => ({ success: true }) } },
+        getContextState: () => context,
+        refreshCaptureSources: () => new Promise(resolve => { releaseRefresh = resolve; }),
     });
-    const view = Object.assign(Object.create(Target.prototype), { _mode: 'byok', _geminiKey: '', downloadProgress: { active: false },
-        _configurationWrites: Promise.resolve(), _configurationVersion: 0, _failedConfigurationWrites: new Map(),
-        _hasConfiguredProvider: () => true, _localLanguageError: () => '', onStart: () => { starts++; },
-        onProfileChange: () => new Promise(resolve => { profileRelease = resolve; }) });
-    const quick = view._startScreenHelp(), normal = view._handleStart();
-    try { await tick(); audioRelease({ success: true }); await tick(); earlyStarts = starts; }
-    finally { profileRelease?.({ success: true }); await Promise.all([quick, normal]); }
-    assert.equal(earlyStarts, 0, 'session must not start while profile save is unconfirmed');
-    assert.equal(starts, 1);
+    const view = Object.assign(Object.create(Target.prototype), {
+        _mode: 'byok', _geminiKey: '', downloadProgress: { active: false }, _configurationWrites: Promise.resolve(),
+        _configurationVersion: 0, _failedConfigurationWrites: new Map(), _hasConfiguredProvider: () => true,
+        _localLanguageError: () => '', onStart: () => { starts++; }, onProfileChange: async () => ({ success: false }),
+    });
+    const normal = view._handleStart();
+    await tick();
+    assert.equal(typeof releaseRefresh, 'function');
+    assert.equal(await view._startScreenHelp(), false);
+    assert.ok(view._saveError);
+    context.captureSourceUnavailable = false;
+    releaseRefresh();
+    await normal;
+    assert.equal(starts, 0);
 });
 
 test('capture pixel proof rejects off-center leakage and empty images', () => {

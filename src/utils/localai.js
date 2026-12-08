@@ -333,7 +333,7 @@ function sendDownloadProgress(label, progress = null) {
     });
 }
 
-async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onStage, runtimeOptions) {
+async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onStage, runtimeOptions, audioEnabled) {
     const binaryProgress = label => progress => {
         signal.throwIfAborted();
         onStage(label);
@@ -346,21 +346,24 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
     const llamaBinaryPath = await ensureNativeBinary('llama', binaryProgress('Llama runner'), signal, runtimeOptions);
     signal.throwIfAborted();
 
-    sendDownloadProgress('Checking Whisper runner');
-    onStage('Whisper runner');
-    const whisperBinaryPath = await ensureNativeBinary('whisper', binaryProgress('Whisper runner'), signal, runtimeOptions);
-    signal.throwIfAborted();
-
+    let whisperBinaryPath;
     let whisperModelPath;
-    sendToRenderer('whisper-downloading', true);
-    try {
-        sendDownloadProgress('Checking Whisper model');
-        onStage('Whisper model');
-        whisperModelPath = await ensureWhisperModel(whisperModel, binaryProgress('Whisper model'), signal, runtimeOptions);
-    } finally {
-        if (!signal.aborted) sendToRenderer('whisper-downloading', false);
+    if (audioEnabled) {
+        sendDownloadProgress('Checking Whisper runner');
+        onStage('Whisper runner');
+        whisperBinaryPath = await ensureNativeBinary('whisper', binaryProgress('Whisper runner'), signal, runtimeOptions);
+        signal.throwIfAborted();
+
+        sendToRenderer('whisper-downloading', true);
+        try {
+            sendDownloadProgress('Checking Whisper model');
+            onStage('Whisper model');
+            whisperModelPath = await ensureWhisperModel(whisperModel, binaryProgress('Whisper model'), signal, runtimeOptions);
+        } finally {
+            if (!signal.aborted) sendToRenderer('whisper-downloading', false);
+        }
+        signal.throwIfAborted();
     }
-    signal.throwIfAborted();
 
     sendDownloadProgress('Checking language model');
     onStage('Language model');
@@ -374,14 +377,15 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
     };
 }
 
-function validatePreparedNativeFiles(nativeFiles) {
+function validatePreparedNativeFiles(nativeFiles, audioEnabled) {
     const requiredFiles = [
         ['Llama runner', nativeFiles.llamaBinaryPath],
-        ['Whisper runner', nativeFiles.whisperBinaryPath],
-        ['Whisper model', nativeFiles.whisperModelPath],
         ['Language model', nativeFiles.llamaModelPath],
         ['Vision model', nativeFiles.projectorPath],
     ];
+    if (audioEnabled) {
+        requiredFiles.push(['Whisper runner', nativeFiles.whisperBinaryPath], ['Whisper model', nativeFiles.whisperModelPath]);
+    }
 
     for (const [label, filePath] of requiredFiles) {
         if (!filePath || !fs.existsSync(filePath)) {
@@ -459,7 +463,7 @@ function initializeLocalSession(...args) {
     return work;
 }
 
-async function runLocalInitialization(model, whisperModel, profile, customPrompt, language = 'en-US', { offline = false, cpuOnly = false } = {}) {
+async function runLocalInitialization(model, whisperModel, profile, customPrompt, language = 'en-US', { offline = false, cpuOnly = false, audioEnabled = true } = {}) {
     console.log('[LocalAI] Initializing native local session:', { model, whisperModel, profile, language: currentLanguage });
     sendToRenderer('session-initializing', true);
     closeLocalSession();
@@ -470,19 +474,21 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
 
     try {
         currentLanguage = String(language || 'en').split('-')[0] || 'en';
-        if (/\.en$/.test(whisperModel) && currentLanguage !== 'en') throw new Error('The selected local Whisper model is English-only. Select English or use Gemini/Groq for this language.');
+        if (audioEnabled && /\.en$/.test(whisperModel) && currentLanguage !== 'en') throw new Error('The selected local Whisper model is English-only. Select English or use Gemini/Groq for this language.');
         currentSystemPrompt = getSystemPrompt(profile, customPrompt, false);
         llamaModel = model;
 
-        const nativeFiles = await prepareNativeFiles(model, whisperModel, controller.signal, value => { stage = value; }, { offline, cpuOnly });
+        const nativeFiles = await prepareNativeFiles(model, whisperModel, controller.signal, value => { stage = value; }, { offline, cpuOnly }, audioEnabled);
         controller.signal.throwIfAborted();
-        validatePreparedNativeFiles(nativeFiles);
+        validatePreparedNativeFiles(nativeFiles, audioEnabled);
 
-        sendToRenderer('update-status', 'Starting Whisper...');
-        stage = 'Whisper startup';
-        sendDownloadProgress('Starting Whisper');
-        await startWhisperServer(nativeFiles.whisperBinaryPath, nativeFiles.whisperModelPath, controller.signal);
-        controller.signal.throwIfAborted();
+        if (audioEnabled) {
+            sendToRenderer('update-status', 'Starting Whisper...');
+            stage = 'Whisper startup';
+            sendDownloadProgress('Starting Whisper');
+            await startWhisperServer(nativeFiles.whisperBinaryPath, nativeFiles.whisperModelPath, controller.signal);
+            controller.signal.throwIfAborted();
+        }
 
         let vulkan = /(?:^|[\\/])llama-b[0-9]+-vulkan(?:[\\/]|$)/i.test(nativeFiles.llamaBinaryPath);
         let fallback = !cpuOnly && !vulkan ? 'vulkan-unavailable' : null;
@@ -526,7 +532,7 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
         initializationController = null;
         sendToRenderer('local-ai-download-progress', { active: false });
         sendToRenderer('session-initializing', false);
-        sendToRenderer('update-status', 'Local AI ready - Listening...');
+        sendToRenderer('update-status', audioEnabled ? 'Local AI ready - Listening...' : 'Local AI ready for text and screenshots');
         console.log('[LocalAI] Native session initialized successfully');
         return true;
     } catch (error) {
@@ -570,7 +576,7 @@ function localInitializationFailure(error, stage) {
 }
 
 function processLocalAudio(monoChunk24k) {
-    if (!isLocalActive) return;
+    if (!isLocalActive || !whisperBaseUrl) return;
 
     const pcm16k = resample24kTo16k(monoChunk24k);
     if (pcm16k.length > 0) {
