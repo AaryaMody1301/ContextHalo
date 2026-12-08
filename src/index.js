@@ -1,4 +1,18 @@
 const { app, BrowserWindow, shell, ipcMain, dialog } = require('electron');
+let benchmarkDirectory = process.argv.includes('--provider-benchmark') && process.env.CONTEXTHALO_BENCHMARK_DIR;
+function recordBenchmarkProgress(stage) {
+    if (!benchmarkDirectory) return;
+    const fs = require('node:fs');
+    const path = require('node:path');
+    try {
+        fs.mkdirSync(benchmarkDirectory, { recursive: true });
+        fs.appendFileSync(path.join(benchmarkDirectory, 'startup.jsonl'), JSON.stringify({ stage, at: new Date().toISOString() }) + '\n');
+    } catch {}
+}
+recordBenchmarkProgress('boot');
+const benchmarkStartupGuard = process.argv.includes('--provider-benchmark') ? setTimeout(() => {
+    recordBenchmarkProgress('startup-timeout'); app.exit(1);
+}, 60000) : null;
 const { OFFLINE_MESSAGE, offlineSelected, isOfflineMode, setOfflineMode, installOfflineNetworkBoundary } = require('./utils/offlineMode');
 const { installIpcHandlerHardening } = require('./utils/runtimeHardeningMain');
 const {
@@ -97,26 +111,37 @@ function validateObject(value) {
 }
 
 app.whenReady().then(async () => {
+    recordBenchmarkProgress('app-ready');
     storage.initializeStorage();
+    recordBenchmarkProgress('storage-ready');
     setOfflineMode(offlineSelected(storage.getPreferences()));
     await storage.initializeCredentialStorage();
+    recordBenchmarkProgress('credentials-ready');
     if (process.argv.includes('--provider-benchmark')) {
         const fixtureOnly = WINDOWS_SMOKE_MODE && process.argv.includes('--benchmark-fixture-test');
         if (WINDOWS_SMOKE_MODE && !fixtureOnly || isOfflineMode()) { console.error('Live benchmark requires an explicit online run outside the smoke profile.'); app.exit(1); return; }
         const path = require('node:path');
         const directory = path.resolve(process.env.CONTEXTHALO_BENCHMARK_DIR || path.join(storage.getConfigDir(), 'benchmarks', String(Date.now())));
-        const image = await require('./utils/providerBenchmarkFixture').createSyntheticScreenshot();
+        benchmarkDirectory = directory;
+        let image;
+        try { image = await require('./utils/providerBenchmarkFixture').createSyntheticScreenshot({ onStage: recordBenchmarkProgress }); }
+        catch { recordBenchmarkProgress('fixture-failed'); clearTimeout(benchmarkStartupGuard); app.exit(1); return; }
+        recordBenchmarkProgress('fixture-ready');
         const worker = require('electron').utilityProcess.fork(path.join(__dirname, 'utils/providerBenchmarkWorker.js'));
         let finished = false;
         const guard = setTimeout(() => { worker.kill(); app.exit(1); }, 30 * 60 * 1000);
+        const payload = { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
+            localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
         worker.on('message', message => {
+            if (message.type === 'ready') {
+                clearTimeout(benchmarkStartupGuard); recordBenchmarkProgress('worker-ready'); worker.postMessage(payload); return;
+            }
+            recordBenchmarkProgress('worker-result');
             finished = true; clearTimeout(guard);
             console.log(JSON.stringify(message));
             app.exit(message.success ? 0 : 1);
         });
-        worker.on('exit', () => { clearTimeout(guard); if (!finished) app.exit(1); });
-        worker.postMessage({ config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
-            localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) });
+        worker.on('exit', () => { clearTimeout(guard); clearTimeout(benchmarkStartupGuard); if (!finished) { recordBenchmarkProgress('worker-exit'); app.exit(1); } });
         return;
     }
     createMainWindow();

@@ -10,3 +10,4 @@ process.parentPort.once('message', async event => {
             blocked: report.results.filter(row => row.status === 'blocked').length });
     } catch { process.parentPort.postMessage({ success: false, error: 'Benchmark could not complete. No account credentials are included in this message.' }); }
 });
+process.parentPort.postMessage({ type: 'ready' });

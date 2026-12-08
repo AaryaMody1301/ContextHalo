@@ -82,3 +82,40 @@ test('exact-code grading rejects added prose, fences and case changes', () => {
         assert.equal(gradeFixture(fixture, answer), false);
     }
 });
+
+test('protected screenshot startup bounds stalled load, paint and capture and destroys the window', async () => {
+    const { createSyntheticScreenshot } = require('../src/utils/providerBenchmarkFixture');
+    for (const stalled of ['load', 'paint', 'capture']) {
+        let destroyed = false;
+        const wait = stage => stage === stalled ? new Promise(() => {}) : Promise.resolve();
+        class FixtureWindow {
+            constructor() { this.webContents = { executeJavaScript: () => wait('paint'), capturePage: () => wait('capture') }; }
+            setContentProtection(value) { assert.equal(value, true); }
+            loadURL() { return wait('load'); }
+            destroy() { destroyed = true; }
+        }
+        await assert.rejects(createSyntheticScreenshot({ BrowserWindow: FixtureWindow, timeoutMs: 10 }), /timed out/);
+        assert.equal(destroyed, true, stalled);
+    }
+});
+
+test('benchmark screenshot stays hidden and protected through internal capture', async () => {
+    const { createSyntheticScreenshot } = require('../src/utils/providerBenchmarkFixture');
+    const pixels = Buffer.alloc(4000, 255); pixels.fill(0, 0, 800);
+    let destroyed = false;
+    class FixtureWindow {
+        constructor(options) {
+            assert.equal(options.show, false); assert.equal(options.skipTaskbar, true);
+            assert.equal(options.webPreferences.sandbox, true);
+            this.webContents = { executeJavaScript: async () => {}, capturePage: async (_rect, opts) => {
+                assert.equal(opts.stayHidden, true);
+                return { toBitmap: () => pixels, toJPEG: () => Buffer.from('public fixture') };
+            } };
+        }
+        setContentProtection(value) { assert.equal(value, true); }
+        async loadURL() {}
+        destroy() { destroyed = true; }
+    }
+    assert.equal(await createSyntheticScreenshot({ BrowserWindow: FixtureWindow }), Buffer.from('public fixture').toString('base64'));
+    assert.equal(destroyed, true);
+});
