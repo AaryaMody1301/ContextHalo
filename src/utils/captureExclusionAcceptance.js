@@ -48,15 +48,18 @@ async function verifyCaptureExclusion(window, directory) {
         if (!nearColor(control, [255, 0, 255])) throw new Error('Positive control is not visible; capture cannot prove exclusion');
         positive.destroy();
         for (const view of ['main', 'assistant', 'customize', 'history']) {
-            await window.webContents.executeJavaScript(`(async()=>{const app=document.querySelector('context-halo-app');app.currentView=${JSON.stringify(view)};await app.updateComplete;let fixture=document.getElementById('capture-exclusion-fixture');if(!fixture){fixture=document.createElement('div');fixture.id='capture-exclusion-fixture';fixture.style='position:fixed;inset:0;background:#ff00ff;z-index:2147483647';document.body.append(fixture);}})()`, true);
+            await window.webContents.executeJavaScript(`(async()=>{const app=document.querySelector('context-halo-app');app.currentView=${JSON.stringify(view)};await app.updateComplete;let fixture=document.getElementById('capture-exclusion-fixture');if(!fixture){fixture=document.createElement('div');fixture.id='capture-exclusion-fixture';fixture.style='position:fixed;inset:0;background:#ff00ff;z-index:2147483647';document.body.append(fixture);}await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()`, true);
             if (!window.isContentProtected()) throw new Error(`Capture protection lost in ${view}`);
             window.show(); window.setAlwaysOnTop(true, 'screen-saver', 1); window.moveTop();
+            await delay(600); // Let the newly injected fixture reach the compositor before sampling.
             const local = await window.webContents.capturePage();
+            fs.writeFileSync(path.join(directory, `local-${view}.png`), local.toPNG());
             const localSize = local.getSize();
             const localRgb = representativeRgb(local.crop({ x: Math.floor(localSize.width / 2) - 10, y: Math.floor(localSize.height / 2) - 10, width: 20, height: 20 }));
+            report.samples.push({ view, contentProtected: window.isContentProtected(), localRgb, localSize, excluded: false });
             if (!nearColor(localRgb, [255, 0, 255])) throw new Error('Protected fixture is not locally visible; exclusion evidence would be inconclusive');
             const rgb = await capture(`protected-${view}`);
-            report.samples.push({ view, contentProtected: true, rgb, excluded: nearColor(rgb, [0, 255, 0]) });
+            Object.assign(report.samples.at(-1), { rgb, excluded: nearColor(rgb, [0, 255, 0]) });
             if (!nearColor(rgb, [0, 255, 0])) throw new Error(`Protected ${view} did not disappear into the backdrop (black substitution also fails)`);
         }
         report.status = 'passed-controlled-capture-only';
