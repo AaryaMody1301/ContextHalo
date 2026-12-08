@@ -13,7 +13,7 @@ const mistralModels = require('./mistralModels.json');
 const CASES = Object.freeze([
     { id: 'arithmetic', prompt: 'Return only the integer 42, the result of 6 times 7.', expected: '^\\s*42[.!]?\\s*$' },
     { id: 'exact-json', prompt: 'Return only valid JSON, no fences: an object with total 17 and ready true.', json: { total: 17, ready: true } },
-    { id: 'exact-code', prompt: 'Return exactly this JavaScript statement, preserving punctuation: const total = 6 * 7;', expected: 'const total = 6 \\* 7;' },
+    { id: 'exact-code', prompt: 'Return exactly this JavaScript statement, preserving punctuation: const total = 6 * 7;', expected: '^\\s*const total = 6 \\* 7;\\s*$' },
     { id: 'context', prompt: 'Synthetic source: Project Kestrel launches on 19 February. What is the launch date? Return the date only.', expected: '19 February|February 19' },
     { id: 'unknown', prompt: 'Synthetic source: Project Kestrel has no owner recorded. Who is its owner? Say unknown if absent.', expected: 'unknown|not (?:recorded|specified|provided)|cannot' },
     { id: 'screen-total', screen: true, prompt: 'Read the invoice image. What is the total in dollars? Return the number only.', expected: '\\b42\\b' },
@@ -25,7 +25,7 @@ function gradeFixture(item, answer) {
         try { const value = JSON.parse(answer); return value.total === 17 && value.ready === true && Object.keys(value).length === 2; }
         catch { return false; }
     }
-    return new RegExp(item.expected, 'i').test(answer);
+    return new RegExp(item.expected, item.id === 'exact-code' ? '' : 'i').test(answer);
 }
 function localBase(value) {
     const url = new URL(value);

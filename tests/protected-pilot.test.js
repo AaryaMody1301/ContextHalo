@@ -73,3 +73,12 @@ test('physical sharing matrix binds the exact executable and starts blocked for 
     assert.ok(report.cases.every(row => row.scenarios.every(item => item.status === 'blocked')));
     assert.throws(() => createSharingMatrix('unknown'));
 });
+
+test('exact-code grading rejects added prose, fences and case changes', () => {
+    const fixture = CASES.find(item => item.id === 'exact-code');
+    assert.equal(gradeFixture(fixture, 'const total = 6 * 7;'), true);
+    assert.equal(gradeFixture(fixture, '  const total = 6 * 7;\n'), true);
+    for (const answer of ['Here is the code: const total = 6 * 7;', '```js\nconst total = 6 * 7;\n```', 'const TOTAL = 6 * 7;']) {
+        assert.equal(gradeFixture(fixture, answer), false);
+    }
+});
