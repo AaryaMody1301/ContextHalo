@@ -20,7 +20,7 @@ function classifyGeminiFailure(error, operation = 'live', model = '', now = Date
         .filter(value => typeof value === 'string').join(' ').slice(0, 32000).toLowerCase();
     const number = [...chain, ...parsed].flatMap(value => [value?.status, value?.statusCode, value?.code])
         .map(Number).find(value => value >= 400 && value <= 599);
-    const httpStatus = number || Number(text.match(/\b(400|401|403|404|407|408|409|429|500|502|503|504)\b/)?.[1]) || null;
+    const httpStatus = number || Number(text.match(/\b(400|401|402|403|404|407|408|409|429|500|502|503|504|529)\b/)?.[1]) || null;
     const socketCode = chain.map(value => Number(value?.code)).find(value => value >= 1000 && value <= 4999) || null;
     const networkCode = chain.map(value => value?.code).find(value => [
         'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH',
@@ -64,6 +64,7 @@ function classifyGeminiFailure(error, operation = 'live', model = '', now = Date
     else if (networkCode && /CERT|SELF_SIGNED|ISSUER|SIGNATURE/.test(networkCode)) category = 'tls';
     else if (httpStatus === 407) category = 'proxy-authentication';
     else if (httpStatus === 401 || /unauthenticated|api.?key.?invalid|api key not valid/.test(text)) category = 'authentication';
+    else if (httpStatus === 402 || /payment_required/.test(text)) category = 'payment-required';
     else if (httpStatus === 403 || /permission_denied|forbidden/.test(text)) category = 'permission';
     else if (httpStatus === 429 || /resource[_ -]?exhausted|quota_exceeded|quota.{0,24}exceeded|exceeded.{0,24}quota|rate_limit_exceeded/.test(text)) {
         category = throttled ? 'throttled' : quota ? 'quota-exhausted' : retryAfterMs !== null ? 'throttled' : 'rate-or-quota';
@@ -73,13 +74,14 @@ function classifyGeminiFailure(error, operation = 'live', model = '', now = Date
     else if (httpStatus === 400 && /resum|session.?handle/.test(text) && /expired|invalid|not found|not resumable/.test(text)) category = 'resume-unavailable';
     else if ((httpStatus === 400 || socketCode === 1007 || socketCode === 1008) && /tool|google.?search|grounding/.test(text)) category = 'unsupported-tool';
     else if (httpStatus === 400 || socketCode === 1007 || socketCode === 1008) category = 'invalid-configuration';
-    else if (networkCode || [408, 500, 502, 503, 504].includes(httpStatus) || [1000, 1001, 1006, 1011, 1012, 1013].includes(socketCode)
+    else if (networkCode || [408, 500, 502, 503, 504, 529].includes(httpStatus) || [1000, 1001, 1006, 1011, 1012, 1013].includes(socketCode)
         || /network|fetch failed|econnreset|socket|unavailable|timed?\s*out|timeout/.test(text)) category = 'transient';
     else if (/empty|no text/.test(text)) category = 'empty-response';
     const messages = {
         tls: 'Gemini secure connection failed certificate verification. Check the Windows clock and trusted certificates or contact your network administrator. Certificate verification remains enabled.',
         'proxy-authentication': 'The network proxy requires authentication before Gemini can connect. Review the system proxy configuration with your network administrator.',
         authentication: 'Gemini authentication failed. Check the API key in Home; it has not been changed.',
+        'payment-required': 'Gemini requires payment because the project Prepay balance is depleted. Check billing in Google AI Studio. This request will not retry automatically; changing Search or models will not restore the balance.',
         permission: 'Gemini denied access. Check API-key restrictions, project access and the selected model in Settings.',
         'quota-exhausted': 'Gemini rejected this request because a quota limit was reached. Review the active project limits in Google AI Studio.',
         throttled: 'Gemini temporarily throttled this request. Wait before retrying; your session and draft are retained.',

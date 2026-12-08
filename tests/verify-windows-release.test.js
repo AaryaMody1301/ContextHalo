@@ -96,7 +96,7 @@ test('publication selects only a retained successful build for this main commit'
     const run = { id: runId, path: '.github/workflows/build-windows.yml', head_branch: 'main', head_sha: commit,
         event: 'push', status: 'completed', conclusion: 'success', run_number: runNumber };
     const artifact = { id: 88, name: 'ContextHalo-Windows-x64-Portable', expired: false };
-    const get = (metadata, items = [artifact]) => async endpoint => endpoint.includes('/artifacts') ? { artifacts: items } : metadata;
+    const get = (metadata, items = [artifact]) => async endpoint => endpoint.includes('/artifacts') ? { artifacts: items } : endpoint.includes('/jobs') ? { jobs: [{ name: 'Verify protected Windows capture exclusion', status: 'completed', conclusion: 'success' }] } : metadata;
     const options = { repository, commit, runId };
     assert.deepEqual(await selectArtifact({ ...options, get: get(run) }), { artifact_id: 88, run_number: runNumber });
     for (const unexpected of [{ head_sha: wrongCommit }, { event: 'pull_request' }, { conclusion: 'failure' }]) {
@@ -133,7 +133,8 @@ test('the candidate record binds both files and all four measured smoke scales t
     assert.deepEqual(record.verification.tests, { tests: 515, pass: 515, fail: 0, skipped: 0 });
     assert.deepEqual(record.verification.smoke.map(item => [item.scale, item.status]), [[1, 'passed'], [1.25, 'passed'], [1.5, 'passed'], [2, 'passed']]);
     const matrix = require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json');
-    assert.deepEqual(record.verification.physicalScenarios, matrix.requiredScenarios.map(({ id }) => ({ id, status: 'skipped' })));
+    assert.deepEqual(record.verification.physicalScenarios, matrix.requiredScenarios.map(({ id }) => ({ id, status: 'pending' })));
+    assert.equal(record.verification.physicalSkipReason, undefined);
     const manifest = path.join(directory, 'release-candidate.json');
     putJson(manifest, record);
     const selection = { ...env, CANDIDATE_RUN_ID: String(runId), CANDIDATE_RUN_NUMBER: String(runNumber) };

@@ -1,0 +1,31 @@
+# Protected pilot pre-merge audit — 8 December 2026
+
+The reviewed candidate started at branch commit `0867dbbe2f71c0452044eb752c845d066b8892f5` (test build 519). This follow-up stays on draft PR #120. It does not authorize merging or publishing. Windows results for the updated executable are recorded on the PR; the previous executable's evidence does not certify this revision.
+
+## Reproduced and fixed
+
+1. **Release bypass:** the automatic attestation condition evaluated true even when the capture job failed. Attestation now depends on capture acceptance and requires success on a main push. Manual publication also checks the selected run's latest jobs, rejecting legacy, missing, skipped or failed capture acceptance.
+2. **Incorrect billing recovery:** HTTP 402 with `RESOURCE_EXHAUSTED` and `Retry-After` became retryable throttling; a 402 inside a Live 1011 close became a transient failure. Billing now has a terminal category, a safe Prepay explanation, no Search fallback and no automatic reconnect. The full setup path is covered too.
+3. **Repeated benchmark quota requests:** a Live close containing 429 lost its numeric status at the benchmark catch boundary. The benchmark now uses the shared bounded Gemini classifier and stops after embedded authentication, billing or quota failures without recording raw errors.
+4. **Screen-only launch race:** normal Start could overtake the second screen-help preference write. A pending setup fence now blocks Start, keyboard startup and repeated screen-help clicks until both writes complete; failures release the fence without starting.
+5. **Insufficient capture sampling:** the acceptance test could pass despite a leaked pixel outside its median sample locations. It now checks every opaque pixel in the full interior region against the control/background color. The 16-DIP native perimeter and external capture paths still require physical acceptance. CI verifies all four samples, executable SHA-256, source commit and version against the downloaded candidate manifest.
+6. **Misleading physical evidence:** new candidate manifests no longer label physical scenarios as skipped by historical agreement. They remain pending until actual device and receiver evidence exists.
+
+The regression command `node --test --test-isolation=none tests/premerge-audit.test.js` exercised the failures before the fixes, including the actual workflow condition, actual configuration-save queue, actual Live close error shape and the capture verifier with controlled native boundaries. These tests do not claim real provider or sharing-app coverage.
+
+## Validation and current documentation
+
+- All **668 tests** pass locally; source validation and lint pass. The suite includes controlled provider wire/error contracts, cancellation, concurrent requests, audio frame flow, storage/recovery, DPAPI boundaries, preload/IPC allowlists, HTML sanitization, offline behavior, local supply-chain checks, UI state and release verification. Windows packaging and protected capture are rerun for this revision.
+- Production npm audit reports zero vulnerabilities. Full development-tree audit reports eight moderate entries and zero high/critical entries. The remaining chain is optional legacy installer tooling around the glob advisory. The repository already pins the compatible active glob to 14.0.6 and rejects brace-containing packaging paths; blindly overriding callback-based legacy glob with a different major would break tooling. No dependency downgrade was applied.
+- [Google's current error reference](https://ai.google.dev/gemini-api/docs/generate-content/api-errors) explicitly marks depleted Prepay HTTP 402 as non-retryable. [SDK 3.8.0](https://github.com/googleapis/js-genai/releases/tag/v3.8.0), released today, describes HTTP 529 support as ready after 15 January 2027. The app now recognizes 529 under its existing bounded retry owner. The installed SDK remains pinned at 3.7.0: the new image-generation metadata fields are not used by this pilot, and SDK retry attempts remain one. No future model availability or quota change is inferred.
+- [Groq reasoning](https://console.groq.com/docs/reasoning) still requires model-specific reasoning values. [Mistral reasoning](https://docs.mistral.ai/inference/conversations/reasoning) confirms Large 4 low/medium/high and mixed thinking/text chunks. Existing pinned request schemas and thought filtering remain consistent with those references. Actual account access and output quality remain unverified here.
+- [llama.cpp v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1) references binary build b12977; [Whisper v1.9.6](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6) references b5907. These match the app's pinned binary builds. No unchecked native binary or model upgrade was made.
+
+## Gates that remain open
+
+- **GitHub enforcement:** the live API reports main as unprotected and returns no rulesets. The repository policy now requires the capture check alongside source/build checks, but a policy file does not apply GitHub settings. Administration access is required to apply the policy. No administration mutation was made in this audit.
+- **Live accounts:** no provider credentials or running local endpoint are attached. Gemini/Groq/Mistral answer quality, latency, billing and actual quota behavior are not passed by fixture tests.
+- **Physical Windows acceptance:** receiver-side Zoom, Teams, Meet Chrome/Edge, Slack, Discord and OBS, including the native perimeter, dialogs/region selection, hide/show/resize, reconnect and monitor/DPI transitions, remain pending. Controlled Electron capture cannot certify every external API or remote session.
+- **Native/audio acceptance:** actual CPU/Vulkan, microphone/system audio, sleep/wake and long-running device sessions remain pending. Local screen-only sessions still prepare Whisper as part of the existing native startup; skipping unused ASR and handling later audio enablement together is a separate native optimization, not a verified change here.
+
+Main/public release must remain unchanged while these gates are open. Review exact executable evidence and obtain the user's confirmation before promotion; a green build alone is insufficient.

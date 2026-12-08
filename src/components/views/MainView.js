@@ -664,6 +664,7 @@ export class MainView extends LitElement {
         unsavedSession: { type: Boolean }, sessionActive: { type: Boolean },
         onOpenSettings: { type: Function },
         _configurationLoading: { state: true }, _setupOpen: { state: true },
+        _screenHelpPending: { state: true },
         _saveState: { state: true }, _saveError: { state: true },
         onRetrySave: { attribute: false },
         onStart: { type: Function },
@@ -717,6 +718,7 @@ export class MainView extends LitElement {
         this._saveError = '';
         this._configurationWrites = Promise.resolve();
         this._configurationVersion = 0;
+        this._screenHelpPending = false;
         this._failedConfigurationWrites = new Map();
         this._audioMode = 'speaker_only';
         this._searchRequested = false;
@@ -1078,7 +1080,7 @@ export class MainView extends LitElement {
 
     async _handleStart() {
         if (this.sessionActive) return this.onStart();
-        if (this._configurationLoading || this.isInitializing || this.downloadProgress.active || this.retryBlocked) return;
+        if (this._configurationLoading || this.isInitializing || this._screenHelpPending || this.downloadProgress.active || this.retryBlocked) return;
         const provider = this._mode === 'byok' ? 'gemini' : this._mode;
         const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
@@ -1131,11 +1133,14 @@ export class MainView extends LitElement {
     }
 
     async _startScreenHelp() {
-        if (this.sessionActive || this.isInitializing || this._configurationLoading || this.downloadProgress?.active) return false;
-        this._audioMode = 'off';
-        if (!await this._persistConfiguration('preference', 'audioMode', 'off')) return false;
-        this.selectedProfile = 'assistant';
-        if (!await this._persistConfiguration('profile', 'selectedProfile', 'assistant')) return false;
+        if (this.sessionActive || this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked) return false;
+        this._screenHelpPending = true;
+        try {
+            this._audioMode = 'off';
+            if (!await this._persistConfiguration('preference', 'audioMode', 'off')) return false;
+            this.selectedProfile = 'assistant';
+            if (!await this._persistConfiguration('profile', 'selectedProfile', 'assistant')) return false;
+        } finally { this._screenHelpPending = false; }
         return this._handleStart();
     }
 
@@ -1147,7 +1152,7 @@ export class MainView extends LitElement {
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
             ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link"
-                ?disabled=${this.isInitializing || this._configurationLoading || this.downloadProgress?.active}
+                ?disabled=${this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked}
                 @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
                 <p class="form-hint">Uses the selected provider and General assistant profile. Capture exclusion and hidden HUD behavior stay enabled.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
@@ -1268,7 +1273,7 @@ export class MainView extends LitElement {
         const downloading = this._mode === 'local' && this.downloadProgress.active;
         return html`<div class="primary-action">
             <button type="button" class="start-button" aria-describedby="start-shortcut"
-                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
+                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._screenHelpPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
                 @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? 'Preparing local AI...' : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>
             ${downloading ? html`<div class="download-controls"><span>${this.downloadProgress.label || 'Downloading local AI files'}${Number.isFinite(this.downloadProgress.percentage) ? `: ${this.downloadProgress.percentage}%` : ''}</span>

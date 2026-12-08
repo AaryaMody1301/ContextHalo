@@ -8,6 +8,7 @@ const { abortable } = require('./requestDeadline');
 const { readSseJson } = require('./sse');
 const { getSystemPrompt } = require('./prompts');
 const { geminiModelPolicy } = require('./geminiModelPolicy');
+const { classifyGeminiFailure } = require('./geminiFailure');
 const mistralModels = require('./mistralModels.json');
 
 const CASES = Object.freeze([
@@ -127,10 +128,12 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', fixturePassed: gradeFixture(item, answer),
                     answer: answer.slice(0, 20000), firstTextMs, totalMs: Math.round(performance.now() - started), ...(usage ? { usage } : {}) });
             } catch (error) {
+                const failure = provider.id === 'gemini' ? classifyGeminiFailure(error, item.screen ? 'screen' : 'text', model) : null;
+                const status = Number(failure?.httpStatus ?? error.status) || null;
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'failed', totalMs: Math.round(performance.now() - started),
-                    httpStatus: Number(error.status) || null, code: ['UNSUPPORTED_CAPABILITY', 'INCOMPLETE_OUTPUT'].includes(error.code) ? error.code : controller.signal.aborted ? 'TIMEOUT' : 'REQUEST_FAILED' });
+                    httpStatus: status, code: ['UNSUPPORTED_CAPABILITY', 'INCOMPLETE_OUTPUT'].includes(error.code) ? error.code : controller.signal.aborted ? 'TIMEOUT' : 'REQUEST_FAILED' });
                 // No blind retries/rotation after auth, billing or quota failures.
-                if ([401, 402, 403, 429].includes(Number(error.status))) {
+                if ([401, 402, 403, 429].includes(status) || ['authentication', 'payment-required', 'permission', 'quota-exhausted', 'rate-or-quota'].includes(failure?.category)) {
                     for (const skipped of cases.slice(caseIndex + 1)) report.results.push({ provider: provider.id, model: skipped.screen ? provider.screen : provider.text, case: skipped.id, status: 'blocked', reason: 'Stopped after access, billing or quota failure; no automatic retry or model rotation.' });
                     break;
                 }

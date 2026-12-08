@@ -56,15 +56,16 @@ function normalizedStatusText(failure) {
 
 function isRecoverableLiveFailure(failure) {
     const category = String(failure?.category || '').toLowerCase();
-    if (['authentication', 'permission', 'invalid-configuration', 'state-conflict', 'unsupported-tool', 'quota-exhausted', 'rate-or-quota', 'cancelled'].includes(category)) return false;
+    const httpStatus = Number(failure?.httpStatus ?? failure?.statusCode ?? failure?.status);
+    if ([401, 402, 403, 404, 429].includes(httpStatus) && !(httpStatus === 429 && category === 'throttled')) return false;
+    if (['authentication', 'payment-required', 'permission', 'invalid-configuration', 'state-conflict', 'unsupported-tool', 'quota-exhausted', 'rate-or-quota', 'cancelled'].includes(category)) return false;
     if (['transient', 'aborted-conflict', 'throttled'].includes(category)) return true;
 
-    const httpStatus = Number(failure?.httpStatus ?? failure?.statusCode ?? failure?.status);
     const socketCode = Number(failure?.socketCode ?? failure?.code);
     const text = normalizedStatusText(failure);
 
     if (httpStatus === 409) return /\baborted\b/.test(text) && !/already[_ -]?exists/.test(text);
-    if ([408, 500, 502, 503, 504].includes(httpStatus)) return true;
+    if ([408, 500, 502, 503, 504, 529].includes(httpStatus)) return true;
     if ([1000, 1001, 1006, 1011, 1012, 1013].includes(socketCode)) return true;
     return false;
 }
