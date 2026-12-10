@@ -1,0 +1,92 @@
+{
+  "kind": "windows-ci-diagnostic-comparison",
+  "baselineRun": 47450165985,
+  "initialPilotRun": 48010390584,
+  "limits": "Separate CI runners; one short sample per Chromium scale. Not a controlled improvement claim, physical DPI test, provider quality test or sharing-app verification.",
+  "results": {
+    "stable": {
+      "portable-1.25": {
+        "oneSourceKnowledgeIpcMs": 1.5,
+        "oneSessionHistoryOpenMs": 24.600000000093132,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 0.955230949185204,
+          "totalWorkingSetKb": 355572
+        },
+        "mainLoopP95Ms": 12.402687
+      },
+      "portable-1.5": {
+        "oneSourceKnowledgeIpcMs": 1.3000000000465661,
+        "oneSessionHistoryOpenMs": 23.70000000006985,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 0.7599374441800079,
+          "totalWorkingSetKb": 352520
+        },
+        "mainLoopP95Ms": 12.361727
+      },
+      "portable-1": {
+        "oneSourceKnowledgeIpcMs": 1.400000000023283,
+        "oneSessionHistoryOpenMs": 24.20000000001164,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 1.312336527912141,
+          "totalWorkingSetKb": 357504
+        },
+        "mainLoopP95Ms": 12.992511
+      },
+      "portable-2": {
+        "oneSourceKnowledgeIpcMs": 1.5,
+        "oneSessionHistoryOpenMs": 24.5,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 1.0811869629525017,
+          "totalWorkingSetKb": 359436
+        },
+        "mainLoopP95Ms": 12.001279
+      }
+    },
+    "pilot": {
+      "portable-1.25": {
+        "oneSourceKnowledgeIpcMs": 1.8999999999068677,
+        "oneSessionHistoryOpenMs": 24.599999999976717,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 0.6761802454462988,
+          "totalWorkingSetKb": 352548
+        },
+        "mainLoopP95Ms": 12.099583
+      },
+      "portable-1.5": {
+        "oneSourceKnowledgeIpcMs": 1.8000000000465661,
+        "oneSessionHistoryOpenMs": 25.099999999976717,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 0.7887034837646508,
+          "totalWorkingSetKb": 356620
+        },
+        "mainLoopP95Ms": 13.189119
+      },
+      "portable-1": {
+        "oneSourceKnowledgeIpcMs": 1.6999999999534339,
+        "oneSessionHistoryOpenMs": 25.800000000046566,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 1.571145144339164,
+          "totalWorkingSetKb": 357400
+        },
+        "mainLoopP95Ms": 12.984319
+      },
+      "portable-2": {
+        "oneSourceKnowledgeIpcMs": 1.7000000000698492,
+        "oneSessionHistoryOpenMs": 25,
+        "idle": {
+          "sampleMs": 1000,
+          "totalCpuPercent": 0.7558611757315102,
+          "totalWorkingSetKb": 360044
+        },
+        "mainLoopP95Ms": 12.034047
+      }
+    }
+  }
+}

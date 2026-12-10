@@ -664,6 +664,7 @@ export class MainView extends LitElement {
         unsavedSession: { type: Boolean }, sessionActive: { type: Boolean },
         onOpenSettings: { type: Function },
         _configurationLoading: { state: true }, _setupOpen: { state: true },
+        _screenHelpPending: { state: true },
         _saveState: { state: true }, _saveError: { state: true },
         onRetrySave: { attribute: false },
         onStart: { type: Function },
@@ -717,6 +718,7 @@ export class MainView extends LitElement {
         this._saveError = '';
         this._configurationWrites = Promise.resolve();
         this._configurationVersion = 0;
+        this._screenHelpPending = false;
         this._failedConfigurationWrites = new Map();
         this._audioMode = 'speaker_only';
         this._searchRequested = false;
@@ -1078,14 +1080,17 @@ export class MainView extends LitElement {
 
     async _handleStart() {
         if (this.sessionActive) return this.onStart();
-        if (this._configurationLoading || this.isInitializing || this.downloadProgress.active || this.retryBlocked) return;
+        if (this._configurationLoading || this.isInitializing || this._screenHelpPending || this.downloadProgress.active || this.retryBlocked) return;
         const provider = this._mode === 'byok' ? 'gemini' : this._mode;
         const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
         await Promise.all([this._keySavePromise, this._configurationWrites]);
+        if (this._screenHelpPending) return;
         if (this._saveError || this._keyError || this.isInitializing) { this._setupOpen = true; return; }
         if (!this._hasConfiguredProvider()) {
-            this.startError = this._mode === 'local' ? 'Choose a local language model and transcription model before starting.' : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
+            this.startError = this._mode === 'local'
+                ? this._audioMode === 'off' ? 'Choose a local language model before starting.' : 'Choose a local language model and transcription model before starting.'
+                : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
             this._setupOpen = true;
             this._keyError = this._mode !== 'local';
             await this.updateComplete;
@@ -1101,16 +1106,17 @@ export class MainView extends LitElement {
                 return;
             }
         }
+        if (this._screenHelpPending || this._saveError || this._keyError || this.isInitializing) return;
         return this.onStart();
     }
 
     _localLanguageError() {
-        return this._mode === 'local' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
+        return this._mode === 'local' && this._audioMode !== 'off' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
             ? 'The selected local Whisper model is English-only. Select English in Settings or use Gemini/Groq for this language.' : '';
     }
 
     _hasConfiguredProvider() {
-        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && this._whisperModel.trim());
+        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && (this._audioMode === 'off' || this._whisperModel.trim()));
         if (this._mode === 'mistral') return Boolean(this._savedKeys?.mistral || this._mistralKey.trim()) && MISTRAL_MODELS.some(model => model.id === this._mistralModel);
         return this._mode === 'groq' ? Boolean((this._savedKeys?.groq || this._groqKey.trim()) && this._groqModel.trim() && this._groqImageModel.trim() && this._groqTranscriptionModel.trim())
             : Boolean((this._savedKeys?.gemini || this._geminiKey.trim()) && this._geminiLiveModel.trim() && this._geminiHttpModel.trim());
@@ -1130,6 +1136,18 @@ export class MainView extends LitElement {
             : 'Start opens the session. Your provider checks key and model access on each request.';
     }
 
+    async _startScreenHelp() {
+        if (this.sessionActive || this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked) return false;
+        this._screenHelpPending = true;
+        try {
+            this._audioMode = 'off';
+            if (!await this._persistConfiguration('preference', 'audioMode', 'off')) return false;
+            this.selectedProfile = 'assistant';
+            if (!await this._persistConfiguration('profile', 'selectedProfile', 'assistant')) return false;
+        } finally { this._screenHelpPending = false; }
+        return this._handleStart();
+    }
+
     _renderLaunch() {
         const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral' }[this._mode] || 'Provider';
         const audio = this._mode === 'mistral' ? 'Text and screenshots; audio off'
@@ -1137,6 +1155,10 @@ export class MainView extends LitElement {
         const { captureState, captureSourceUnavailable } = getContextState();
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
+            ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link"
+                ?disabled=${this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked}
+                @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
+                <p class="form-hint">Uses the selected provider and General assistant profile. Capture exclusion and hidden HUD behavior stay enabled.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
             <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio}<br />
                 ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
@@ -1157,6 +1179,7 @@ export class MainView extends LitElement {
 
     _renderProfileSelector() {
         const profiles = [
+            ['assistant', 'General assistant'],
             ['interview', 'Job Interview'],
             ['sales', 'Sales Call'],
             ['meeting', 'Business Meeting'],
@@ -1254,7 +1277,7 @@ export class MainView extends LitElement {
         const downloading = this._mode === 'local' && this.downloadProgress.active;
         return html`<div class="primary-action">
             <button type="button" class="start-button" aria-describedby="start-shortcut"
-                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
+                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._screenHelpPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
                 @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? 'Preparing local AI...' : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>
             ${downloading ? html`<div class="download-controls"><span>${this.downloadProgress.label || 'Downloading local AI files'}${Number.isFinite(this.downloadProgress.percentage) ? `: ${this.downloadProgress.percentage}%` : ''}</span>

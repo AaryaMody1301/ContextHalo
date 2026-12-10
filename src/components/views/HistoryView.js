@@ -363,6 +363,7 @@ export class HistoryView extends LitElement {
 
     getProfileNames() {
         return {
+            assistant: 'General assistant',
             interview: 'Job Interview',
             sales: 'Sales Call',
             meeting: 'Business Meeting',

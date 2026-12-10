@@ -320,13 +320,78 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  capture-exclusion:
+    name: Verify protected Windows capture exclusion
+    needs: build
+    if: needs.build.outputs.artifact_id != ''
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Download test executable
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: candidate
+          merge-multiple: true
+      - name: Verify packaged benchmark worker without credentials
+        shell: pwsh
+        env:
+          CONTEXTHALO_BENCHMARK_DIR: ${{ github.workspace }}\capture-evidence\benchmark-fixture
+        run: |
+          $exe = Get-ChildItem candidate -Recurse -Filter ContextHalo-Windows-x64.exe | Select-Object -First 1
+          if (-not $exe) { throw "Test executable is missing" }
+          $benchmarkRoot = $env:CONTEXTHALO_BENCHMARK_DIR
+          foreach ($attempt in 1..3) {
+            $env:CONTEXTHALO_BENCHMARK_DIR = Join-Path $benchmarkRoot "attempt-$attempt"
+            New-Item -ItemType Directory -Force -Path $env:CONTEXTHALO_BENCHMARK_DIR | Out-Null
+            $process = Start-Process -FilePath $exe.FullName -ArgumentList @('--ci-smoke-test', '--provider-benchmark', '--benchmark-fixture-test') -RedirectStandardOutput "$env:CONTEXTHALO_BENCHMARK_DIR\stdout.log" -RedirectStandardError "$env:CONTEXTHALO_BENCHMARK_DIR\stderr.log" -PassThru
+            if (-not $process.WaitForExit(90000)) { taskkill /PID $process.Id /T /F | Out-Null; throw "Benchmark worker fixture timed out" }
+            if ($process.ExitCode -ne 0) { throw "Packaged benchmark worker failed" }
+            $report = Get-Content "$env:CONTEXTHALO_BENCHMARK_DIR\provider-benchmark.json" -Raw | ConvertFrom-Json
+            $providers = @($report.results | ForEach-Object { $_.provider } | Sort-Object)
+            if (($providers -join ',') -ne 'gemini,groq,local,mistral' -or @($report.results | Where-Object { $_.status -ne 'blocked' }).Count -gt 0) {
+              throw "Credential-free benchmark must report all four providers blocked"
+            }
+            $imagePath = Join-Path $env:CONTEXTHALO_BENCHMARK_DIR 'synthetic-fixture.jpeg'
+            $imageHash = (Get-FileHash -LiteralPath $imagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($report.fixtureImageSha256 -ne $imageHash) { throw "Protected synthetic fixture hash does not match the report" }
+          }
+
+      - name: Test protected capture with positive and negative controls
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          CONTEXTHALO_CAPTURE_DIR: ${{ github.workspace }}\capture-evidence
+        run: |
+          $exe = Get-ChildItem candidate -Recurse -Filter ContextHalo-Windows-x64.exe | Select-Object -First 1
+          if (-not $exe) { throw "Test executable is missing" }
+          New-Item -ItemType Directory -Force -Path $env:CONTEXTHALO_CAPTURE_DIR | Out-Null
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList @('--ci-smoke-test', '--capture-exclusion-test') -RedirectStandardOutput "$env:CONTEXTHALO_CAPTURE_DIR\stdout.log" -RedirectStandardError "$env:CONTEXTHALO_CAPTURE_DIR\stderr.log" -PassThru
+          if (-not $process.WaitForExit(180000)) { taskkill /PID $process.Id /T /F | Out-Null; throw "Protected capture test timed out" }
+          if ($process.ExitCode -ne 0) { throw "Protected capture test failed: $($process.ExitCode)" }
+          $report = Get-Content "$env:CONTEXTHALO_CAPTURE_DIR\capture-exclusion.json" -Raw | ConvertFrom-Json
+          if ($report.status -ne 'passed-controlled-capture-only') { throw "Capture exclusion was not proven" }
+          $manifestPath = Get-ChildItem candidate -Recurse -Filter release-candidate.json | Select-Object -First 1
+          if (-not $manifestPath) { throw "Test executable manifest is missing" }
+          $manifest = Get-Content $manifestPath.FullName -Raw | ConvertFrom-Json
+          $sha256 = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($report.exeSha256 -ne $sha256 -or $sha256 -ne $manifest.assets.'ContextHalo-Windows-x64.exe'.sha256 -or $report.sourceCommit -ne $manifest.commit -or $report.version -ne $manifest.tag.Substring(1)) { throw "Capture evidence does not match the exact candidate" }
+          if (@($report.samples).Count -ne 4 -or @($report.samples | Where-Object { -not $_.contentProtected -or -not $_.excluded -or -not $_.localUniform -or -not $_.interiorPixelCheck }).Count -gt 0) { throw "Every protected view must pass full interior pixel checks" }
+      - name: Upload capture exclusion evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ContextHalo-Protected-Capture-Evidence
+          path: capture-evidence/
+          if-no-files-found: warn
+
   attest-release:
     name: Attest ContextHalo Windows release
-    needs: [source-check, build]
+    needs: [source-check, build, capture-exclusion]
     if: >-
       !cancelled() && github.repository == 'AaryaMody1301/ContextHalo' && github.ref == 'refs/heads/main' &&
       needs.source-check.result == 'success' &&
-      ((github.event_name == 'push' && needs.build.result == 'success' && needs.build.outputs.artifact_id != '') ||
+      ((github.event_name == 'push' && needs.build.result == 'success' && needs.capture-exclusion.result == 'success' && needs.build.outputs.artifact_id != '') ||
       (github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10

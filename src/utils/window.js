@@ -164,10 +164,10 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
     };
     const windowModeController = createWindowModeController(mainWindow, screen, {
         bounds: storage.getConfig().windowBounds,
-        // The isolated smoke profile contains no user/account data. Never apply
-        // capture exclusion there: Electron/Windows may render a protected
-        // window black to desktop capture even after a later disable call.
-        contentProtection: !process.argv.includes('--ci-smoke-test'),
+        // Only the transparency smoke starts unprotected. The separate capture
+        // exclusion test keeps protection enabled from startup, just as production.
+        // Never toggle production protection off for screenshots or benchmarks.
+        contentProtection: !process.argv.includes('--ci-smoke-test') || process.argv.includes('--capture-exclusion-test'),
         saveBounds(value) {
             pendingBounds = value;
             clearTimeout(boundsTimer);

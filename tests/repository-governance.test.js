@@ -26,6 +26,7 @@ test('Phase 8 policy protects main without making a solo repository require an o
     assert.deepEqual(policy.requiredStatusChecks, [
         'Check ContextHalo source and provenance',
         'Build ContextHalo Windows x64 EXE',
+        'Verify protected Windows capture exclusion',
     ]);
     assert.equal(policy.mainRuleset.enforcement, 'active');
     assert.deepEqual(policy.mainRuleset.conditions.ref_name.include, ['~DEFAULT_BRANCH']);
@@ -44,6 +45,7 @@ test('Phase 8 policy protects main without making a solo repository require an o
     assert.deepEqual(byType.required_status_checks.parameters.required_status_checks, [
         { context: 'Check ContextHalo source and provenance' },
         { context: 'Build ContextHalo Windows x64 EXE' },
+        { context: 'Verify protected Windows capture exclusion' },
     ]);
     assert.equal(byType.required_status_checks.parameters.strict_required_status_checks_policy, true);
 });
@@ -144,7 +146,7 @@ test('release workflow publishes verified main builds and retains explicit manua
     const build = workflowJob(workflow, 'build');
     assert.match(build, /artifact_id: \$\{\{ steps\.portable_artifact\.outputs\.artifact-id \}\}/);
     assert.match(build, /name: Upload portable EXE artifact\n        if: env\.BUILD_PORTABLE == 'true'\n        id: portable_artifact/);
-    assert.match(attest, /needs: \[source-check, build\]/);
+    assert.match(attest, /needs: \[source-check, build, capture-exclusion\]/);
     assert.match(attest, /name: Select verified main candidate\n        if: github\.event_name == 'workflow_dispatch'/);
     assert.match(attest, /run: node scripts\/verify-windows-release\.js select/);
     for (const job of [attest, publish]) {
@@ -174,14 +176,14 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
     const expression = workflowCondition(workflow, 'attest-release');
     const allowed = ({ event = 'push', repository = 'AaryaMody1301/ContextHalo', ref = 'refs/heads/main',
-        source = 'success', build = 'success', artifact = '88', publish = false, cancelled = false } = {}) => {
+        source = 'success', build = 'success', capture = 'success', artifact = '88', publish = false, cancelled = false } = {}) => {
         return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish },
-            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact } } },
+            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact } }, 'capture-exclusion': { result: capture } },
             cancelled: () => cancelled });
     };
     assert.equal(allowed(), true, 'a successful main push publishes its own tested artifact');
     for (const options of [{ event: 'pull_request' }, { repository: 'contributor/fork' }, { ref: 'refs/heads/feature' },
-        { source: 'failure' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },
+        { source: 'failure' }, { capture: 'failure' }, { capture: 'skipped' }, { capture: 'cancelled' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },
         { artifact: '' }, { cancelled: true }, { event: 'workflow_dispatch', build: 'skipped' }]) {
         assert.equal(allowed(options), false, JSON.stringify(options));
     }

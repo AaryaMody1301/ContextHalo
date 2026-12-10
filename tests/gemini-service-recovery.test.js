@@ -90,7 +90,7 @@ test('Live-only Search fallback retains Search tools and instructions in text an
     assert.equal(f.preferences.googleSearchEnabled, true);
 });
 
-for (const [status, reason] of [[401, 'unauthenticated'], [403, 'permission_denied'], [429, 'generate_content_requests quota exceeded']]) {
+for (const [status, reason] of [[401, 'unauthenticated'], [402, 'payment_required: depleted Prepay balance'], [403, 'permission_denied'], [429, 'generate_content_requests quota exceeded']]) {
     test(`Live setup ${status} inside 1011 is not bypassed by dropping capabilities`, async t => {
         const f = geminiFixture({ search: true, live: async params => {
             params.callbacks.onopen?.({});

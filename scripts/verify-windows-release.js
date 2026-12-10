@@ -86,11 +86,11 @@ async function recordCandidate({ directory, evidence, testLog, env = process.env
         throw new Error('Authenticode evidence does not match the verified build');
     }
     const physicalScenarios = candidate.tag.startsWith('v0.9.0-portable.')
-        ? require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json').requiredScenarios.map(({ id }) => ({ id, status: 'skipped' }))
+        ? require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json').requiredScenarios.map(({ id }) => ({ id, status: 'pending' }))
         : [];
     return { ...candidate, verification: {
         tests: testCounts(readFileSync(testLog, 'utf8')), smoke, authenticode: signature.status, physicalScenarios,
-        ...(physicalScenarios.length ? { physicalSkipReason: 'Phase 9 physical scenarios were skipped by agreement for this v0.9 candidate.' } : {}),
+        ...(physicalScenarios.length ? { physicalPendingReason: 'Real device and receiver-side evidence is required before promotion; automated CI does not verify these scenarios.' } : {}),
     } };
 }
 
@@ -173,6 +173,11 @@ async function selectArtifact({ repository, commit, runId, get = github() }) {
         || run.head_sha !== commit || run.status !== 'completed' || run.conclusion !== 'success'
         || !['push', 'workflow_dispatch'].includes(run.event) || !positiveInteger(run.run_number)) {
         throw new Error(`Run ${runId} is not a successful Windows candidate for the selected main commit ${commit}`);
+    }
+    const { jobs } = await get(`${root}/jobs?filter=latest&per_page=100`);
+    const captureJobs = (jobs || []).filter(job => job.name === 'Verify protected Windows capture exclusion');
+    if (captureJobs.length !== 1 || captureJobs[0].status !== 'completed' || captureJobs[0].conclusion !== 'success') {
+        throw new Error(`Run ${runId} needs a successful protected capture exclusion job`);
     }
     const { artifacts } = await get(`${root}/artifacts?name=${ARTIFACT_NAME}`);
     const matches = (artifacts || []).filter(item => item.name === ARTIFACT_NAME && item.expired === false);

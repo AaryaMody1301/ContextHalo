@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-08T07:19:58.764Z",
+  "kind": "synthetic-fixture-provider-comparison",
+  "limits": "Single-run fixture checks are not a general quality ranking. No private documents/audio are sent. Voice/ASR and external screen-sharing remain untested.",
+  "releaseDecision": "blocked pending live quality review and physical capture-exclusion matrix",
+  "results": [
+    {
+      "provider": "gemini",
+      "status": "blocked",
+      "reason": "No configured API key available."
+    },
+    {
+      "provider": "groq",
+      "status": "blocked",
+      "reason": "No configured API key available."
+    },
+    {
+      "provider": "mistral",
+      "status": "blocked",
+      "reason": "No configured API key available."
+    },
+    {
+      "provider": "local",
+      "status": "blocked",
+      "reason": "No running local endpoint supplied. Start the intended local server and set LOCAL_OPENAI_BASE_URL; native hardware was not tested."
+    }
+  ]
+}

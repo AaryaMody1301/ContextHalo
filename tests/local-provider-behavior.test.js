@@ -4,6 +4,57 @@ const fs=require('node:fs');
 const {loadMain}=require('./helpers/native-boundary');
 const requests=require('../src/utils/sessionRequests');
 
+test('Local screen-only startup skips Whisper, including its language requirement', async t => {
+    const checked = [], started = [], stopped = [];
+    const native = {
+        ensureNativeBinary: async type => { checked.push(type); return '/llama-server.exe'; },
+        ensureWhisperModel: async () => assert.fail('Audio-off startup must not load a Whisper model'),
+        ensureLlamaModel: async () => ({ modelPath: '/model', projectorPath: '/projector' }),
+        getAvailablePort: async () => 1234, getModelsDirectory: () => '/models',
+        startNativeServer: options => { started.push(options.executablePath); return options; },
+        stopNativeServer: child => { if (child) stopped.push(child.executablePath); }, waitForServer: async () => {},
+    };
+    const api = loadMain('src/utils/localai.js', {
+        fs: { existsSync: () => true, readdirSync: () => [] }, './native-ai-runtime': native, './sessionRequests': requests,
+        './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests(), saveScreenAnalysis() {} },
+    }, { console: { log() {}, warn() {} }, fetch: async (url, init) => {
+        assert.match(url, /\/chat\/completions$/);
+        assert.ok(JSON.parse(init.body).messages.at(-1).content.some(part => part.type === 'image_url'));
+        return new Response('data: {"choices":[{"delta":{"content":"Local screen answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    } });
+    t.after(() => { requests.closeSessionRequests(); api.closeLocalSession(); });
+    assert.equal(await api.initializeLocalSession('selected-model', 'tiny.en', 'assistant', '', 'fr-FR', { audioEnabled: false, offline: true }), true);
+    assert.deepEqual(checked, ['llama']);
+    assert.deepEqual(started, ['/llama-server.exe']);
+    const result = await requests.runSessionRequest('screen', () => api.sendLocalImage('aW1hZ2U=', 'screen question'));
+    assert.equal(result.text, 'Local screen answer');
+    api.closeLocalSession();
+    assert.deepEqual(stopped, ['/llama-server.exe']);
+    assert.equal(await api.initializeLocalSession('selected-model', 'tiny.en', 'assistant', '', 'fr-FR'), false);
+    assert.deepEqual(checked, ['llama']);
+});
+
+test('Local IPC uses the saved audio mode and holds its settings lock during startup and the session', async t => {
+    const { geminiFixture } = require('./helpers/gemini-fixture');
+    let release, startupOptions;
+    const fixture = geminiFixture({ preferences: { audioMode: 'off' }, local: {
+        initializeLocalSession: (...args) => {
+            startupOptions = args.at(-1);
+            return new Promise(resolve => { release = resolve; });
+        },
+    } });
+    t.after(() => fixture.close());
+    assert.equal(fixture.api.isLocalProviderBusy(), false);
+    const start = fixture.call('initialize-local', 'selected-model', '', 'assistant', '', 'fr-FR', { audioEnabled: true });
+    assert.equal(startupOptions.audioEnabled, false);
+    assert.equal(fixture.api.isLocalProviderBusy(), true);
+    release(true);
+    assert.equal((await start).success, true);
+    assert.equal(fixture.api.isLocalProviderBusy(), true);
+    await fixture.close();
+    assert.equal(fixture.api.isLocalProviderBusy(), false);
+});
+
 test('Local AI text and vision use successful history only and forward cancellation',async()=>{
     const bodies=[],turns=[],screens=[],stopped=[];let status=200;
     const native={ensureNativeBinary:async()=>'/runner',ensureWhisperModel:async()=>'/whisper',ensureLlamaModel:async()=>({modelPath:'/model',projectorPath:'/projector'}),getAvailablePort:async()=>1234,getModelsDirectory:()=>'/models',startNativeServer:()=>({}),stopNativeServer:p=>{if(p)stopped.push(p);},waitForServer:async()=>{}};

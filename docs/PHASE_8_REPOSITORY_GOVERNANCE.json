@@ -4,7 +4,8 @@
   "auditedAt": "2026-09-22",
   "requiredStatusChecks": [
     "Check ContextHalo source and provenance",
-    "Build ContextHalo Windows x64 EXE"
+    "Build ContextHalo Windows x64 EXE",
+    "Verify protected Windows capture exclusion"
   ],
   "immutableReleases": true,
   "mainRuleset": {
@@ -50,6 +51,9 @@
             },
             {
               "context": "Build ContextHalo Windows x64 EXE"
+            },
+            {
+              "context": "Verify protected Windows capture exclusion"
             }
           ],
           "strict_required_status_checks_policy": true
