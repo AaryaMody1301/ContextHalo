@@ -115,7 +115,14 @@ function gradeAnswer(question, answer) {
     return { score: null, level: 'review', feedback: 'Compare your answer with the reference.', matched: [], missing: [] };
 }
 
-function flattenSessionText(session) {
+function savedScreenAnswers(session) {
+    const screens = Array.isArray(session?.screenAnalysisHistory) ? session.screenAnalysisHistory : [];
+    // Keep temporary Search content out of derived practice material and review summaries.
+    return screens.filter(item => item?.grounded !== true && typeof item?.response === 'string')
+        .map(item => item.response.trim()).filter(Boolean);
+}
+
+function flattenSessionText(session, screenAnswers = savedScreenAnswers(session)) {
     const sections = [];
     const transcript = Array.isArray(session?.liveTranscript) ? session.liveTranscript : [];
     for (const item of transcript) {
@@ -129,12 +136,14 @@ function flattenSessionText(session) {
             .find(value => typeof value === 'string' && value.trim());
         if (reply) sections.push(reply);
     }
+    for (const answer of screenAnswers) sections.push(answer);
     return normalizeText(sections.join('\n'), 160_000);
 }
 
 function buildSessionReview(session) {
     const markers = Array.isArray(session?.markers) ? session.markers : [];
-    const text = flattenSessionText(session);
+    const screenAnswers = savedScreenAnswers(session);
+    const text = flattenSessionText(session, screenAnswers);
     const topics = topKeywords(text, 10).map(item => item.token);
     const byType = type => markers
         .filter(marker => marker?.type === type)
@@ -157,6 +166,8 @@ function buildSessionReview(session) {
         actions: byType('action'),
         questions: byType('question'),
         important: byType('important'),
+        screenAnswerCount: screenAnswers.length,
+        screenAnswers: screenAnswers.slice(-5).map(answer => normalizeText(answer, 1200)),
         messageCount: Array.isArray(session?.conversationHistory) ? session.conversationHistory.length : 0,
         transcriptItems: Array.isArray(session?.liveTranscript) ? session.liveTranscript.filter(item => item?.final !== false).length : 0,
         practiceReady: informativeSentences(text).length >= 1,

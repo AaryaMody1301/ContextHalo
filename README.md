@@ -27,6 +27,12 @@ ContextHalo is an open-source, context-aware AI desktop assistant for Windows. I
 
 The app window stays out of the taskbar from launch, including Home, Settings, History, and after a live session ends. Use the notification-area icon or the configured hide/show shortcut (default: Ctrl + backslash) to restore it. If the tray cannot initialize, the existing taskbar recovery remains available. Hiding the window does not stop an active session.
 
+## Before a meeting
+
+Choose **Business Meeting** on Home. Under **Settings → Audio Input → Audio Mode**, select **Speaker Only (Interviewer)** for the remote participants or **Both Speaker and Microphone** for both sides. Use headphones for mixed audio. Return to Home and choose **Start Session**. Confirm the active inputs in Session details before the meeting. Mistral supports text and screen requests only.
+
+**Ask about my screen** starts a separate General assistant session with audio off. It leaves the saved audio mode and profile unchanged, including after capture recovery. If an earlier build saved Audio Off, choose the preferred input manually. Hiding the window leaves capture running. Use End to stop capture. Verify what a second device sees before sharing any sensitive material.
+
 ## Requirements
 
 - Windows 10 or Windows 11 x64

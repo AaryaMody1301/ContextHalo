@@ -6,6 +6,7 @@ const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
 let runtimeProviderMode = 'byok';
 let runtimeUiEpoch;
+let screenOnlySession = false;
 let groqVoiceScope = '';
 const groqVoiceCooldowns = new Map();
 let originalIpcHandle = null;
@@ -249,6 +250,7 @@ function processGroqVadChunk(event, data, mimeType) {
 }
 
 function shouldForwardAudioChannel(channel) {
+    if (screenOnlySession) return false;
     const mode = storage.getPreferences().audioMode || 'speaker_only';
     if (mode === 'off') return false;
 
@@ -288,12 +290,13 @@ function wrapIpcHandler(channel, handler) {
     return handler;
 }
 
-function prepareRuntimeProvider(mode, uiEpoch) {
+function prepareRuntimeProvider(mode, uiEpoch, screenOnly = false) {
+    screenOnlySession = screenOnly;
     runtimeProviderMode = mode;
     runtimeUiEpoch = uiEpoch;
     if (mode === 'groq') groqVoiceScope = `${storage.getGroqApiKey()}\0${storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo'}`;
     resetGroqVad();
-    if (mode === 'groq') publishVoiceState(voiceCooldown());
+    if (mode === 'groq' && !screenOnly) publishVoiceState(voiceCooldown());
 }
 
 function installIpcHandlerHardening() {

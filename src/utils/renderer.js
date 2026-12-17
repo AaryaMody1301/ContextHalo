@@ -193,18 +193,27 @@ function canvasLooksBlank(canvas) {
 function scheduleCaptureRecovery(kind, failedEpoch) {
     if (failedEpoch !== captureEpoch || captureRecoveryPromise) return;
     const token = ++captureRecoveryToken;
-    const { screenshotIntervalSeconds, imageQuality } = lastCaptureOptions;
+    const hadAudio = captureState.audioReady === true;
+    const { screenshotIntervalSeconds, imageQuality, screenOnly } = lastCaptureOptions;
     const reason = kind === 'video'
         ? 'Screen capture ended unexpectedly.'
         : 'An audio capture track ended unexpectedly.';
     stopCapture(reason, { preserveRecovery: true });
     publishCaptureState({ state: 'recovering', screen: false, audioReady: false, warning: `${reason} Reconnecting capture automatically…` });
     const operation = (async () => {
-        for (const delayMs of CAPTURE_RECOVERY_DELAYS_MS) {
+        for (const [attempt, delayMs] of CAPTURE_RECOVERY_DELAYS_MS.entries()) {
             await new Promise(resolve => setTimeout(resolve, delayMs));
             if (token !== captureRecoveryToken) return false;
-            const recovered = await startCapture(screenshotIntervalSeconds, imageQuality, { recovery: true, recoveryToken: token });
-            if (recovered && token === captureRecoveryToken) return true;
+            const recovered = await startCapture(screenshotIntervalSeconds, imageQuality, { recovery: true, recoveryToken: token, screenOnly });
+            if (token !== captureRecoveryToken) return false;
+            if (!recovered) continue;
+            // A headset swap can restore the screen before the audio device is ready.
+            // Keep a working channel, or the last usable screen, instead of restarting it.
+            if (!hadAudio || captureState.audioReady || captureState.audioMode === 'off'
+                || attempt === CAPTURE_RECOVERY_DELAYS_MS.length - 1) return true;
+            stopCapture(reason, { preserveRecovery: true });
+            publishCaptureState({ state: 'recovering', screen: false, audioReady: false,
+                warning: 'Audio device unavailable. Reconnecting capture automatically…' });
         }
         if (token === captureRecoveryToken) {
             publishCaptureState({ state: 'stopped', screen: false, microphone: false, system: false, audioReady: false,
@@ -323,7 +332,7 @@ async function initializeLocal(profile = 'interview', language = 'en-US', option
 function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'medium', options = {}) {
     if (options.recovery && options.recoveryToken !== captureRecoveryToken) return Promise.resolve(false);
     if (!options.recovery) captureRecoveryToken += 1;
-    lastCaptureOptions = { screenshotIntervalSeconds, imageQuality };
+    lastCaptureOptions = { screenshotIntervalSeconds, imageQuality, screenOnly: options.screenOnly === true };
     if (captureStartPromise && !captureController?.signal.aborted) return captureStartPromise;
     if (captureState.state === 'ready') return Promise.resolve(true);
     const controller = new AbortController();
@@ -343,9 +352,10 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         await loadPreferencesCache();
         if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
         const preferences = getPreferencesCache() || {};
-        const audioMode = ['off', 'speaker_only', 'mic_only', 'both'].includes(preferences.audioMode)
+        const savedMode = ['off', 'speaker_only', 'mic_only', 'both'].includes(preferences.audioMode)
             ? preferences.audioMode : 'speaker_only';
-        const audioEnabled = preferences.providerMode !== 'mistral' && audioMode !== 'off';
+        const audioMode = options.screenOnly === true || preferences.providerMode === 'mistral' ? 'off' : savedMode;
+        const audioEnabled = audioMode !== 'off';
         const needsSystem = audioEnabled && audioMode !== 'mic_only';
         const needsMic = audioEnabled && audioMode !== 'speaker_only';
         let warning = '';

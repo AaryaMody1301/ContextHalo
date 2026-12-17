@@ -511,6 +511,7 @@ export class ContextHaloApp extends LitElement {
             this._unsavedSession = failedSave;
             this._needsRestart = failedClose;
             this._sessionStarted = false;
+            this._screenOnly = false;
             this.providerState = 'disconnected';
             this._stopTimer();
             clearTimeout(this._recoveryTimer);
@@ -564,6 +565,7 @@ export class ContextHaloApp extends LitElement {
         this._requestOwners = {};
         this._requestErrors = {};
         this.requestError = null;
+        this._screenOnly = options.screenOnly === true;
         this._startEpoch = epoch;
         this._startController = new AbortController();
         const operation = this._prepareSession(epoch, options).finally(() => {
@@ -600,9 +602,10 @@ export class ContextHaloApp extends LitElement {
                 : this.providerMode === 'byok' ? 'Connecting to Gemini Live...'
                     : `Preparing the ${PROVIDER_NAMES[this.providerMode]} session...`);
             const requestOptions = { ...options, uiEpoch: epoch };
+            const profile = this._screenOnly ? 'assistant' : this.selectedProfile;
             const success = await this._awaitStart(this.providerMode === 'local'
-                ? contextHalo.initializeLocal(this.selectedProfile, this.selectedLanguage, requestOptions)
-                : contextHalo.initializeGemini(this.selectedProfile, this.selectedLanguage, requestOptions), epoch);
+                ? contextHalo.initializeLocal(profile, this.selectedLanguage, requestOptions)
+                : contextHalo.initializeGemini(profile, this.selectedLanguage, requestOptions), epoch);
             if (!success) throw new Error(this.providerError?.message || this.statusText || 'The provider could not connect.');
             this.providerState = 'ready';
             await this._awaitStart(persistPackToCurrentSession(), epoch);
@@ -641,7 +644,7 @@ export class ContextHaloApp extends LitElement {
         while (epoch === this._uiSessionEpoch) {
             const source = this._captureSourceRevision;
             try {
-                const captured = await contextHalo.startCapture(this.selectedScreenshotInterval, this.selectedImageQuality);
+                const captured = await contextHalo.startCapture(this.selectedScreenshotInterval, this.selectedImageQuality, { screenOnly: this._screenOnly });
                 if (source === this._captureSourceRevision) return captured;
             } catch (error) {
                 if (source === this._captureSourceRevision) throw error;
@@ -669,7 +672,10 @@ export class ContextHaloApp extends LitElement {
 
     retryProvider(withoutSearch = false) {
         if (this.providerError?.retryAt > Date.now()) return Promise.resolve({ success: false });
-        if (!this.sessionActive) return this.handleStart(withoutSearch ? { searchEnabled: false } : {});
+        if (!this.sessionActive) return this.handleStart({
+            ...(this._screenOnly ? { screenOnly: true } : {}),
+            ...(withoutSearch ? { searchEnabled: false } : {}),
+        });
         if (this._retryPromise) return this._retryPromise;
         const epoch = this._uiSessionEpoch;
         this.providerState = 'reconnecting';
@@ -817,7 +823,7 @@ export class ContextHaloApp extends LitElement {
                         .onRetrySave=${() => this.retrySave()}
                         .selectedProfile=${this.selectedProfile}
                         .onProfileChange=${p => this.handleProfileChange(p)}
-                        .onStart=${() => this.handleStart()}
+                        .onStart=${options => this.handleStart(options)}
                         .selectedLanguage=${this.selectedLanguage}
                         .onExternalLink=${url => this.handleExternalLinkClick(url)}
                         .isInitializing=${this.isInitializing}
@@ -883,7 +889,7 @@ export class ContextHaloApp extends LitElement {
                         .shortcut=${this.shortcut}
                         .responses=${this.responses}
                         .currentResponseIndex=${this.currentResponseIndex}
-                        .selectedProfile=${this.selectedProfile}
+                        .selectedProfile=${this._screenOnly ? 'assistant' : this.selectedProfile}
                         .onSendText=${msg => this.handleSendText(msg)}
                         .onCancelText=${() => this.handleCancelText()}
                         .onAnalyzeScreen=${options => this.handleAnalyzeScreen(options)}
@@ -1036,7 +1042,7 @@ export class ContextHaloApp extends LitElement {
                 <div class="live-bar-left">
                     <button type="button" aria-haspopup="dialog" @click=${this.confirmEndSession} title="End session and stop capture">End</button>
                 </div>
-                <div class="live-bar-center">${profileLabels[this.selectedProfile] || 'Session workspace'}</div>
+                <div class="live-bar-center">${profileLabels[this._screenOnly ? 'assistant' : this.selectedProfile] || 'Session workspace'}</div>
                 <div class="live-bar-right">
                     <span class="live-bar-text elapsed">${this.getElapsedTime()}</span>
                     <button type="button" @click=${() => this.handleHideToggle()} title=${`Hide without ending capture. Restore with ${this.visibilityShortcut}, the ContextHalo notification-area icon or the taskbar. ${this.shortcutWarning}`}>Hide</button>

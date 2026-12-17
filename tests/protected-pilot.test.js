@@ -6,20 +6,34 @@ const { getSystemPrompt } = require('../src/utils/prompts');
 const { nearColor } = require('../src/utils/captureExclusionAcceptance');
 const { gradeFixture, CASES, providersFromConfig, localBase, runProviderBenchmark } = require('../src/utils/providerBenchmark');
 
-test('screen-only quick start persists audio off and grounded profile before launching', async () => {
+test('screen help is a per-session override and needs no local speech model', async () => {
     const calls = [];
     const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
-    const view = Object.assign(Object.create(Target.prototype), { _persistConfiguration: async (...args) => { calls.push(args); return true; },
-        _handleStart: () => { calls.push(['start']); return true; } });
+    const view = Object.assign(Object.create(Target.prototype), {
+        _mode: 'local', _audioMode: 'both', selectedProfile: 'meeting', _localLlmModel: 'model', _whisperModel: '',
+        selectedLanguage: 'de-DE', _persistConfiguration: () => assert.fail('must not save session overrides'),
+        onStart: options => { calls.push(options); return true; },
+    });
     assert.equal(await view._startScreenHelp(), true);
-    assert.deepEqual(calls.map(item => Array.from(item)), [['preference', 'audioMode', 'off'], ['profile', 'selectedProfile', 'assistant'], ['start']]);
-    view.sessionActive = true; assert.equal(await view._startScreenHelp(), false);
+    assert.equal(calls[0].screenOnly, true);
+    assert.equal(view._audioMode, 'both');
+    assert.equal(view.selectedProfile, 'meeting');
+    assert.equal(view._hasConfiguredProvider(), false);
+    view.sessionActive = true;
+    assert.equal(await view._startScreenHelp(), false);
+    assert.equal(calls.length, 1);
 });
-test('screen-only setup failure never starts capture or connects a provider', async () => {
-    const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
-    let started = false;
-    const view = Object.assign(Object.create(Target.prototype), { _persistConfiguration: async () => false, _handleStart: () => { started = true; } });
-    assert.equal(await view._startScreenHelp(), false); assert.equal(started, false);
+test('pending cloud consent or failed settings prevent both start actions', async () => {
+    const state = { cloudConsentSaving: true };
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView', { getContextState: () => state });
+    const view = Object.assign(Object.create(Target.prototype), { _mode: 'local', onStart: () => assert.fail('must not connect') });
+    assert.equal(await view._startScreenHelp(), false);
+    assert.equal(await view._handleStart(), false);
+    state.cloudConsentSaving = false;
+    view._saveError = 'Unable to save';
+    await view._startScreenHelp();
+    assert.equal(view._setupOpen, true);
+    assert.equal(view._startPending, false);
 });
 test('general assistant prompt avoids persona examples and asks for missing evidence', () => {
     const prompt = getSystemPrompt('assistant', '', false);
@@ -118,4 +132,34 @@ test('benchmark screenshot stays hidden and protected through internal capture',
     }
     assert.equal(await createSyntheticScreenshot({ BrowserWindow: FixtureWindow }), Buffer.from('public fixture').toString('base64'));
     assert.equal(destroyed, true);
+});
+
+test('screen-only requests cannot open voice, accept audio or start local speech recognition', async () => {
+    const { geminiFixture } = require('./helpers/gemini-fixture');
+    for (const provider of ['byok', 'local', 'groq']) {
+        let localOptions;
+        const f = geminiFixture({ audio: true, preferences: { audioMode: 'both' }, local: {
+            initializeLocalSession: async (...args) => { localOptions = args.at(-1); return true; },
+        } });
+        try {
+            assert.equal((await f.start(provider, { screenOnly: 'false' })).success, false);
+            const result = await f.start(provider, { screenOnly: true });
+            assert.equal(result.success, true, result.error);
+            assert.equal(f.connections.length, 0);
+            if (provider === 'local') assert.equal(localOptions.audioEnabled, false);
+            for (const channel of ['send-audio-content', 'send-mic-audio-content']) {
+                const res = await f.call(channel, { data: 'AAAA', mimeType: 'audio/pcm;rate=24000' });
+                assert.equal(res.ignored, true);
+            }
+            assert.equal(f.preferences.audioMode, 'both');
+        } finally { await f.close(); }
+    }
+});
+
+test('Home points to the audio setting when an older installation has audio off', () => {
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
+    const view = Object.assign(Object.create(Target.prototype), { _mode: 'groq', _audioMode: 'off', _hasConfiguredProvider: () => true });
+    assert.match(view._readinessSummary(), /Meeting audio is off.*Speaker Only/);
+    view._mode = 'mistral';
+    assert.doesNotMatch(view._readinessSummary(), /Speaker Only/);
 });

@@ -712,3 +712,39 @@ test('local lexical retrieval puts each labeled excerpt ahead of overlapping dis
     ];
     for (const [query, expected] of queries) assert.equal(retrieveChunks(documents, query)[0]?.documentId, expected, query);
 });
+
+test('manual screen instructions never select unrelated knowledge over context or the session goal', () => {
+    const prompt = fs.readFileSync(path.join(__dirname, '../src/utils/renderer.js'), 'utf8')
+        .match(/const MANUAL_SCREENSHOT_PROMPT = '([^']+)'/)[1];
+    const docs = [
+        { title: 'Distractor', chunks: chunkText(prompt) },
+        { title: 'Orders', chunks: chunkText('Invoice reconciliation requires another reviewer.') },
+        { title: 'Release', chunks: chunkText('Readiness includes deployment rehearsal.') },
+    ];
+    const rag = loadMain('src/utils/knowledgeRagMain.js', { './knowledgeStore': { getEnabledDocuments: () => docs } });
+    const prefs = { sessionPack: { goal: 'deployment readiness' } };
+    const query = prompt + '\nRecent conversation context:\nInvoice reconciliation';
+    assert.equal(rag.retrieveContext(prompt, { scope: 'local' }, {}), '');
+    assert.match(rag.retrieveContext(prompt, { scope: 'local' }, prefs), /Source 1: Release/);
+    assert.match(rag.retrieveContext(query, { scope: 'local' }, prefs), /Source 1: Orders/);
+    assert.equal(rag.retrieveContext(query, {}, prefs), '', 'hosted retrieval still requires consent');
+    const messages = [{ role: 'user', content: [{ type: 'text', text: query }] }];
+    const prepared = rag.augmentMessages(messages, 'local', prefs);
+    assert.equal(prepared.at(-1).content[0].text, query);
+    assert.match(prepared[0].content, /Source 1: Orders/);
+});
+
+test('screen-only review and practice use saved answers without prompts, images or temporary search output', () => {
+    const response = 'Each invoice requires an independent reviewer before the finance department can approve payment.';
+    const session = { sessionId: '50', screenAnalysisHistory: [
+        { response, prompt: 'private instructions', image: 'raw data' }, null, { response: '  ' },
+        { response: 'temporary', grounded: true },
+    ] };
+    const review = buildSessionReview(session);
+    assert.equal(review.screenAnswerCount, 1);
+    assert.deepEqual(review.screenAnswers, [response]);
+    assert.equal(review.practiceReady, true);
+    assert.equal(sessionAsPracticeSource(session).content, response);
+    assert.doesNotMatch(JSON.stringify(review), /temporary|private instructions|raw data/);
+    assert.equal(buildSessionReview({ screenAnalysisHistory: null }).screenAnswerCount, 0);
+});
