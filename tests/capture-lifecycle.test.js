@@ -235,3 +235,33 @@ test('repeated capture cycles do not retain tracks or audio contexts', async () 
     assert.ok(streams.every(value => value.getTracks().every(track => track.stops === 1)));
     assert.ok(f.contexts.every(context => context.state === 'closed'));
 });
+
+test('screen help never requests either audio channel, including during automatic recovery', async t => {
+    const displays = [];
+    const f = rendererFixture({ audioMode: 'both', display: async () => {
+        const next = stream('video');
+        displays.push(next);
+        return next;
+    } });
+    t.after(() => f.api.stopCapture());
+    assert.ok(await f.api.startCapture(5, 'medium', { screenOnly: true }));
+    displays[0].getVideoTracks()[0].end();
+    await sleep(350);
+    assert.equal(displays.length, 2);
+    assert.equal(f.api.getCaptureState().audioMode, 'off');
+    assert.equal(f.api.getCaptureState().audioReady, false);
+    assert.equal(f.calls.some(([name, arg]) => name === 'microphone' || (name === 'display' && arg.audio)), false);
+});
+
+test('a temporarily missing speaker track after disconnect does not end the recovery attempts early', async t => {
+    const displays = [stream('video', 'audio'), stream('video'), stream('video', 'audio')];
+    let attempts = 0;
+    const f = rendererFixture({ audioMode: 'speaker_only', display: async () => displays[attempts++] });
+    t.after(() => f.api.stopCapture());
+    assert.equal(await f.api.startCapture(), true);
+    displays[0].getAudioTracks()[0].end();
+    for (let attempt = 0; attempt < 35 && !f.api.getCaptureState().audioReady; attempt++) await sleep(50);
+    assert.equal(attempts, 3);
+    assert.equal(f.api.getCaptureState().system, true);
+    assert.equal(displays[1].getVideoTracks()[0].readyState, 'ended');
+});

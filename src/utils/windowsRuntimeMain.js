@@ -154,9 +154,9 @@ function enqueueMixedWindowsAudio(channel, event, payload) {
     return { success: true, queued: true, mixed: true };
 }
 
-function prepareWindowsProvider(mode, uiEpoch) {
+function prepareWindowsProvider(mode, uiEpoch, screenOnly = false) {
     sessionEpoch = uiEpoch;
-    acceptingAudio = true;
+    acceptingAudio = !screenOnly;
     providerMode = mode;
     global.__windowsProviderMode = mode;
     resetProviderSession();

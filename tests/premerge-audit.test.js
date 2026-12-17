@@ -73,48 +73,45 @@ test('benchmark stops the selected Live provider after quota hidden in a socket 
     assert.equal(JSON.stringify(report).includes('secret-fixture'), false);
 });
 
-test('normal Start cannot overtake the two pending screen-help saves', async () => {
+test('the first start wins while pending settings finish, with no second launch', async () => {
     for (const normalFirst of [false, true]) {
-        let audioRelease, profileRelease, starts = 0, earlyStarts;
-        const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
-            contextHalo: { storage: { updatePreference: () => new Promise(resolve => { audioRelease = resolve; }) } },
+        let release;
+        const starts = [];
+        const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
+        const view = Object.assign(Object.create(Target.prototype), {
+            _mode: 'byok', _configurationWrites: new Promise(resolve => { release = resolve; }),
+            _hasConfiguredProvider: () => true, onStart: options => { starts.push(options); },
         });
-        const view = Object.assign(Object.create(Target.prototype), { _mode: 'byok', _geminiKey: '', downloadProgress: { active: false },
-            _configurationWrites: Promise.resolve(), _configurationVersion: 0, _failedConfigurationWrites: new Map(),
-            _hasConfiguredProvider: () => true, _localLanguageError: () => '', onStart: () => { starts++; },
-            onProfileChange: () => new Promise(resolve => { profileRelease = resolve; }) });
-        let quick, normal;
-        if (normalFirst) { normal = view._handleStart(); quick = view._startScreenHelp(); }
-        else { quick = view._startScreenHelp(); normal = view._handleStart(); }
-        try { await tick(); audioRelease({ success: true }); await tick(); earlyStarts = starts; }
-        finally { profileRelease?.({ success: true }); await Promise.all([quick, normal]); }
-        assert.equal(earlyStarts, 0, 'session must not start while profile save is unconfirmed');
-        assert.equal(starts, 1);
+        const first = normalFirst ? view._handleStart() : view._startScreenHelp();
+        const second = normalFirst ? view._startScreenHelp() : view._handleStart();
+        assert.equal(await second, false);
+        assert.equal(starts.length, 0);
+        release();
+        await first;
+        assert.equal(starts.length, 1);
+        assert.equal(starts[0]?.screenOnly === true, !normalFirst);
+        assert.equal(view._startPending, false);
     }
 });
 
-test('normal Start stays blocked when screen-help saves fail during capture refresh', async () => {
-    let releaseRefresh, starts = 0;
+test('a failed write during capture refresh blocks both start paths', async () => {
+    let releaseRefresh;
     const context = { captureSourceUnavailable: true };
     const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
-        contextHalo: { storage: { updatePreference: async () => ({ success: true }) } },
         getContextState: () => context,
         refreshCaptureSources: () => new Promise(resolve => { releaseRefresh = resolve; }),
     });
     const view = Object.assign(Object.create(Target.prototype), {
-        _mode: 'byok', _geminiKey: '', downloadProgress: { active: false }, _configurationWrites: Promise.resolve(),
-        _configurationVersion: 0, _failedConfigurationWrites: new Map(), _hasConfiguredProvider: () => true,
-        _localLanguageError: () => '', onStart: () => { starts++; }, onProfileChange: async () => ({ success: false }),
+        _mode: 'byok', _hasConfiguredProvider: () => true, onStart: () => assert.fail('settings failed'),
     });
     const normal = view._handleStart();
     await tick();
-    assert.equal(typeof releaseRefresh, 'function');
     assert.equal(await view._startScreenHelp(), false);
-    assert.ok(view._saveError);
+    view._saveError = 'Save failed';
     context.captureSourceUnavailable = false;
     releaseRefresh();
-    await normal;
-    assert.equal(starts, 0);
+    assert.equal(await normal, false);
+    assert.equal(view._startPending, false);
 });
 
 test('capture pixel proof rejects off-center leakage and empty images', () => {

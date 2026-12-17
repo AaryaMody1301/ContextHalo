@@ -202,3 +202,22 @@ test('session-scoped voice status reaches the renderer without blocking typed or
         assert.equal(f.app.voiceError, null);
     } finally { await f.app.endSession(); f.app.disconnectedCallback(); }
 });
+
+test('screen help keeps capture silent across restart and returns to the normal session profile on end', async () => {
+    const started = [], captured = [];
+    const f = appFixture({ mode: 'byok', api: {
+        initializeGemini: async (profile, _language, options) => { started.push([profile, options.screenOnly]); return true; },
+        startCapture: async (_interval, _quality, options) => { captured.push(options.screenOnly); return true; },
+    } });
+    await turn();
+    f.app.selectedProfile = 'meeting';
+    try {
+        assert.equal((await f.app.handleStart({ screenOnly: true })).success, true);
+        await f.app.restartCapture();
+        await f.app.endSession();
+        assert.equal(f.app.selectedProfile, 'meeting');
+        assert.equal((await f.app.handleStart()).success, true);
+        assert.deepEqual(started, [['assistant', true], ['meeting', undefined]]);
+        assert.deepEqual(captured, [true, true, false]);
+    } finally { await f.app.endSession(); }
+});

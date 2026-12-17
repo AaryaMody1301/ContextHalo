@@ -664,7 +664,7 @@ export class MainView extends LitElement {
         unsavedSession: { type: Boolean }, sessionActive: { type: Boolean },
         onOpenSettings: { type: Function },
         _configurationLoading: { state: true }, _setupOpen: { state: true },
-        _screenHelpPending: { state: true },
+        _startPending: { state: true },
         _saveState: { state: true }, _saveError: { state: true },
         onRetrySave: { attribute: false },
         onStart: { type: Function },
@@ -718,7 +718,7 @@ export class MainView extends LitElement {
         this._saveError = '';
         this._configurationWrites = Promise.resolve();
         this._configurationVersion = 0;
-        this._screenHelpPending = false;
+        this._startPending = false;
         this._failedConfigurationWrites = new Map();
         this._audioMode = 'speaker_only';
         this._searchRequested = false;
@@ -1078,18 +1078,35 @@ export class MainView extends LitElement {
 
     // ── Start ──
 
-    async _handleStart() {
-        if (this.sessionActive) return this.onStart();
-        if (this._configurationLoading || this.isInitializing || this._screenHelpPending || this.downloadProgress.active || this.retryBlocked) return;
+    _handleStart() {
+        return this._startWithMode(false);
+    }
+
+    _startScreenHelp() {
+        return this._startWithMode(true);
+    }
+
+    async _startWithMode(screenOnly) {
+        if (this.sessionActive) return screenOnly ? false : this.onStart();
+        if (this._configurationLoading || this.isInitializing || this._startPending || this.downloadProgress?.active || this.retryBlocked
+            || getContextState().cloudConsentSaving) return false;
+        this._startPending = true;
+        try {
+            return await this._validateAndStart(screenOnly);
+        } finally {
+            this._startPending = false;
+        }
+    }
+
+    async _validateAndStart(screenOnly) {
         const provider = this._mode === 'byok' ? 'gemini' : this._mode;
         const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
         await Promise.all([this._keySavePromise, this._configurationWrites]);
-        if (this._screenHelpPending) return;
         if (this._saveError || this._keyError || this.isInitializing) { this._setupOpen = true; return; }
-        if (!this._hasConfiguredProvider()) {
+        if (!this._hasConfiguredProvider(screenOnly)) {
             this.startError = this._mode === 'local'
-                ? this._audioMode === 'off' ? 'Choose a local language model before starting.' : 'Choose a local language model and transcription model before starting.'
+                ? (screenOnly || this._audioMode === 'off') ? 'Choose a local language model before starting.' : 'Choose a local language model and transcription model before starting.'
                 : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
             this._setupOpen = true;
             this._keyError = this._mode !== 'local';
@@ -1097,7 +1114,7 @@ export class MainView extends LitElement {
             this.shadowRoot.querySelector('#provider-api-key')?.focus();
             return;
         }
-        const languageError = this._localLanguageError();
+        const languageError = screenOnly ? '' : this._localLanguageError();
         if (languageError) { this.startError = languageError; this._setupOpen = true; return; }
         if (getContextState().captureSourceUnavailable) {
             await refreshCaptureSources();
@@ -1106,8 +1123,8 @@ export class MainView extends LitElement {
                 return;
             }
         }
-        if (this._screenHelpPending || this._saveError || this._keyError || this.isInitializing) return;
-        return this.onStart();
+        if (this._saveError || this._keyError || this.isInitializing || getContextState().cloudConsentSaving || this.isConnected === false) return false;
+        return screenOnly ? this.onStart({ screenOnly: true }) : this.onStart();
     }
 
     _localLanguageError() {
@@ -1115,8 +1132,8 @@ export class MainView extends LitElement {
             ? 'The selected local Whisper model is English-only. Select English in Settings or use Gemini/Groq for this language.' : '';
     }
 
-    _hasConfiguredProvider() {
-        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && (this._audioMode === 'off' || this._whisperModel.trim()));
+    _hasConfiguredProvider(screenOnly = false) {
+        if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && (screenOnly || this._audioMode === 'off' || this._whisperModel.trim()));
         if (this._mode === 'mistral') return Boolean(this._savedKeys?.mistral || this._mistralKey.trim()) && MISTRAL_MODELS.some(model => model.id === this._mistralModel);
         return this._mode === 'groq' ? Boolean((this._savedKeys?.groq || this._groqKey.trim()) && this._groqModel.trim() && this._groqImageModel.trim() && this._groqTranscriptionModel.trim())
             : Boolean((this._savedKeys?.gemini || this._geminiKey.trim()) && this._geminiLiveModel.trim() && this._geminiHttpModel.trim());
@@ -1129,23 +1146,13 @@ export class MainView extends LitElement {
         if (this._saveError || this._keyError) return 'Resolve the unsaved configuration below before starting.';
         if (this._localLanguageError()) return this._localLanguageError();
         if (!this._hasConfiguredProvider()) return 'First-time setup: add a provider key below, or choose Local AI.';
+        if (this._audioMode === 'off' && this._mode !== 'mistral') {
+            return 'Meeting audio is off. To capture other participants, choose Speaker Only under Settings → Audio Input.';
+        }
         if (this._mode === 'local' && this._localOffline) return 'Offline is selected. Start checks the cached runners and models.';
         if (this._mode === 'local') return 'Start checks your local runners and models. First use may require downloads.';
-        return this._mode === 'byok' ? this._audioMode === 'off' ? 'Audio is off. Text and screen access are checked on use.'
-            : 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
+        return this._mode === 'byok' ? 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
             : 'Start opens the session. Your provider checks key and model access on each request.';
-    }
-
-    async _startScreenHelp() {
-        if (this.sessionActive || this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked) return false;
-        this._screenHelpPending = true;
-        try {
-            this._audioMode = 'off';
-            if (!await this._persistConfiguration('preference', 'audioMode', 'off')) return false;
-            this.selectedProfile = 'assistant';
-            if (!await this._persistConfiguration('profile', 'selectedProfile', 'assistant')) return false;
-        } finally { this._screenHelpPending = false; }
-        return this._handleStart();
     }
 
     _renderLaunch() {
@@ -1156,9 +1163,9 @@ export class MainView extends LitElement {
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
             ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link"
-                ?disabled=${this.isInitializing || this._configurationLoading || this._screenHelpPending || this.downloadProgress?.active || this.retryBlocked}
+                ?disabled=${this.isInitializing || this._configurationLoading || this._startPending || this.downloadProgress?.active || this.retryBlocked || getContextState().cloudConsentSaving}
                 @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
-                <p class="form-hint">Uses the selected provider and General assistant profile. Capture exclusion and hidden HUD behavior stay enabled.</p>` : ''}
+                <p class="form-hint">Uses General assistant with audio off for this session only. Your usual profile and audio settings stay saved.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
             <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio}<br />
                 ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
@@ -1277,7 +1284,7 @@ export class MainView extends LitElement {
         const downloading = this._mode === 'local' && this.downloadProgress.active;
         return html`<div class="primary-action">
             <button type="button" class="start-button" aria-describedby="start-shortcut"
-                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._screenHelpPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
+                ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._startPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
                 @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? 'Preparing local AI...' : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>
             ${downloading ? html`<div class="download-controls"><span>${this.downloadProgress.label || 'Downloading local AI files'}${Number.isFinite(this.downloadProgress.percentage) ? `: ${this.downloadProgress.percentage}%` : ''}</span>

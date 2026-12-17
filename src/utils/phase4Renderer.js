@@ -441,7 +441,7 @@ async function renderReview(app, body) {
     const sessionCard = el('div', 'phase4-card');
     const detailCard = el('div', 'phase4-card');
     sessionCard.append(el('div', 'phase4-card-title', 'Saved sessions'));
-    sessionCard.append(el('div', 'phase4-muted', 'Select a session to reconstruct local follow-up context from transcripts, markers, and conversation history.'));
+    sessionCard.append(el('div', 'phase4-muted', 'Select a session to reconstruct local follow-up context from transcripts, markers, conversations and saved screen answers.'));
     const sessionList = el('div', 'phase4-list');
     sessionList.style.marginTop = '10px';
     sessionCard.append(sessionList);
@@ -457,6 +457,7 @@ async function renderReview(app, body) {
             review.durationMinutes !== null ? `${review.durationMinutes} min` : null,
             `${review.transcriptItems || 0} transcript items`,
             `${review.messageCount || 0} saved turns`,
+            review.screenAnswerCount ? `${review.screenAnswerCount} screen answer${review.screenAnswerCount === 1 ? '' : 's'}` : null,
         ].filter(Boolean).join(' · ');
         detailCard.append(el('div', 'phase4-muted', meta));
         if (review.goal) detailCard.append(el('div', 'phase4-note', `Goal: ${review.goal}`));
@@ -469,6 +470,7 @@ async function renderReview(app, body) {
         appendReviewList(detailCard, 'Actions', review.actions);
         appendReviewList(detailCard, 'Open questions', review.questions);
         appendReviewList(detailCard, 'Important moments', review.important);
+        appendReviewList(detailCard, 'Recent screen answers', review.screenAnswers);
         const practice = el('button', 'phase4-btn primary', review.practiceReady ? 'Practice this session' : 'Not enough text for practice');
         practice.disabled = !review.practiceReady;
         practice.style.marginTop = '14px';
@@ -495,7 +497,8 @@ async function renderReview(app, body) {
             button.style.padding = '9px 10px';
             const date = new Date(session.createdAt || Number(session.sessionId));
             button.append(el('div', 'phase4-session-title', session.title || session.profile || 'Session'));
-            button.append(el('div', 'phase4-session-meta', `${Number.isNaN(date.getTime()) ? '' : date.toLocaleString()} · ${session.messageCount || 0} turns`));
+            const screens = session.screenAnalysisCount ? ` · ${session.screenAnalysisCount} screen${session.screenAnalysisCount === 1 ? '' : 's'}` : '';
+            button.append(el('div', 'phase4-session-meta', `${Number.isNaN(date.getTime()) ? '' : date.toLocaleString()} · ${session.messageCount || 0} turns${screens}`));
             button.addEventListener('click', async () => {
                 const epoch = ++detailEpoch;
                 for (const sibling of sessionList.children) sibling.setAttribute('aria-pressed', String(sibling === button));

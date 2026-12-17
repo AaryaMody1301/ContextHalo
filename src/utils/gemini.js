@@ -34,6 +34,7 @@ let initializePromise = null;
 let liveController = new AbortController();
 let mainSessionActive = false;
 let providerUiEpoch;
+let screenOnlySession = false;
 let lastGeminiFailure = null;
 let searchState = { requested: false, liveEffective: false, httpEffective: false, status: 'off', liveReason: '', httpReason: '' };
 let liveSetupCompatibility = false;
@@ -1367,6 +1368,12 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         }
         const initializing = channel.startsWith('initialize-');
         if (initializing && initializePromise && !liveController.signal.aborted) return initializePromise;
+        if (initializing) {
+            const options = args[channel === 'initialize-local' ? 5 : 4];
+            if (options?.screenOnly !== undefined && typeof options.screenOnly !== 'boolean') {
+                return { success: false, error: 'Invalid session options' };
+            }
+        }
         if (initializing && initializePromise) {
             await initializePromise.catch(() => {});
             if (isErasing()) return { success: false, error: 'Local data deletion is in progress.' };
@@ -1384,8 +1391,9 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
                 const local = channel === 'initialize-local';
                 const mode = local ? 'local' : ['groq', 'mistral'].includes(args[3]) ? args[3] : 'byok';
                 const options = args[local ? 5 : 4];
-                require('./windowsRuntimeMain').prepareWindowsProvider(mode, options?.uiEpoch);
-                require('./runtimeHardeningMain').prepareRuntimeProvider(mode, options?.uiEpoch);
+                screenOnlySession = options?.screenOnly === true;
+                require('./windowsRuntimeMain').prepareWindowsProvider(mode, options?.uiEpoch, screenOnlySession);
+                require('./runtimeHardeningMain').prepareRuntimeProvider(mode, options?.uiEpoch, screenOnlySession);
             }
             const generation = liveGeneration;
             try {
@@ -1408,7 +1416,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         };
         if (['send-audio-content', 'send-mic-audio-content', 'audio-stream-end'].includes(channel)) {
             const audioEpoch = args[0]?.uiEpoch;
-            if (!mainSessionActive || getPreferences().audioMode === 'off' || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
+            if (!mainSessionActive || screenOnlySession || getPreferences().audioMode === 'off' || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
                 return { success: true, ignored: true };
             }
         }
@@ -1470,7 +1478,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         }
 
         currentProviderMode = 'byok';
-        if (getPreferences().audioMode === 'off') {
+        if (screenOnlySession || getPreferences().audioMode === 'off') {
             geminiSessionRef.current = null;
             currentSystemPrompt = getSystemPrompt(profile, customPrompt, searchState.httpEffective);
             initializeNewSession(profile, customPrompt);
@@ -1493,7 +1501,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (!options || typeof options !== 'object' || Array.isArray(options)
             || (options.uiEpoch !== undefined && (!Number.isSafeInteger(options.uiEpoch) || options.uiEpoch < 0))) return { success: false, error: 'Invalid session options' };
         const preferences = getPreferences();
-        const audioEnabled = preferences.audioMode !== 'off';
+        const audioEnabled = !screenOnlySession && preferences.audioMode !== 'off';
         if (typeof localLlmModel !== 'string' || !localLlmModel || localLlmModel.length > 4096
             || typeof whisperModel !== 'string' || (audioEnabled && !whisperModel) || whisperModel.length > 100
             || typeof profile !== 'string' || profile.length > 100 || typeof customPrompt !== 'string' || customPrompt.length > 32000
