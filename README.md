@@ -27,6 +27,14 @@ ContextHalo is an open-source, context-aware AI desktop assistant for Windows. I
 
 The app window stays out of the taskbar from launch, including Home, Settings, History, and after a live session ends. Use the notification-area icon or the configured hide/show shortcut (default: Ctrl + backslash) to restore it. If the tray cannot initialize, the existing taskbar recovery remains available. Hiding the window does not stop an active session.
 
+## Ask about a specific area
+
+In an active session with a display source, choose **Attach area**, draw a region and check the frozen preview. Type or edit your question. Drag over private details to cover them in black. For keyboard masking, focus the image, use the arrow keys and press Space at each corner. Hold Shift to move faster. **Reset masks** restores the crop. Escape discards it and keeps the draft.
+
+**Send to** the displayed provider sends one masked crop and the question. This request omits the transcript, earlier turns, custom profile, session pack, clipboard, library and Google Search. History stores the question and answer without the image. Previewing does not pause an existing audio session. Use **Ask about my screen** from Home for audio off.
+
+Previews expire after two minutes and are cleared when capture changes. After a failed send, Retry requires a fresh selection. **Analyze Screen**, its shortcut and the Tools action **Analyze region** still send immediately with the usual session context. Verify the receiver's view separately before sharing sensitive content.
+
 ## Before a meeting
 
 Choose **Business Meeting** on Home. Under **Settings → Audio Input → Audio Mode**, select **Speaker Only (Interviewer)** for the remote participants or **Both Speaker and Microphone** for both sides. Use headphones for mixed audio. Return to Home and choose **Start Session**. Confirm the active inputs in Session details before the meeting. Mistral supports text and screen requests only.

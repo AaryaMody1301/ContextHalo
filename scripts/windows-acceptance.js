@@ -112,6 +112,54 @@ async function extendedWindowsAcceptance(window, directory) {
     verify(minimum.composer && minimum.analyze && minimum.headerButtons && minimum.answerHeight>=100 && !minimum.horizontalOverflow && minimum.statusHeight<=40, 'Minimum HUD keeps essential controls, at least 100px answer space, and one concise status row');
     verify(minimum.sidebarWidth === 0 && minimum.answerWidth >= minimum.width - 40, 'Compact interview uses the full window width and removes hidden navigation from layout');
     await capture('hud-minimum-expanded'); // Matching baseline viewport/long-error state, tools are no longer cramped inline.
+    // The display and provider stay synthetic. Exercise real pointer capture,
+    // modal focus and cancellation at the smallest supported HUD size.
+    const area = await evaluate(`(async()=>{
+        const app = document.querySelector('context-halo-app');
+        const view = app.shadowRoot.querySelector('assistant-view');
+        const original = contextHalo.previewRegion;
+        contextHalo.previewRegion = async provider => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 520; canvas.height = 240;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#f7f9fc'; ctx.fillRect(0,0,520,240);
+            ctx.fillStyle = '#172b44'; ctx.font = 'bold 25px sans-serif';
+            ctx.fillText('Order              Customer             Total',24,48);
+            ctx.font = '24px sans-serif';
+            ctx.fillText('#214                  Example                $108',24,112);
+            ctx.fillText('#214                  Example                $108',24,174);
+            const lifetime = new AbortController();
+            return { canvas, provider, signal: lifetime.signal, discard() { lifetime.abort(); canvas.width = 0; } };
+        };
+        try {
+            view.draft = 'Why does order 214 appear twice?';
+            await view.attachArea();
+            await view.updateComplete;
+            const rect = view.preview.canvas.getBoundingClientRect();
+            return { left:rect.left, top:rect.top, width:rect.width, height:rect.height };
+        } finally { contextHalo.previewRegion = original; }
+    })()`);
+    const point = (type, x, y) => window.webContents.sendInputEvent({ type, button:'left', clickCount:1,
+        x:Math.round(area.left + area.width*x), y:Math.round(area.top + area.height*y) });
+    point('mouseDown', .29, .3);
+    point('mouseMove', .64, .85);
+    point('mouseUp', .64, .85);
+    await delay(100);
+    verify(await evaluate(`(()=>{
+        const view = document.querySelector('context-halo-app').shadowRoot.querySelector('assistant-view');
+        const ctx = view.preview.canvas.getContext('2d');
+        const button = view.shadowRoot.querySelector('.preview-submit').getBoundingClientRect();
+        return ctx.getImageData(260,130,1,1).data[0] === 0 && ctx.getImageData(5,5,1,1).data[0] === 247
+            && button.bottom <= innerHeight && button.right <= innerWidth;
+    })()`), 'Pointer mask covers only the requested pixels and Send remains visible at minimum size');
+    await capture('hud-reviewed-area');
+    await key('Escape');
+    verify(await evaluate(`(async()=>{
+        const view = document.querySelector('context-halo-app').shadowRoot.querySelector('assistant-view');
+        const kept = !view.preview && view.draft.includes('214');
+        view.draft = ''; await view.updateComplete;
+        return kept;
+    })()`), 'Escape removes the area without sending or losing the draft');
     await evaluate(`document.querySelector('context-halo-app').shadowRoot.querySelector('.live-bar button').focus()`);
     await key('Tab');
     verify(await evaluate(`document.querySelector('context-halo-app').shadowRoot.activeElement?.textContent.trim()==='Hide'`), 'Native Tab reaches Hide from End');
