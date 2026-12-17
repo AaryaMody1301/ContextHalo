@@ -124,6 +124,7 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${apiKey}` },
                 body: form,
+                contextHaloAudioSeconds: pcm.length / (2 * sampleRate),
                 signal: getRequestSignal(),
             });
 

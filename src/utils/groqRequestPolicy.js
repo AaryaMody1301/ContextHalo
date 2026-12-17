@@ -62,6 +62,11 @@ function getGroqReasoningOptions(model, disableThinking) {
 }
 
 function groqHttpFailure(response, operation, model) {
+    if (response.localBudget) {
+        const { error, retryAt } = response.localBudget;
+        const message = retryAt ? error + ' Try again after ' + new Date(retryAt).toLocaleTimeString() + '.' : error;
+        return { success: false, error: message, failure: { operation, model, category: 'rate-or-quota', message, retryAt } };
+    }
     const httpStatus = response.status;
     // Status and retry timing suffice. Error bodies can echo the user's input.
     void response.body?.cancel().catch(() => {});

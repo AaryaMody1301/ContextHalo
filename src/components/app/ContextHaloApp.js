@@ -40,6 +40,7 @@ export class ContextHaloApp extends LitElement {
         visibilityShortcut: { state: true },
         shortcutWarning: { state: true },
         captureState: { state: true },
+        capturePaused: { state: true },
         searchState: { state: true },
         sessionDraft: { state: true },
         startError: { type: String },
@@ -86,7 +87,7 @@ export class ContextHaloApp extends LitElement {
         this._requestOwners = {};
         this._requestErrors = {};
         this._detailMessage = null;
-        this._responseGrounding = [];
+        this._responseGrounding = []; this._responseSources = [];
         this._unsavedSession = false;
         this._needsRestart = false;
         this._sessionStarted = false;
@@ -182,6 +183,11 @@ export class ContextHaloApp extends LitElement {
         listen('provider-state', (_, state) => this.setProviderState(state));
         listen('search-state', (_, state) => { this.searchState = state; });
         listen('provider-request-error', (_, failure, metadata) => this.handleRequestError(failure, metadata));
+        listen('groq-rate-limit', (_, data, metadata) => {
+            if (this.providerMode !== 'groq' || metadata?.uiEpoch !== this._uiSessionEpoch) return;
+            this._groqQuota = data;
+            this.requestUpdate();
+        });
         listen('voice-state', (_, state) => this.setVoiceState(state));
         listen('window-close-requested', () => this.handleClose());
         listen('shortcut', (_, shortcut) => contextHalo.handleShortcut(shortcut));
@@ -270,10 +276,12 @@ export class ContextHaloApp extends LitElement {
     }
 
     _captureStatus() {
+        if (this.capturePaused) return 'Capture paused · text available';
         const { state, screen, audioReady, microphone, system } = this.captureState;
         if (state === 'preparing' || state === 'recovering') return 'Capture starting';
         const screenStatus = screen ? 'Screen capture active' : 'Screen capture stopped';
         if (this.providerMode === 'mistral') return `${screenStatus} · audio off`;
+        if (this.captureState.stallWarning) return screenStatus + (audioReady ? ' · partial audio' : ' · audio stalled');
         if (!audioReady) return `${screenStatus} · ${this.captureState.audioMode === 'off' ? 'audio off' : 'audio stopped'}`;
         const inputs = [microphone ? 'microphone' : '', system ? 'speaker audio' : ''].filter(Boolean).join(' + ');
         return `${screenStatus} · ${inputs || 'audio'} active`;
@@ -296,7 +304,7 @@ export class ContextHaloApp extends LitElement {
         this.captureState = { ...state };
         this.isRecording = this.sessionActive && this.providerState === 'ready' && state.audioReady === true;
         if (this.sessionActive && !this.isInitializing && this.providerState === 'ready') {
-            this._setLifecycle(state.state === 'ready' ? 'active' : 'capture-stopped', state.warning || this._readyStatus());
+            this._setLifecycle(state.state === 'ready' ? 'active' : 'capture-stopped', state.stallWarning || state.warning || this._readyStatus());
         }
     }
 
@@ -494,6 +502,7 @@ export class ContextHaloApp extends LitElement {
         this.closeSessionDetails();
         this.shadowRoot?.querySelector('.phase4-overlay')?.close();
         this._uiSessionEpoch += 1;
+        this.capturePaused = false;
         this.voiceError = null;
         this._requestOwners = {};
         this._requestErrors = {};
@@ -590,6 +599,8 @@ export class ContextHaloApp extends LitElement {
             }
             await this._awaitStart(Promise.resolve(saveSessionPack()), epoch);
             const prefs = await this._awaitStart(contextHalo.storage.getPreferences(), epoch);
+            this._groqQuota = null;
+            this._usageGuard = prefs.usageGuard === true;
             this.providerMode = prefs.providerMode || 'groq';
             if (!['byok', 'groq', 'local', 'mistral'].includes(this.providerMode)) throw new Error('Choose Gemini, Groq, Mistral or Local AI in provider settings.');
             if (this.providerMode !== 'local') {
@@ -618,7 +629,7 @@ export class ContextHaloApp extends LitElement {
             this._setLifecycle('capture-ready', this._captureStatus());
             this.responses = [];
             this._responseIds = [];
-            this._responseGrounding = [];
+            this._responseGrounding = []; this._responseSources = [];
             this.requestError = null;
             this._responseRequestIndex.clear();
             this.currentResponseIndex = -1;
@@ -654,8 +665,16 @@ export class ContextHaloApp extends LitElement {
         return false;
     }
 
+    toggleCapturePause() {
+        if (!this.sessionActive || this.isInitializing) return;
+        this.capturePaused = !this.capturePaused;
+        if (!this.capturePaused) return this.restartCapture();
+        contextHalo.stopCapture();
+        this._setLifecycle('capture-stopped', 'Capture paused. Typed messages remain available.');
+    }
+
     restartCapture() {
-        if (!this.sessionActive || this.isInitializing) return Promise.resolve();
+        if (this.capturePaused || !this.sessionActive || this.isInitializing) return Promise.resolve();
         if (this._captureRestartPromise) return this._captureRestartPromise;
         const epoch = this._uiSessionEpoch;
         const operation = (async () => {
@@ -886,6 +905,7 @@ export class ContextHaloApp extends LitElement {
             case 'assistant':
                 return html`
                     <assistant-view
+                        .sources=${this._responseSources[this.currentResponseIndex]}
                         .grounding=${this._responseGrounding[this.currentResponseIndex]}
                         .retryBlocked=${this.requestError?.retryAt > Date.now()}
                         .shortcut=${this.shortcut}
@@ -1056,7 +1076,7 @@ export class ContextHaloApp extends LitElement {
                 <span class="search-state" title="Search availability can differ between Live audio and text/screen requests. Open Session details for each path.">
                     ${this.searchState.liveEffective && !this.searchState.httpEffective ? 'Search: Live only' : this.searchState.httpEffective && !this.searchState.liveEffective ? 'Search: text/screen only' : this.searchState.status === 'pending' ? 'Search pending' : this.searchState.status === 'not-supported' ? 'Search unavailable' : this.searchState.liveEffective ? 'Search on' : this.searchState.requested ? 'Search off (session)' : 'Search off'}
                 </span>
-                <button type="button" aria-haspopup="dialog" @click=${() => this.openSessionDetails()}>${this.providerError || this.requestError || this.voiceError || this.captureState.warning || !this.captureState.screen ? 'Resolve issue' : 'Session details'}</button>
+                <button type="button" aria-haspopup="dialog" @click=${() => this.openSessionDetails()}>${this.providerError || this.requestError || this.voiceError || this.captureState.stallWarning || this.captureState.warning || (!this.capturePaused && !this.captureState.screen) ? 'Resolve issue' : 'Session details'}</button>
             </div>
         `;
     }
@@ -1065,7 +1085,7 @@ export class ContextHaloApp extends LitElement {
         if (this.lifecycleState === 'stopping') return 'Ending session...';
         if (this.providerState !== 'ready' || this.providerError) return this._providerStatus();
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
-        if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen) return this._captureStatus();
+        if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen || this.captureState.stallWarning) return this._captureStatus();
         if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
             ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
@@ -1126,12 +1146,22 @@ export class ContextHaloApp extends LitElement {
                 <h3>Provider and capture</h3>
                 <p role="status">${this._providerStatus()}</p>
                 <p role="status">${this._captureStatus()}</p>
+                ${(this.captureState.audioReady || this.captureState.stallWarning) && contextHalo.inputDiagnostics ? html`<p class="channel-status">
+                    Microphone · ${contextHalo.inputDiagnostics().microphone} &nbsp; Speakers · ${contextHalo.inputDiagnostics().speakers}
+                </p>` : ''}
+                ${this._usageGuard && this.providerMode !== 'local' ? html`<p>Cloud usage limits enabled</p>` : ''}
+                ${this.providerMode === 'groq' && this._groqQuota && (this._groqQuota.remainingRequests || this._groqQuota.remainingTokens) ? html`
+                    <p>Groq last reported for ${this._groqQuota.model} · ${this._groqQuota.remainingRequests ?? 'Unknown'} requests and
+                    ${this._groqQuota.remainingTokens ?? 'unknown'} tokens remaining.
+                    ${this._groqQuota.resetTokens ? 'Token reset in ' + this._groqQuota.resetTokens + ' at time of response.' : ''}</p>` : ''}
+                ${this.captureState.stallWarning ? html`<p>${this.captureState.stallWarning}</p>` : ''}
                 ${this.captureState.warning ? html`<p>${this.captureState.warning}</p>` : ''}
                 ${this.voiceError ? html`<h3>Voice transcription</h3>
                     <p role="status">${this.voiceError.message}</p>
                     <p>${this.voiceError.retryAt > Date.now() ? `Voice resumes after ${new Date(this.voiceError.retryAt).toLocaleTimeString()}. Repeat your question then.` : 'Repeat your question or review the speech provider settings.'} Typed questions and screenshots remain available.</p>` : ''}
                 ${this.sessionActive ? html`<div class="session-actions" role="group" aria-label="Capture recovery">
-                    <button type="button" aria-disabled=${this.isInitializing ? 'true' : 'false'} @click=${this.restartCapture}>Restart capture</button>
+                    <button type="button" ?disabled=${this.isInitializing} @click=${this.toggleCapturePause}>${this.capturePaused ? 'Resume capture' : 'Pause capture'}</button>
+                    ${!this.capturePaused ? html`<button type="button" aria-disabled=${this.isInitializing ? 'true' : 'false'} @click=${this.restartCapture}>Restart capture</button>` : ''}
                     <button type="button" @click=${() => this.openSessionSetting('capture')}>Choose capture source</button>
                 </div>` : ''}
                 ${this.requestError ? html`<h3>${this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>

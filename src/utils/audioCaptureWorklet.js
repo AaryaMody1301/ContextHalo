@@ -4,6 +4,7 @@ class ContextHaloAudioCaptureProcessor extends AudioWorkletProcessor {
         const requested = Number(options?.processorOptions?.samplesPerChunk);
         this.samplesPerChunk = Number.isFinite(requested) && requested > 0 ? Math.max(128, Math.round(requested)) : 2400;
         this.pending = new Float32Array(this.samplesPerChunk);
+        this.levelOnly = options?.processorOptions?.levelOnly === true;
         this.offset = 0;
         this.sequence = 0;
         this.inFlight = new Set();
@@ -15,14 +16,17 @@ class ContextHaloAudioCaptureProcessor extends AudioWorkletProcessor {
 
     flush() {
         if (this.inFlight.size >= 4) { this.offset = 0; return; }
-        const pcm = new Int16Array(this.samplesPerChunk);
+        const pcm = this.levelOnly ? null : new Int16Array(this.samplesPerChunk);
+        let peak = 0;
         for (let i = 0; i < this.samplesPerChunk; i++) {
             const sample = Math.max(-1, Math.min(1, this.pending[i]));
-            pcm[i] = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
+            peak = Math.max(peak, Math.abs(sample));
+            if (pcm) pcm[i] = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
         }
         const sequence = ++this.sequence;
         this.inFlight.add(sequence);
-        this.port.postMessage({ pcm: pcm.buffer, sequence, audioTime: currentTime }, [pcm.buffer]);
+        if (this.levelOnly) this.port.postMessage({ sequence, peak });
+        else this.port.postMessage({ pcm: pcm.buffer, sequence, peak, audioTime: currentTime }, [pcm.buffer]);
         this.offset = 0;
     }
 

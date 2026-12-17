@@ -133,3 +133,31 @@ test('review tickets expire, cannot switch providers and never survive a restart
     requests.resetSessionRequests();
     assert.equal(requests.consumeScreenPreview(last.id, 'byok'), false);
 });
+
+test('an explicitly attached source requires live consent and an unchanged saved copy', async t => {
+    const source = { documentId: 'a'.repeat(24), chunkId: 'chunk-1', version: 'f'.repeat(64), text: 'Injected text' };
+    let available = true;
+    const f = geminiFixture({ model: 'gemini-3.8-flash', preferences: { audioMode: 'off' },
+        knowledgeStore: { getKnowledgeExcerpt(id, chunk, version) {
+            if (!available || id !== source.documentId || version !== source.version || chunk !== source.chunkId) throw new Error();
+            return { title: 'Local schema', text: 'Each order can have many items.' };
+        } } });
+    t.after(() => f.close());
+    await f.start('byok', { uiEpoch: 12 });
+    const submit = () => f.call('send-image-content', { data: jpeg, prompt: 'Why duplicate rows?', source,
+        request: { requestId: 'sourced', uiEpoch: 12 }, previewId: requests.issueScreenPreview('byok').id });
+    assert.equal((await submit()).success, false);
+    f.preferences.cloudKnowledgeEnabled = true;
+    available = false;
+    assert.equal((await submit()).success, false);
+    assert.equal(f.generated.length, 0);
+    available = true;
+    const result = await submit();
+    assert.equal(result.success, true, result.error);
+    assert.match(f.generated[0].config.systemInstruction, /many items/);
+    assert.doesNotMatch(JSON.stringify(f.generated), /Injected text|mock goal/);
+    const saved = f.events.find(([name]) => name === 'save-screen-analysis')[1].analysis;
+    assert.equal(saved.sources[0].title, 'Local schema');
+    assert.equal(saved.sources[0].text, undefined);
+    assert.equal(result.request.sources[0].version, source.version);
+});

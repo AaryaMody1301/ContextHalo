@@ -164,10 +164,10 @@ async function geminiHttpResponse(input, init) {
     });
 }
 
-async function boundedFetch(input, requestInit = {}, kind = classifyProviderRequest(input, requestInit)) {
+async function boundedFetch(input, requestInit = {}, kind = classifyProviderRequest(input, requestInit), singleAttempt = false) {
     if (kind === 'gemini-http') return geminiHttpResponse(input, requestInit);
     if (!kind || !POLICIES[kind]) return originalFetch(input, requestInit);
-    const policy = POLICIES[kind];
+    const policy = singleAttempt ? { ...POLICIES[kind], attempts: 1 } : POLICIES[kind];
     const startedAt = Date.now();
     let lastError = null;
 

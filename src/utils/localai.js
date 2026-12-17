@@ -3,7 +3,7 @@ const path = require('path');
 const { randomBytes } = require('node:crypto');
 const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
-const { isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION, runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
+const { isReviewedScreen, reviewedScreenInstruction, runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
 const { getSystemPrompt } = require('./prompts');
 const { sendToRenderer, initializeNewSession, saveConversationTurn, saveScreenAnalysis } = require('./gemini');
 const {
@@ -677,7 +677,7 @@ async function sendLocalImage(base64Data, prompt) {
         sendToRenderer('update-status', 'Analyzing image...');
         const reviewed = isReviewedScreen();
         const messages = [
-            { role: 'system', content: reviewed ? REVIEWED_SCREEN_INSTRUCTION : currentSystemPrompt || 'You are a helpful assistant.' },
+            { role: 'system', content: reviewed ? reviewedScreenInstruction() : currentSystemPrompt || 'You are a helpful assistant.' },
             ...(reviewed ? [] : requestHistory.slice(0, -1)),
             userMessage,
         ];

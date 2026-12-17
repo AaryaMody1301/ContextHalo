@@ -27,17 +27,35 @@ ContextHalo is an open-source, context-aware AI desktop assistant for Windows. I
 
 The app window stays out of the taskbar from launch, including Home, Settings, History, and after a live session ends. Use the notification-area icon or the configured hide/show shortcut (default: Ctrl + backslash) to restore it. If the tray cannot initialize, the existing taskbar recovery remains available. Hiding the window does not stop an active session.
 
+## Check an answer against the library
+
+For ordinary typed questions and screen requests, the app can provide matching excerpts from enabled documents. Local AI searches locally. Hosted providers receive excerpts only with cloud knowledge sharing enabled. A short follow-up may use the prior question or session goal. Search is lexical and can miss paraphrases.
+
+Open **Cited [S1]** beneath the answer to check the passage and original line numbers. **Provided** means the model received that passage without citing its number. The numbers restart on every answer. An unfamiliar number triggers a warning. Check that the passage supports the claim. Only enabled, unchanged imported copies can reopen. Updating the original file outside the app does not update its imported copy.
+
+**Session Review** can reopen recent answers with local references. Google Search grounding metadata stays transient. Open **Preview Markdown export** to edit marked decisions, actions, questions and important moments. You can include recent saved screen answers. The preview masks common credentials and emails, but can miss personal details. Check it before saving. Deleting a session leaves any downloaded Markdown files in place.
+
+## Limit API usage
+
+Enable **Limit cloud usage** under **API usage** on Home before starting a session. This optional setting blocks Mistral, Google Search and Gemini selections outside Gemini 4 Live, 3.8 Flash and 4 Hydrogen. It leaves selected models unchanged. Gemini usage is still metered by Google.
+
+For Groq, guarded requests allow the supported GPT-OSS models for text, Qwen 3.8 27B for text and images, and Whisper Large V3 or Turbo for transcription. Per model, the app allows up to 10 requests per minute, 100 per day, 3 images per minute and 30 minutes of audio per hour or 2 hours per day. Audio rounds up to whole seconds with a 10-second minimum. Attempts count even on failure. Automatic Groq transport retries are disabled. Rolling counts apply across sessions while enabled and reset when the app exits. Session details can show the last limits reported by Groq.
+
+These controls cannot guarantee a free account or prevent all charges. For zero cloud requests during use, install local models and use Local AI with Offline enabled.
+
 ## Ask about a specific area
 
 In an active session with a display source, choose **Attach area**, draw a region and check the frozen preview. Type or edit your question. Drag over private details to cover them in black. For keyboard masking, focus the image, use the arrow keys and press Space at each corner. Hold Shift to move faster. **Reset masks** restores the crop. Escape discards it and keeps the draft.
 
-**Send to** the displayed provider sends one masked crop and the question. This request omits the transcript, earlier turns, custom profile, session pack, clipboard, library and Google Search. History stores the question and answer without the image. Previewing does not pause an existing audio session. Use **Ask about my screen** from Home for audio off.
+**Send to** the displayed provider sends one masked crop and the question. Optionally use **Find source** to search enabled library documents locally, inspect the exact passage and attach one excerpt. Hosted requests require cloud knowledge sharing to be on. Editing the question clears the attachment. No other library excerpts, transcript, earlier turns, custom profile, session pack, clipboard or Google Search are included. History stores text and any local source reference without the image. Previewing does not pause an existing audio session. Use **Ask about my screen** from Home for audio off.
 
 Previews expire after two minutes and are cleared when capture changes. After a failed send, Retry requires a fresh selection. **Analyze Screen**, its shortcut and the Tools action **Analyze region** still send immediately with the usual session context. Verify the receiver's view separately before sharing sensitive content.
 
 ## Before a meeting
 
-Choose **Business Meeting** on Home. Under **Settings → Audio Input → Audio Mode**, select **Speaker Only (Interviewer)** for the remote participants or **Both Speaker and Microphone** for both sides. Use headphones for mixed audio. Return to Home and choose **Start Session**. Confirm the active inputs in Session details before the meeting. Mistral supports text and screen requests only.
+Choose **Business Meeting** on Home. Under **Settings → Audio Input → Audio Mode**, select **Speaker Only (Interviewer)** for the remote participants or **Both Speaker and Microphone** for both sides. Use headphones for mixed audio. Return to Home and choose **Start Session**. On Home, **Test audio locally** checks the selected inputs for four seconds without starting a provider session. Windows briefly opens display capture for speaker audio and drops the video track immediately. Speak or play a sound to verify the signal. **Quiet** means frames are arriving. **No frames** means the input has stopped delivering audio.
+
+**Session details** shows each channel. If all enabled audio inputs stall, the app attempts automatic recovery once. A single stalled channel in a mixed session leaves the other running. **Pause capture** stops new audio and screen capture and discards the preview. Typed messages still work. Requests already sent can finish. **Resume capture** reconnects the inputs. Mistral supports text and screen requests only.
 
 **Ask about my screen** starts a separate General assistant session with audio off. It leaves the saved audio mode and profile unchanged, including after capture recovery. If an earlier build saved Audio Off, choose the preferred input manually. Hiding the window leaves capture running. Use End to stop capture. Verify what a second device sees before sharing any sensitive material.
 

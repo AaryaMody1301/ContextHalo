@@ -207,7 +207,7 @@ function setupPhase4Main(mainWindow, ipcMain, isErasing = () => false) {
         }),
     }));
 
-    installHandler('knowledge:excerpt', (documentId, chunkId) => ({ success: true, data: getKnowledgeExcerpt(documentId, chunkId) }));
+    installHandler('knowledge:excerpt', (documentId, chunkId, version) => ({ success: true, data: getKnowledgeExcerpt(documentId, chunkId, version) }));
 
     installHandler('practice:generate', options => ({ success: true, data: createPracticeSet(options) }));
     installHandler('practice:grade', (setId, questionId, answer) => ({
@@ -224,6 +224,17 @@ function setupPhase4Main(mainWindow, ipcMain, isErasing = () => false) {
         if (!session) throw new Error('Session not found.');
         const review = buildSessionReview(session);
         delete review.text;
+        // History stores references only. Always resolve them against the current
+        // authorized copy when opened, including after deletion or a later edit.
+        const answers = [session.conversationHistory, session.screenAnalysisHistory].filter(Array.isArray).flat();
+        review.sourcedAnswers = answers.filter(item => !item?.grounded && item?.sources?.length && Array.isArray(item.sources))
+            .sort((a, b) => b.timestamp - a.timestamp).slice(0, 10).map(item => ({
+                answer: normalizeText(item.response || item.ai_response, 4000),
+                sources: item.sources.slice(0, 5).map(ref => ({
+                    title: sanitizeString(ref?.title, 180), documentId: sanitizeString(ref?.documentId, 64),
+                    chunkId: sanitizeString(ref?.chunkId, 16), version: sanitizeString(ref?.version, 65),
+                })),
+            }));
         return { success: true, data: review };
     });
 }

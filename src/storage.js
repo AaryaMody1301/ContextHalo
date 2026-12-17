@@ -35,6 +35,7 @@ const DEFAULT_PREFERENCES = {
     audioMode: 'speaker_only',
     fontSize: 20,
     backgroundTransparency: 0.8,
+    usageGuard: false,
     cloudKnowledgeEnabled: false,
     cloudClipboardEnabled: false,
     googleSearchEnabled: false,
@@ -369,6 +370,7 @@ function migratePreferences(rawPreferences = {}) {
     preferences.localBackend = preferences.localBackend === 'cpu' ? 'cpu' : 'auto';
     preferences.localModelDefaultVersion = 1;
 
+    preferences.usageGuard = preferences.usageGuard === true;
     preferences.cloudKnowledgeEnabled = preferences.cloudKnowledgeEnabled === true;
     preferences.cloudClipboardEnabled = preferences.cloudClipboardEnabled === true;
 

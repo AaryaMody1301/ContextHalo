@@ -323,3 +323,85 @@ test('missing region or ticket can never fall through to a full screen', async t
         assert.equal(f.calls.some(([name]) => name === 'send-image-content'), false);
     }
 });
+
+test('input diagnostics separate quiet PCM, missing frames and a working microphone without storing samples', async t => {
+    const f = rendererFixture({ audioMode: 'both' });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    const frame = peak => ({ data: { pcm: new ArrayBuffer(48), sequence: 1, peak } });
+    f.workletNodes[0].port.onmessage(frame(0));
+    f.workletNodes[1].port.onmessage(frame(0.5));
+    assert.deepEqual({ ...f.api.inputDiagnostics() }, { microphone: 'Signal', speakers: 'Quiet' });
+    assert.equal(f.api.inputDiagnostics(Date.now() + 7000).speakers, 'No frames');
+    f.api.stopCapture();
+    assert.deepEqual({ ...f.api.inputDiagnostics() }, { microphone: 'Off', speakers: 'Off' });
+});
+
+test('a partial stall clears when frames resume without restarting the healthy capture', async t => {
+    const f = rendererFixture({ audioMode: 'both' });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    const frame = { data: { pcm: new ArrayBuffer(48), sequence: 1, peak: 0 } };
+    const now = Date.now();
+    let clock = now;
+    f.scope.Date = class extends Date { static now() { return clock; } };
+    f.workletNodes[0].port.onmessage(frame);
+    clock += 6001;
+    f.workletNodes[1].port.onmessage(frame);
+    f.scope.checkAudioChannels(1, now + 6001);
+    assert.match(f.api.getCaptureState().stallWarning, /speakers/);
+    assert.equal(f.api.getCaptureState().audioReady, true);
+    f.workletNodes[0].port.onmessage(frame);
+    f.scope.checkAudioChannels(1, now + 6001);
+    assert.equal(f.api.getCaptureState().stallWarning, '');
+    assert.equal(f.calls.filter(([name]) => name === 'display').length, 1);
+});
+
+test('local input test separates quiet speaker and active microphone with no audio IPC or session', async () => {
+    const f = rendererFixture({ audioMode: 'both' });
+    const work = f.api.checkInputs('both', new AbortController().signal, 25);
+    await tick();
+    assert.equal(f.workletNodes.length, 2);
+    assert.ok(f.workletNodes.every(node => node.options.processorOptions.levelOnly));
+    assert.equal(f.media.getVideoTracks()[0].readyState, 'ended');
+    f.workletNodes[0].port.onmessage({ data: { peak: 0, sequence: 1 } });
+    f.workletNodes[1].port.onmessage({ data: { peak: 0.2, sequence: 1 } });
+    assert.equal(await work, 'Speakers · Quiet / Microphone · Signal detected');
+    assert.ok([...f.media.getTracks(), ...f.microphone.getTracks()].every(track => track.readyState === 'ended'));
+    assert.ok(f.contexts.every(value => value.state === 'closed'));
+    assert.equal(f.api.getCaptureState().state, 'stopped');
+    assert.equal(f.calls.some(([name]) => name.startsWith('send-') || name.startsWith('initialize-')), false);
+});
+
+test('leaving the input test closes a late permission grant and never opens a screen for microphone only', async () => {
+    let resolve;
+    const f = rendererFixture({ mic: () => new Promise(done => { resolve = done; }) });
+    const signal = new AbortController();
+    const work = f.api.checkInputs('mic_only', signal.signal);
+    signal.abort();
+    assert.equal(await work, '');
+    resolve(f.microphone); await tick();
+    assert.equal(f.microphone.getAudioTracks()[0].readyState, 'ended');
+    assert.equal(f.calls.some(([name]) => name === 'display'), false);
+    assert.equal(f.workletNodes.length, 0);
+});
+
+test('a fully stalled input gets one automatic repair and a fresh frame clears the second warning', async t => {
+    const f = rendererFixture({ display: async () => stream('video', 'audio') });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    f.scope.checkAudioChannels(1, Date.now() + 7000);
+    assert.equal(f.api.getCaptureState().state, 'recovering');
+    for (let n = 0; n < 40 && f.api.getCaptureState().state !== 'ready'; n++) await sleep(25);
+    assert.equal(f.api.getCaptureState().state, 'ready');
+    f.scope.checkAudioChannels(1, Date.now() + 7000);
+    assert.equal(f.api.getCaptureState().audioReady, true, 'ignores the old capture generation');
+    f.scope.checkAudioChannels(3, Date.now() + 7000);
+    assert.equal(f.api.getCaptureState().audioReady, false);
+    assert.match(f.api.getCaptureState().stallWarning, /No frames/);
+    f.workletNodes.at(-1).port.onmessage({ data: { pcm: new ArrayBuffer(48), peak: 0, sequence: 1 } });
+    f.scope.checkAudioChannels(3);
+    assert.equal(f.api.getCaptureState().audioReady, true);
+    assert.equal(f.api.getCaptureState().stallWarning, '');
+    assert.equal(f.calls.filter(([name]) => name === 'display').length, 2);
+});

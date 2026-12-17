@@ -254,6 +254,9 @@ function setupStorageIpcHandlers() {
     handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences(true) }));
     handle('storage:update-preference', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid preference key');
+        if (key === 'usageGuard' && (typeof value !== 'boolean' || isProviderBusy())) {
+            throw new Error('Change usage limits between sessions.');
+        }
         if (key === 'audioMode') {
             if (!['off', 'speaker_only', 'mic_only', 'both'].includes(value)) throw new Error('Choose a supported audio mode.');
             if (isLocalProviderBusy() && value !== (storage.getPreferences(true).audioMode || 'speaker_only')) {
