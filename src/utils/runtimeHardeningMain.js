@@ -1,5 +1,5 @@
 const { mainRenderer, trustedSessionSender, validAudioFrame } = require('./mainWindowIpc');
-const { BrowserWindow, ipcMain } = require('electron');
+const { ipcMain } = require('electron');
 const storage = require('../storage');
 const { groqVoiceError } = require('./usageGuard');
 const { createHash, randomUUID } = require('node:crypto');
@@ -37,7 +37,7 @@ function voiceCooldown(scope = groqVoiceScope) {
 }
 
 function publishVoiceState(error) {
-    const renderer = mainRenderer(BrowserWindow);
+    const renderer = mainRenderer();
     renderer?.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch,
         state: error ? 'paused' : 'ready', error: error || null });
 }
@@ -171,7 +171,7 @@ function queueGroqUtterance(event, state) {
         .catch(error => {
             if (state !== groqVadState || state.revision !== revision) return;
             // Keep transcripts and provider-returned error bodies out of diagnostics.
-            const renderer = mainRenderer(BrowserWindow);
+            const renderer = mainRenderer();
             if (renderer) {
                 if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
                 if (error.failure) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
@@ -229,7 +229,7 @@ function processGroqVadFrame(event, pcm, sampleRate) {
     if (state.silenceMs >= GROQ_VAD.silenceMs) {
         if (state.tooLong) {
             resetGroqVad();
-            const renderer = mainRenderer(BrowserWindow);
+            const renderer = mainRenderer();
             renderer?.send('update-status', 'Groq voice input exceeded two minutes. Please repeat a shorter question.');
         } else if (state.voicedMs < GROQ_VAD.minimumSpeechMs) resetGroqVad();
         else queueGroqUtterance(event, state);
@@ -316,7 +316,7 @@ function installIpcHandlerHardening() {
     ipcMain.handle = (channel, handler) => {
         const wrapped = wrapIpcHandler(channel, handler);
         return originalIpcHandle(channel, (event, ...args) => {
-            if (!trustedSessionSender(BrowserWindow, event)) {
+            if (!trustedSessionSender(event)) {
                 return { success: false, error: 'Untrusted renderer' };
             }
             if (channel === 'send-audio-content' || channel === 'send-mic-audio-content') {

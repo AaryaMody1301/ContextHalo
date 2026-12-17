@@ -1,5 +1,5 @@
 const { mainRenderer, trustedSessionSender, validAudioFrame } = require('./mainWindowIpc');
-const { BrowserWindow, ipcMain } = require('electron');
+const { ipcMain } = require('electron');
 const storage = require('../storage');
 const {
     abortProviderSession,
@@ -49,7 +49,7 @@ function mixPcm16(systemBuffer, microphoneBuffer) {
 }
 
 function sendRendererStatus(message) {
-    mainRenderer(BrowserWindow)?.send('update-status', message);
+    mainRenderer()?.send('update-status', message);
 }
 
 async function drainMixedAudioDispatch(generation) {
@@ -231,7 +231,7 @@ function installWindowsIpcHardening() {
     ipcMain.handle = (channel, handler) => {
         const wrapped = wrapWindowsIpcHandler(channel, handler);
         return originalIpcHandle(channel, (event, ...args) => {
-            if (!trustedSessionSender(BrowserWindow, event)) return { success: false, error: 'Untrusted renderer' };
+            if (!trustedSessionSender(event)) return { success: false, error: 'Untrusted renderer' };
             return wrapped(event, ...args);
         });
     };

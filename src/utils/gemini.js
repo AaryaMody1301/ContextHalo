@@ -2,7 +2,7 @@ const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
 const { mainRenderer, trustedSessionSender } = require('./mainWindowIpc');
-const { BrowserWindow, ipcMain, nativeImage } = require('electron');
+const { ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
@@ -106,7 +106,7 @@ function sendToRenderer(channel, data, metadata = getRequestMetadata()) {
     metadata = { ...metadata, uiEpoch: metadata?.uiEpoch ?? providerUiEpoch };
     if (!requestIsCurrent()) return;
     if (['new-response', 'update-response'].includes(channel) && typeof data === 'string' && data.trim()) markFirstResponse();
-    mainRenderer(BrowserWindow)?.send(channel, data, metadata);
+    mainRenderer()?.send(channel, data, metadata);
 }
 
 // Build context message for session restoration
@@ -1379,7 +1379,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     // Store the geminiSessionRef globally for reconnection access
     global.geminiSessionRef = geminiSessionRef;
     const register = (channel, handler) => ipcMain.handle(channel, async (event, ...args) => {
-        if (!trustedSessionSender(BrowserWindow, event)) {
+        if (!trustedSessionSender(event)) {
             return { success: false, error: 'Untrusted renderer' };
         }
         if (isErasing()) return { success: false, error: 'Local data deletion is in progress.' };

@@ -17,8 +17,7 @@ function emitLiveTranscript(payload) {
         recentTranscript.entries = [...recentTranscript.entries.slice(-11), event];
     }
 
-    const { BrowserWindow } = require('electron');
-    mainRenderer(BrowserWindow)?.send('live-transcript', { ...event, sessionId: payload.sessionId });
+    mainRenderer()?.send('live-transcript', { ...event, sessionId: payload.sessionId });
 }
 
 function getRecentTranscript(sessionId, now = Date.now()) {

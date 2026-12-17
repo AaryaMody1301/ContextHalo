@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {EventEmitter}=require('node:events');
-const {loadMain}=require('./helpers/native-boundary');
+const {loadMain, mainPageFixture}=require('./helpers/native-boundary');
 
 function rendererModule(file,names,storage,invoke=async()=>({success:true,data:{}})) {
     const ipc=new EventEmitter(); ipc.invoke=invoke;
@@ -188,11 +188,9 @@ test('late transcription from a closed provider session is discarded', async () 
     function transcription(text) {
         return { ok: true, clone: () => ({ json: async () => ({ text }) }) };
     }
+    const { ipc } = mainPageFixture({ send: (event, data) => sent.push([event, data.sessionId, data.text]) });
     const { createProviderFetch } = loadMain('src/utils/providerRequestMain.js', {
-        electron: { BrowserWindow: { getAllWindows: () => [
-            { isDestroyed: () => false, webContents: { getURL: () => 'file:///app/src/region-selector.html', send: () => sent.push('wrong window') } },
-            { isDestroyed: () => false, webContents: { getURL: () => require('node:url').pathToFileURL(require('node:path').resolve('src/index.html')).href,
-                send: (event, data) => sent.push([event, data.sessionId, data.text]) } }] } },
+        './mainWindowIpc': ipc,
         '../storage': { getPreferences: () => ({}) },
         './sessionRequests': { requestIsCurrent: () => true },
     });

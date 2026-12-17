@@ -1,23 +1,29 @@
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+let owner;
+let documentUrl;
 
-const MAIN_PAGE_PATH = path.join(__dirname, '../index.html');
-const MAIN_PAGE_URL = pathToFileURL(MAIN_PAGE_PATH).href;
-
-// The region selector is another BrowserWindow. Its position in Electron's list
-// must never decide where a provider answer, transcript or history write lands.
-function mainRenderer(BrowserWindow) {
-    for (const window of BrowserWindow.getAllWindows()) {
-        if (!window || window.isDestroyed()) continue;
-        const contents = window.webContents;
-        if (contents && !contents.isDestroyed?.() && contents.getURL?.() === MAIN_PAGE_URL) return contents;
-    }
-    return null;
+// Pin the window we created and the initial local document it actually loaded.
+// Windows can expand the portable EXE's short extraction path in Chromium.
+// A selector, a second index.html, or a later navigation cannot take ownership.
+function registerMainWindow(window) {
+    owner = window;
+    documentUrl = null;
+    window.once('closed', () => {
+        if (window === owner) { owner = null; documentUrl = null; }
+    });
+    window.webContents.once('did-navigate', (_event, url) => {
+        if (window === owner && url.startsWith('file:///') && url.endsWith('/src/index.html')) documentUrl = url;
+    });
 }
 
-function trustedSessionSender(BrowserWindow, event) {
-    const contents = mainRenderer(BrowserWindow);
-    return Boolean(contents && event?.sender?.id === contents.id && event.senderFrame === contents.mainFrame);
+function mainRenderer() {
+    if (!documentUrl || !owner || owner.isDestroyed()) return null;
+    const contents = owner.webContents;
+    return !contents.isDestroyed() && contents.getURL() === documentUrl ? contents : null;
+}
+
+function trustedSessionSender(event) {
+    const contents = mainRenderer();
+    return Boolean(contents && event?.sender === contents && event.senderFrame === contents.mainFrame);
 }
 
 // Validate before decoding or pairing. A truncated sample must never consume
@@ -29,4 +35,4 @@ function validAudioFrame(payload) {
         && typeof payload.mimeType === 'string' && /^audio\/pcm;rate=(16000|24000|48000)$/.test(payload.mimeType);
 }
 
-module.exports = { MAIN_PAGE_PATH, MAIN_PAGE_URL, mainRenderer, trustedSessionSender, validAudioFrame };
+module.exports = { registerMainWindow, mainRenderer, trustedSessionSender, validAudioFrame };

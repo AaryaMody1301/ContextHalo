@@ -1,6 +1,6 @@
 const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app, dialog } = require('electron');
 const path = require('node:path');
-const { MAIN_PAGE_PATH, MAIN_PAGE_URL } = require('./mainWindowIpc');
+const { registerMainWindow, mainRenderer } = require('./mainWindowIpc');
 const storage = require('../storage');
 const { createWindowModeController } = require('./windowModeController');
 
@@ -81,6 +81,7 @@ function installRecovery(mainWindow, controller) {
     }
 }
 
+const MAIN_PAGE_PATH = path.join(__dirname, '../index.html');
 const DEFAULT_MAIN_WINDOW_SIZE = { width: 1100, height: 800 };
 const MIN_WINDOW_SIZE = { width: 700, height: 320 };
 const WINDOWS_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -95,7 +96,7 @@ function isTrustedMainFramePermission(webContents, mainWindow, permission, detai
     if (!webContents || !mainWindow || mainWindow.isDestroyed() || webContents.id !== mainWindow.webContents.id) return false;
     if (!['media', 'display-capture'].includes(permission) || details.isMainFrame === false) return false;
     const requestingUrl = typeof details.requestingUrl === 'string' && details.requestingUrl ? details.requestingUrl : webContents.getURL?.();
-    if (webContents.getURL?.() !== MAIN_PAGE_URL || requestingUrl !== MAIN_PAGE_URL) return false;
+    if (webContents !== mainRenderer() || requestingUrl !== webContents.getURL()) return false;
     // file:// has an opaque origin in web standards. Until the planned app://
     // migration, Chromium may serialize it as either "null" or "file://".
     if (requestingOrigin && requestingOrigin !== 'null' && requestingOrigin !== 'file://') return false;
@@ -207,6 +208,7 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false,
 
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+    registerMainWindow(mainWindow);
     mainWindow.loadFile(MAIN_PAGE_PATH);
 
     installRecovery(mainWindow, windowModeController);
@@ -366,4 +368,4 @@ function setupWindowIpcHandlers(mainWindow, windowModeController) {
 }
 
 module.exports = { createWindow, getDefaultKeybinds, updateGlobalShortcuts, setupWindowIpcHandlers, getShortcutState, saveGlobalShortcuts, normalizeAccelerator,
-    _test: { isTrustedEvent, isTrustedMainFramePermission, MAIN_PAGE_URL, WINDOWS_CSP } };
+    _test: { isTrustedEvent, isTrustedMainFramePermission, WINDOWS_CSP } };

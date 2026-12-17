@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { setImmediate: tick } = require('node:timers/promises');
 const { geminiFixture } = require('./helpers/gemini-fixture');
 const { rendererFixture } = require('./helpers/renderer-fixture');
-const { loadMain } = require('./helpers/native-boundary');
+const { loadMain, mainPageFixture } = require('./helpers/native-boundary');
 const { createGeminiLiveRuntime } = require('../src/utils/geminiLiveRuntime');
 const { recordLiveFailure, createLiveRecoveryState } = require('../src/utils/geminiLiveSupervisor');
 const { readSseJson } = require('../src/utils/sse');
@@ -218,10 +218,10 @@ test('saved credential status hydrates Home without exposing a saved key; replac
 
 test('Windows audio validates the sender and session epoch before queues mutate', async () => {
     const handlers = new Map(); const delivered = []; const frame = {};
-    const webContents = { id: 7, mainFrame: frame, getURL: () => require('../src/utils/mainWindowIpc').MAIN_PAGE_URL, send() {} };
+    const { webContents, ipc: mainIpc } = mainPageFixture({ id: 7, mainFrame: frame, send() {} });
     const ipc = { handle: (key, fn) => handlers.set(key, fn) };
     const actual = loadMain('src/utils/windowsRuntimeMain.js', {
-        electron: { BrowserWindow: { getAllWindows: () => [{ webContents, isDestroyed: () => false }] }, ipcMain: ipc },
+        electron: { ipcMain: ipc }, './mainWindowIpc': mainIpc,
         '../storage': { getPreferences: () => ({ audioMode: 'both' }) },
         './runtimeHardeningMain': { resetRuntimeAudio() {} },
     }, { process: { platform: 'win32' } });

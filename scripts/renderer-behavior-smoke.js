@@ -405,7 +405,9 @@ async function rendererBehaviorSmoke() {
         verify(update.data?.status === 'offline', 'Offline skips release checks');
         const discovery = await ipc.invoke('provider-models:list', 'gemini', true);
         const hosted = await ipc.invoke('initialize-gemini', '', 'interview', 'en-US', 'byok');
-        verify(discovery.code === 'OFFLINE_MODE' && hosted.code === 'OFFLINE_MODE', 'Offline blocks cloud discovery and initialization');
+        verify(discovery.code === 'OFFLINE_MODE', 'Offline blocks cloud discovery');
+        verify(hosted.error !== 'Untrusted renderer', 'Packaged main frame can reach the session handler');
+        verify(hosted.code === 'OFFLINE_MODE', 'Offline blocks cloud initialization');
         const emptyCache = await ipc.invoke('initialize-local', 'fixture/model:Q4', 'tiny.en', 'interview', '', 'en-US');
         verify(emptyCache.success === false && emptyCache.failure?.code === 'OFFLINE_CACHE_MISSING', 'Offline startup returns a missing-cache error on the isolated profile');
         render(app.renderLocalRuntimeDetails.call({ providerMode: 'local', _localRuntime: {

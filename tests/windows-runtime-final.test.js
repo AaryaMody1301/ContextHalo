@@ -11,7 +11,7 @@ const {
     resetProviderSession,
     setFetchImplementationForTests,
 } = require('../src/utils/windowsProviderTransport');
-const { loadMain } = require('./helpers/native-boundary');
+const { loadMain, mainPageFixture } = require('./helpers/native-boundary');
 const { classifyProviderRequest } = require('../src/utils/providerRequestMain');
 const { mixPcm16 } = loadMain('src/utils/windowsRuntimeMain.js');
 const { normalizeEtag, parseModelReference, extractVulkanRuntime, VULKAN_LLAMA_RELEASE } = loadMain('src/utils/windowsLocalAiRuntime.js');
@@ -283,10 +283,10 @@ for (const provider of ['groq', 'local']) {
             const deliveries = [];
             const handlers = new Map();
             const frame = {};
-            const contents = { id: 1, mainFrame: frame, getURL: () => require('../src/utils/mainWindowIpc').MAIN_PAGE_URL, send() {} };
+            const { webContents: contents, ipc: mainIpc } = mainPageFixture({ id: 1, mainFrame: frame, send() {} });
             const ipcMain = { handle: (name, handler) => handlers.set(name, handler) };
             const runtime = loadMain('src/utils/windowsRuntimeMain.js', {
-                electron: { ipcMain, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: contents }] } },
+                electron: { ipcMain }, './mainWindowIpc': mainIpc,
                 '../storage': { getPreferences: () => ({ audioMode: 'both' }) },
                 './windowsProviderTransport': { resetProviderSession() {}, abortProviderSession() {} },
             }, { process: { platform: 'win32' }, Date: class extends Date { static now() { return now; } } });
