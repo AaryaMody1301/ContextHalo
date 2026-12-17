@@ -1,4 +1,4 @@
-const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app } = require('electron');
+const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app, dialog } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const storage = require('../storage');
@@ -46,6 +46,7 @@ function getShortcutState() {
 
 function restoreWindow(mainWindow, controller) {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (controller && !controller.protectContent()) return;
     // Recovery restores interaction as well as visibility; it does not end capture.
     mouseEventsIgnored = false;
     mainWindow.setIgnoreMouseEvents(false);
@@ -168,6 +169,11 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
         // exclusion test keeps protection enabled from startup, just as production.
         // Never toggle production protection off for screenshots or benchmarks.
         contentProtection: !process.argv.includes('--ci-smoke-test') || process.argv.includes('--capture-exclusion-test'),
+        verifyProtection: true,
+        onProtectionFailure() {
+            dialog.showErrorBox('Window protection unavailable', 'ContextHalo could not confirm capture protection. The window will stay hidden and the app will close.');
+            app.quit();
+        },
         saveBounds(value) {
             pendingBounds = value;
             clearTimeout(boundsTimer);
@@ -181,7 +187,9 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
     const handleDisplayMetricsChanged = () => windowModeController.repositionHud();
     for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(event, handleDisplayMetricsChanged);
 
+    mainWindow.on('restore', windowModeController.protectContent);
     mainWindow.on('show', () => {
+        if (!windowModeController.protectContent()) return;
         windowModeController.reassertHudMode();
         if (!recoveryTray) mainWindow.setSkipTaskbar(false);
     });
@@ -204,7 +212,7 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
 
     setupWindowIpcHandlers(mainWindow, windowModeController);
     // Establish capture protection and tray/taskbar recovery before first display.
-    mainWindow.show();
+    if (windowModeController.protectContent()) mainWindow.show();
     return mainWindow;
 }
 

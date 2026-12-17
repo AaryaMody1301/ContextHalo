@@ -214,7 +214,15 @@ function selectRegion(mainWindow) {
         },
     });
     selectorWindow = selector;
-    selector.setContentProtection(true);
+    const unavailable = { success: false, error: 'Cannot confirm capture protection. Region selection was cancelled.' };
+    try {
+        selector.setContentProtection(true);
+        if (!selector.isContentProtected()) throw new Error('Protection unavailable');
+    } catch {
+        selectorWindow = null;
+        selector.destroy();
+        return Promise.resolve(unavailable);
+    }
     selector.setAlwaysOnTop(true, 'screen-saver', 2);
     selector.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     selector.webContents.on('will-navigate', event => event.preventDefault());
@@ -224,7 +232,7 @@ function selectRegion(mainWindow) {
         const finish = result => {
             if (settled) return;
             settled = true;
-            selectorWindow = null;
+            if (selectorWindow === selector) selectorWindow = null;
             if (!selector.isDestroyed()) selector.close();
             resolve(result);
         };
@@ -250,13 +258,17 @@ function selectRegion(mainWindow) {
         });
 
         selector.once('closed', () => {
-            selectorWindow = null;
+            if (selectorWindow === selector) selectorWindow = null;
             if (!settled) {
                 settled = true;
                 resolve({ success: false, cancelled: true });
             }
         });
         selector.once('ready-to-show', () => {
+            if (settled || selector.isDestroyed()) return;
+            try {
+                if (!selector.isContentProtected()) return finish(unavailable);
+            } catch { return finish(unavailable); }
             selector.show();
             selector.focus();
         });
