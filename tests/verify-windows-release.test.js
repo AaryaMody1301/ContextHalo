@@ -105,7 +105,8 @@ test('publication selects only a retained successful build for this main commit'
     await assert.rejects(selectArtifact({ ...options, get: get(run, [{ ...artifact, expired: true }]) }), /exactly one retained/);
 });
 
-test('the candidate record binds both files and all four measured smoke scales to the tested commit', async t => {
+for (const version of ['0.9.0', '1.0.0']) test(version + ' binds both files, four measured scales and pending physical checks to the candidate', async t => {
+    const candidateTag = 'v' + version + '-portable.' + runNumber;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'context-halo-release-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const directory = path.join(root, 'dist');
@@ -115,18 +116,18 @@ test('the candidate record binds both files and all four measured smoke scales t
     fs.mkdirSync(directory);
     for (const name of [exe, sums]) fs.writeFileSync(path.join(directory, name), verifiedBytes[name]);
     fs.writeFileSync(testLog, '# tests 515\n# pass 515\n# fail 0\n# skipped 0\n');
-    const version = tag.slice(1);
+    const appVersion = candidateTag.slice(1);
     for (const scale of [1, 1.25, 1.5, 2]) {
         const folder = path.join(evidence, `portable-${scale}`);
         fs.mkdirSync(folder, { recursive: true });
-        putJson(path.join(folder, 'outcome.json'), { success: true, packaged: true, platform: 'win32', arch: 'x64', version,
-            releaseTag: tag, releaseCommit: commit, completedAt: '2026-11-26T18:00:00Z' });
+        putJson(path.join(folder, 'outcome.json'), { success: true, packaged: true, platform: 'win32', arch: 'x64', version: appVersion,
+            releaseTag: candidateTag, releaseCommit: commit, completedAt: '2026-11-26T18:00:00Z' });
         putJson(path.join(folder, 'checks.json'), { appearance: [{ devicePixelRatio: scale }] });
     }
     fs.mkdirSync(path.join(evidence, 'release'));
-    putJson(path.join(evidence, 'release', 'authenticode.json'), { status: 'NotSigned', appVersion: version, releaseTag: tag, releaseCommit: commit });
+    putJson(path.join(evidence, 'release', 'authenticode.json'), { status: 'NotSigned', appVersion, releaseTag: candidateTag, releaseCommit: commit });
     const env = { GITHUB_SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: String(runId),
-        GITHUB_RUN_NUMBER: String(runNumber), CANDIDATE_TAG: tag, TESTED_EXE_SHA256: assets[exe].sha256 };
+        GITHUB_RUN_NUMBER: String(runNumber), CANDIDATE_TAG: candidateTag, TESTED_EXE_SHA256: assets[exe].sha256 };
     const record = await recordCandidate({ directory, evidence, testLog, env });
     assert.equal(record.commit, commit);
     assert.deepEqual(record.assets, assets);
@@ -134,6 +135,8 @@ test('the candidate record binds both files and all four measured smoke scales t
     assert.deepEqual(record.verification.smoke.map(item => [item.scale, item.status]), [[1, 'passed'], [1.25, 'passed'], [1.5, 'passed'], [2, 'passed']]);
     const matrix = require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json');
     assert.deepEqual(record.verification.physicalScenarios, matrix.requiredScenarios.map(({ id }) => ({ id, status: 'pending' })));
+    assert.ok(record.verification.physicalScenarios.length > 0);
+    assert.match(record.verification.physicalPendingReason, /receiver-side evidence/);
     assert.equal(record.verification.physicalSkipReason, undefined);
     const manifest = path.join(directory, 'release-candidate.json');
     putJson(manifest, record);

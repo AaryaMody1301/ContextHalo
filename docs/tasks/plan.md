@@ -1,6 +1,6 @@
 # ContextHalo 1.0 pilot
 
-The December 15 release study proposed 22 work packages. Main at 8494314 includes the temporary screen-help profile, audio recovery and screen answers in Review from #129. Preserve those defaults and keep the 0.9 release version until a candidate is qualified.
+The December 15 release study proposed 22 work packages. Main at 8494314 includes the temporary screen-help profile, audio recovery and screen answers in Review from #129. Preserve those defaults. Build 1.0.0 as a candidate and qualify the exact main build before publication.
 
 ## First working path
 
@@ -21,4 +21,4 @@ The two 12-case probes from the release study each matched all expected sources.
 
 The 500-document, 3,500-chunk local benchmark against 791deaf used `node --expose-gc scripts/phase4-performance.js` with 5 warmups and 30 iterations on Linux x64. The median cached file-backed query went from 14.93 to 5.37 ms, p95 from 15.87 to 9.26 ms. Core search rankings matched. Idle heap rose from 24.16 to 25.37 MiB. These numbers describe local lookup only. The optional evidence filter runs after core search.
 
-The usage setting is a model allowlist and an in-memory Groq request guard. No account balance is inferred. Persistent metering, optional local transcription with approval before cloud handoff, physical device testing and Windows qualification remain open. Keep candidate versioning and publishing separate.
+The usage setting is a model allowlist and an in-memory Groq request guard. No account balance is inferred. Persistent metering, optional local transcription with approval before cloud handoff, physical device testing and Windows qualification remain open. Keep candidate versioning and publishing separate. Version 1.0.0 uses manual promotion after a successful main build and qualification.

@@ -102,6 +102,7 @@ test('portable release tags compare semantic version and CI build number', () =>
     assert.deepEqual(current, { tag: 'v0.8.0-portable.367', version: '0.8.0', appVersion: '0.8.0-portable.367', major: 0, minor: 8, patch: 0, build: 367 });
     assert.equal(comparePortableReleases(newerBuild, current), 1);
     assert.equal(comparePortableReleases(newerVersion, newerBuild), 1);
+    assert.equal(comparePortableReleases(parsePortableReleaseTag('v1.0.0-portable.1'), parsePortableReleaseTag('v0.9.0-portable.538')), 1);
     assert.equal(comparePortableReleases(current, current), 0);
     for (const invalid of ['0.8.0', 'v0.8.0', 'v0.8.0-portable.x', 'v0.8.0-portable.1.exe']) {
         assert.equal(parsePortableReleaseTag(invalid), null);

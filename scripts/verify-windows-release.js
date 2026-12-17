@@ -85,12 +85,13 @@ async function recordCandidate({ directory, evidence, testLog, env = process.env
         || signature.releaseTag !== candidate.tag || signature.releaseCommit !== candidate.commit) {
         throw new Error('Authenticode evidence does not match the verified build');
     }
-    const physicalScenarios = candidate.tag.startsWith('v0.9.0-portable.')
-        ? require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json').requiredScenarios.map(({ id }) => ({ id, status: 'pending' }))
-        : [];
+    // No build has receiver or device evidence yet. Keep this checklist across version changes.
+    const physicalScenarios = require('../docs/PHASE_9_ACCEPTANCE_MATRIX_TEMPLATE.json').requiredScenarios
+        .map(({ id }) => ({ id, status: 'pending' }));
+    if (!physicalScenarios.length) throw new Error('The physical acceptance checklist is empty');
     return { ...candidate, verification: {
         tests: testCounts(readFileSync(testLog, 'utf8')), smoke, authenticode: signature.status, physicalScenarios,
-        ...(physicalScenarios.length ? { physicalPendingReason: 'Real device and receiver-side evidence is required before promotion; automated CI does not verify these scenarios.' } : {}),
+        physicalPendingReason: 'Real device and receiver-side evidence is required before promotion. Automated CI does not verify these scenarios.',
     } };
 }
 
