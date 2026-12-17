@@ -365,9 +365,19 @@ export class AssistantView extends LitElement {
         .preview-actions button { font-size:13px; min-height:32px; margin:0; }
         .preview-submit { background:#136859; border:1px solid #37897a; color:white; font-weight:600; padding:7px 14px; border-radius:8px; cursor:pointer; }
         .preview-submit:disabled { opacity:.55; cursor:default; }
-        @media(max-width:570px) {
+        /* 200% scaling on a 1024px desktop leaves just 512 CSS pixels.
+           Keep the image and confirmation side by side on short displays. */
+        @media (max-width:570px) {
+            .preview-dialog[open] { grid-template-columns:minmax(0, 1fr) minmax(212px, 1fr); }
+            .preview-dialog header { padding:9px 10px; gap:6px; flex-wrap:wrap; }
+            .preview-dialog h2 { font-size:15px; }
+            .crop-pane, .question-pane { padding:10px; gap:8px; }
+            .preview-dialog p { font-size:12px; line-height:1.4; }
+            .preview-actions { gap:6px; }
+            .preview-actions button { padding:6px 9px; }
+        }
+        @media (max-width:450px), (max-width:570px) and (min-height:510px) {
             .preview-dialog[open] { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(180px, 1fr) auto; }
-            .preview-dialog header { flex-wrap:wrap; }
         }
         .tools-dialog { position:fixed; inset:12px; width:auto; height:auto; max-width:none; max-height:none; margin:0; padding:0;
             display:flex; flex-direction:column; border:1px solid var(--border-strong); border-radius:12px;
