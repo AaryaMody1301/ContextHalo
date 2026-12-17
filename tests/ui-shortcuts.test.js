@@ -67,8 +67,9 @@ function nativeShortcuts(options = {}) {
     const api = loadMain('src/utils/window.js', {
         electron, '../storage': { setKeybinds(value) { writes.push(value); if (options.writeFail) return false; saved = { ...value }; return true; } },
     });
-    api.updateGlobalShortcuts(api.getDefaultKeybinds(), win, () => {}, undefined, { reassertHudMode() {} });
-    api.setupWindowIpcHandlers(win, { reassertHudMode() {} });
+    const controller = { protectContent: () => true, reassertHudMode() {} };
+    api.updateGlobalShortcuts(api.getDefaultKeybinds(), win, () => {}, undefined, controller);
+    api.setupWindowIpcHandlers(win, controller);
     return { api, held, writes, removed, win, ipc, saved: () => saved };
 }
 

@@ -82,13 +82,15 @@ async function emergencyErase() {
     mainWindow.hide();
     const result = await dataDeletion.emergencyErase();
     if (!result.success && !mainWindow.isDestroyed()) {
-        mainWindow.show();
-        await dialog.showMessageBox(mainWindow, { type: 'error', message: 'Emergency Erase did not complete', detail: result.error });
+        await dialog.showMessageBox({ type: 'error', message: 'Emergency Erase did not complete', detail: result.error });
     }
 }
 
 function createMainWindow() {
-    mainWindow = createWindow(sendToRenderer, { emergencyErase, isErasing: dataDeletion.isErasing });
+    mainWindow = createWindow(sendToRenderer, {
+        emergencyErase, isErasing: dataDeletion.isErasing,
+        quitForProtectionFailure: () => setImmediate(() => closeController.approveQuit()),
+    });
     mainWindow.on('close', event => closeController.request(event));
     setupContextCaptureMain(mainWindow, ipcMain, dataDeletion.isErasing);
     setupPhase4Main(mainWindow, ipcMain, dataDeletion.isErasing);

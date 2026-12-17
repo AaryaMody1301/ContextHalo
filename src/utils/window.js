@@ -104,7 +104,8 @@ function isTrustedMainFramePermission(webContents, mainWindow, permission, detai
     return true;
 }
 
-function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false } = {}) {
+function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false, quitForProtectionFailure = () => app.quit() } = {}) {
+    let protectionFailed = false;
     const workArea = screen.getPrimaryDisplay().workArea;
     const mainWindow = new BrowserWindow({
         width: Math.min(DEFAULT_MAIN_WINDOW_SIZE.width, workArea.width),
@@ -171,8 +172,11 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
         contentProtection: !process.argv.includes('--ci-smoke-test') || process.argv.includes('--capture-exclusion-test'),
         verifyProtection: true,
         onProtectionFailure() {
+            if (protectionFailed) return;
+            protectionFailed = true;
+            mainWindow.webContents.send('stop-capture-for-erase');
             dialog.showErrorBox('Window protection unavailable', 'ContextHalo could not confirm capture protection. The window will stay hidden and the app will close.');
-            app.quit();
+            quitForProtectionFailure();
         },
         saveBounds(value) {
             pendingBounds = value;
