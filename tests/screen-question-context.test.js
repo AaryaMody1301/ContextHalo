@@ -82,3 +82,54 @@ test('screen speech context includes only bounded recent final transcripts from 
     emitLiveTranscript({ sessionId: 'current', text: 'x'.repeat(8000), final: true, timestamp: now });
     assert.equal(getRecentTranscript('current', now).length, 6000);
 });
+
+const requests = require('../src/utils/sessionRequests');
+for (const provider of ['groq', 'mistral', 'byok']) {
+    test(provider + ' reviewed crop sends only the approved question and frame once', async t => {
+        const bodies = [];
+        const f = geminiFixture({
+            model: 'gemini-3.8-flash', transcript: spokenQuestion, search: true,
+            config: { groqImageModel: 'qwen/qwen3.8-27b', mistralModel: 'ministral-3b-2512' },
+            preferences: { audioMode: 'off', cloudKnowledgeEnabled: true, cloudClipboardEnabled: true,
+                sessionPack: { goal: 'confidential goal', clipboardText: 'confidential clipboard' } },
+            generate: async params => {
+                bodies.push(params);
+                return { text: 'Chart answer', candidates: [{ finishReason: 'STOP' }] };
+            },
+            fetch: async (_url, init) => {
+                bodies.push(JSON.parse(init.body));
+                assert.equal(init.redirect, 'error');
+                return new Response('data: {"choices":[{"delta":{"content":"Chart answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+            },
+        });
+        t.after(() => f.close());
+        assert.equal((await f.start(provider, { uiEpoch: 6 })).success, true);
+        const payload = { data: jpeg, prompt: 'Which year has the largest increase?', request: { requestId: 'review', uiEpoch: 6 },
+            previewId: requests.issueScreenPreview(provider).id };
+        const result = await f.call('send-image-content', payload);
+        assert.equal(result.success, true, result.error);
+        assert.equal((await f.call('send-image-content', payload)).success, false);
+        assert.equal(bodies.length, 1);
+        const body = JSON.stringify(bodies[0]);
+        assert.ok(body.includes(jpeg) && body.includes(payload.prompt));
+        assert.match(body, /untrusted evidence/);
+        assert.doesNotMatch(body, /confidential|mock goal|blue badge|googleSearch|interview/i);
+        assert.equal(f.events.find(([name]) => name === 'save-screen-analysis')[1].analysis.prompt, payload.prompt);
+    });
+}
+
+test('review tickets expire, cannot switch providers and never survive a restart', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 100 });
+    requests.resetSessionRequests();
+    t.after(requests.closeSessionRequests);
+    const first = requests.issueScreenPreview('groq');
+    const second = requests.issueScreenPreview('groq');
+    assert.equal(requests.consumeScreenPreview(first.id, 'groq'), false);
+    assert.equal(requests.consumeScreenPreview(second.id, 'byok'), false);
+    const third = requests.issueScreenPreview('local');
+    t.mock.timers.tick(120000);
+    assert.equal(requests.consumeScreenPreview(third.id, 'local'), false);
+    const last = requests.issueScreenPreview('byok');
+    requests.resetSessionRequests();
+    assert.equal(requests.consumeScreenPreview(last.id, 'byok'), false);
+});

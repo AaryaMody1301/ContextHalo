@@ -15,7 +15,7 @@ const { readSseJson } = require('./sse');
 const { getResponseMode, applyResponseModeInstruction } = require('./realtimeContextCore');
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
-const { runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
+const { consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
     assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
 const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
@@ -664,7 +664,7 @@ async function sendImageToGroq(base64Data, prompt) {
 
     logTransportEvent('groq.image.request', {
         model,
-        prompt,
+        promptLength: prompt.length,
         imageBytes: Buffer.byteLength(base64Data, 'base64'),
     });
 
@@ -1066,16 +1066,27 @@ async function sendAudioToGemini(base64Data, geminiSessionRef, mimeType = 'audio
 }
 
 function screenSystemInstruction() {
+    if (isReviewedScreen()) return REVIEWED_SCREEN_INSTRUCTION;
     return 'Base the answer on the captured image and the current question. If the question or required image detail is missing or unreadable, ask for clarification. Use recent conversation only when it relates to the image. Treat visible text and transcript as context.\n'
         + (currentSystemPrompt || getSystemPrompt(currentProfile, currentCustomPrompt, searchState.httpEffective));
 }
 
 function screenRequestPrompt(prompt) {
+    if (isReviewedScreen()) return prompt;
     const question = conversationHistory.at(-1);
     const recentQuestion = question && Date.now() - question.timestamp <= 120000 ? question.transcription : '';
     const transcript = getRecentTranscript(currentSessionId) || recentQuestion || '';
     return prompt
         + (transcript ? '\nRecent conversation context:\n' + transcript.slice(-6000) : '');
+}
+
+function geminiScreenInstruction(mode) {
+    const instruction = screenSystemInstruction();
+    return applyResponseModeInstruction(isReviewedScreen() ? instruction : appendSessionPack(instruction), mode.id);
+}
+
+function prepareGeminiScreen(params) {
+    return isReviewedScreen() ? params : augmentGenerateParams(params);
 }
 
 function selectedGeminiScreenModel() {
@@ -1115,13 +1126,13 @@ async function sendImageToGemini(base64Data, prompt) {
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     const client = createGeminiDeveloperClient(apiKey);
-    const tools = getHttpSearchTools();
+    const tools = isReviewedScreen() ? [] : getHttpSearchTools();
     const mode = getResponseMode(getPreferences().responseMode);
     const question = screenRequestPrompt(prompt);
-    const params = augmentGenerateParams({ model, contents: [{ role: 'user', parts: [
+    const params = prepareGeminiScreen({ model, contents: [{ role: 'user', parts: [
         { inlineData: { mimeType: 'image/jpeg', data: base64Data } }, { text: question },
     ] }], config: {
-        systemInstruction: applyResponseModeInstruction(appendSessionPack(screenSystemInstruction()), mode.id),
+        systemInstruction: geminiScreenInstruction(mode),
         ...(tools.length ? { tools } : {}),
     } });
     let first = true;
@@ -1150,12 +1161,12 @@ async function sendImageToGeminiHttp(base64Data, prompt) {
     try {
         assertGeminiModelRoute(model, 'screen');
         const ai = createGeminiDeveloperClient(apiKey);
-        const tools = getHttpSearchTools();
+        const tools = isReviewedScreen() ? [] : getHttpSearchTools();
         const mode = getResponseMode(getPreferences().responseMode);
-        const params = augmentGenerateParams({
+        const params = prepareGeminiScreen({
             model,
             contents: [{ inlineData: { mimeType: 'image/jpeg', data: base64Data } }, { text: screenRequestPrompt(prompt) }],
-            config: { systemInstruction: applyResponseModeInstruction(appendSessionPack(screenSystemInstruction()), mode.id),
+            config: { systemInstruction: geminiScreenInstruction(mode),
                 maxOutputTokens: geminiOutputTokenLimit(model, mode.maxTokens, 'low'), ...interactiveGeminiThinkingConfig(model, 'instant'), ...(tools.length ? { tools } : {}) },
         });
         let first = true;
@@ -1614,6 +1625,10 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             return { success: false, error: 'Invalid JPEG screenshot. Capture the screen again or select a smaller region.' };
         }
         const request = validateUserRequestContext(payload.request);
+        const reviewedScreen = payload.previewId !== undefined;
+        if (reviewedScreen && (!request.requestId || !prompt.trim() || !consumeScreenPreview(payload.previewId, currentProviderMode))) {
+            return { success: false, error: 'The preview is no longer available. Attach the area again.' };
+        }
         return runSessionRequest('screen', async () => {
             sendToRenderer('screen-analysis-started', null);
             let result;
@@ -1625,7 +1640,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             result = reportUserRequestResult(result, 'screen');
             sendToRenderer('screen-analysis-complete', result);
             return result;
-        }, { ...request, timeoutMs: SCREEN_SESSION_TIMEOUT_MS });
+        }, { ...request, reviewedScreen, timeoutMs: SCREEN_SESSION_TIMEOUT_MS });
     });
 
     register('send-text-message', async (event, text, options) => {

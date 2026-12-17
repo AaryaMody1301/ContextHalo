@@ -349,7 +349,15 @@ function setupContextCaptureMain(mainWindow, ipcMain, isErasing = () => false) {
         const text = sanitizeText(await Promise.resolve(clipboard.readText()), 20000);
         return text ? { success: true, text } : { success: false, error: 'Clipboard does not contain plain text.' };
     });
-    installHandler('context-capture:select-region', () => selectRegion(mainWindow));
+    installHandler('context-capture:select-region', async options => {
+        const result = await selectRegion(mainWindow);
+        if (!result.success || options === undefined) return result;
+        if (isErasing() || mainWindow.isDestroyed() || !mainWindow.isContentProtected()) {
+            return { success: false, error: 'The protected preview is unavailable.' };
+        }
+        const { issueScreenPreview } = require('./sessionRequests');
+        return { ...result, ticket: issueScreenPreview(options?.provider) };
+    });
 }
 
 function cancelRegionSelection() {

@@ -1,4 +1,5 @@
 const storage = require('../storage');
+const { isReviewedScreen } = require('./sessionRequests');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
 const { formatGroqMessages } = require('./groqRequestPolicy');
@@ -58,12 +59,15 @@ function composeChatRequest(kind, init, body) {
     const scope = kind.startsWith('local-') ? 'local' : 'cloud';
     let messages = body.messages;
     const preferences = storage.getPreferences() || {};
-    try {
-        messages = augmentMessages(messages, scope, preferences);
-    } catch {
-        // Knowledge lookup is optional. Continue with the session pack and response style.
+    const reviewed = isReviewedScreen();
+    if (!reviewed) {
+        try {
+            messages = augmentMessages(messages, scope, preferences);
+        } catch {
+            // Knowledge lookup is optional. Continue with the session pack and response style.
+        }
+        messages = appendPackToMessages(messages, scope, preferences);
     }
-    messages = appendPackToMessages(messages, scope, preferences);
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
 
     if (kind.startsWith('mistral-')) {
@@ -79,7 +83,7 @@ function composeChatRequest(kind, init, body) {
 
     return {
         ...init,
-        ...(messages === body.messages ? {} : { redirect: 'error' }),
+        ...(!reviewed && messages === body.messages ? {} : { redirect: 'error' }),
         body: JSON.stringify(request),
     };
 }
