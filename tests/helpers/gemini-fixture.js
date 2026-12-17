@@ -120,6 +120,7 @@ function geminiFixture(options = {}) {
     };
     // Use the same request composition as the installed application.
     const requestMocks = {
+        './sessionRequests': actual('./sessionRequests'),
         '../storage': storage,
         electron: { BrowserWindow: { getAllWindows: () => [] } },
         './knowledgeStore': { getEnabledDocuments: () => options.knowledgeDocuments || [] },

@@ -214,7 +214,15 @@ function selectRegion(mainWindow) {
         },
     });
     selectorWindow = selector;
-    selector.setContentProtection(true);
+    const unavailable = { success: false, error: 'Cannot confirm capture protection. Region selection was cancelled.' };
+    try {
+        selector.setContentProtection(true);
+        if (!selector.isContentProtected()) throw new Error('Protection unavailable');
+    } catch {
+        selectorWindow = null;
+        selector.destroy();
+        return Promise.resolve(unavailable);
+    }
     selector.setAlwaysOnTop(true, 'screen-saver', 2);
     selector.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     selector.webContents.on('will-navigate', event => event.preventDefault());
@@ -224,7 +232,7 @@ function selectRegion(mainWindow) {
         const finish = result => {
             if (settled) return;
             settled = true;
-            selectorWindow = null;
+            if (selectorWindow === selector) selectorWindow = null;
             if (!selector.isDestroyed()) selector.close();
             resolve(result);
         };
@@ -250,13 +258,17 @@ function selectRegion(mainWindow) {
         });
 
         selector.once('closed', () => {
-            selectorWindow = null;
+            if (selectorWindow === selector) selectorWindow = null;
             if (!settled) {
                 settled = true;
                 resolve({ success: false, cancelled: true });
             }
         });
         selector.once('ready-to-show', () => {
+            if (settled || selector.isDestroyed()) return;
+            try {
+                if (!selector.isContentProtected()) return finish(unavailable);
+            } catch { return finish(unavailable); }
             selector.show();
             selector.focus();
         });
@@ -337,7 +349,15 @@ function setupContextCaptureMain(mainWindow, ipcMain, isErasing = () => false) {
         const text = sanitizeText(await Promise.resolve(clipboard.readText()), 20000);
         return text ? { success: true, text } : { success: false, error: 'Clipboard does not contain plain text.' };
     });
-    installHandler('context-capture:select-region', () => selectRegion(mainWindow));
+    installHandler('context-capture:select-region', async options => {
+        const result = await selectRegion(mainWindow);
+        if (!result.success || options === undefined) return result;
+        if (isErasing() || mainWindow.isDestroyed() || !mainWindow.isContentProtected()) {
+            return { success: false, error: 'The protected preview is unavailable.' };
+        }
+        const { issueScreenPreview } = require('./sessionRequests');
+        return { ...result, ticket: issueScreenPreview(options?.provider) };
+    });
 }
 
 function cancelRegionSelection() {

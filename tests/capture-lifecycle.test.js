@@ -265,3 +265,61 @@ test('a temporarily missing speaker track after disconnect does not end the reco
     assert.equal(f.api.getCaptureState().system, true);
     assert.equal(displays[1].getVideoTracks()[0].readyState, 'ended');
 });
+
+function previewFixture(t, selection = {}) {
+    const f = rendererFixture({ audioMode: 'off', invoke(channel) {
+        if (channel === 'context-capture:select-region') return {
+            success: true, region: { x: 0.2, y: 0.3, width: 0.5, height: 0.5 },
+            ticket: { id: 'one-use', provider: 'byok', expiresAt: Date.now() + 120000 }, ...selection,
+        };
+    } });
+    t.after(() => f.api.stopCapture());
+    return f;
+}
+
+test('preview freezes a region locally, then sends that frame and typed question exactly once', async t => {
+    const f = previewFixture(t);
+    await f.api.startCapture();
+    const preview = await f.api.previewRegion('byok');
+    assert.deepEqual([preview.canvas.width, preview.canvas.height], [960, 540]);
+    assert.equal(f.calls.some(([name]) => ['canvas-encoded', 'send-image-content'].includes(name)), false);
+    await assert.rejects(f.api.captureManualScreenshot(), /preview/);
+    const options = { preview, question: ' Why is this join duplicating rows? ', request: { requestId: 'single', uiEpoch: 1 } };
+    const sending = f.api.captureManualScreenshot(null, options);
+    await assert.rejects(f.api.captureManualScreenshot(null, options), /expired/);
+    assert.equal((await sending).success, true);
+    assert.equal(preview.canvas.width, 0);
+    const sent = f.calls.filter(([name]) => name === 'send-image-content');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][1].prompt, options.question.trim());
+    assert.equal(sent[0][1].previewId, 'one-use');
+    assert.deepEqual(f.calls.find(([name]) => name === 'canvas-encoded').slice(1), [960, 540]);
+});
+
+test('discard, timeout and source replacement clear the crop without sending an image', async t => {
+    const f = previewFixture(t);
+    await f.api.startCapture();
+    for (const action of ['discard', 'stop']) {
+        const preview = await f.api.previewRegion('byok');
+        if (action === 'discard') preview.discard();
+        else f.api.stopCapture();
+        assert.equal(preview.canvas.width, 0);
+        await assert.rejects(f.api.captureManualScreenshot(null, { preview, question: 'Why?' }), /expired/);
+    }
+    assert.equal(f.calls.some(([name]) => name === 'send-image-content'), false);
+    const expired = previewFixture(t, { ticket: { id: 'old', provider: 'byok', expiresAt: Date.now() - 1 } });
+    await expired.api.startCapture();
+    const preview = await expired.api.previewRegion('byok');
+    await sleep(5);
+    assert.equal(preview.canvas.width, 0);
+    assert.equal(expired.calls.some(([name]) => name === 'send-image-content'), false);
+});
+
+test('missing region or ticket can never fall through to a full screen', async t => {
+    for (const selection of [{ region: null }, { ticket: null }]) {
+        const f = previewFixture(t, selection);
+        await f.api.startCapture();
+        await assert.rejects(f.api.previewRegion('byok'), /region/);
+        assert.equal(f.calls.some(([name]) => name === 'send-image-content'), false);
+    }
+});

@@ -1,4 +1,4 @@
-const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app } = require('electron');
+const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app, dialog } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const storage = require('../storage');
@@ -46,6 +46,7 @@ function getShortcutState() {
 
 function restoreWindow(mainWindow, controller) {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (controller && !controller.protectContent()) return;
     // Recovery restores interaction as well as visibility; it does not end capture.
     mouseEventsIgnored = false;
     mainWindow.setIgnoreMouseEvents(false);
@@ -103,7 +104,8 @@ function isTrustedMainFramePermission(webContents, mainWindow, permission, detai
     return true;
 }
 
-function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false } = {}) {
+function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false, quitForProtectionFailure = () => app.quit() } = {}) {
+    let protectionFailed = false;
     const workArea = screen.getPrimaryDisplay().workArea;
     const mainWindow = new BrowserWindow({
         width: Math.min(DEFAULT_MAIN_WINDOW_SIZE.width, workArea.width),
@@ -168,6 +170,14 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
         // exclusion test keeps protection enabled from startup, just as production.
         // Never toggle production protection off for screenshots or benchmarks.
         contentProtection: !process.argv.includes('--ci-smoke-test') || process.argv.includes('--capture-exclusion-test'),
+        verifyProtection: true,
+        onProtectionFailure() {
+            if (protectionFailed) return;
+            protectionFailed = true;
+            mainWindow.webContents.send('stop-capture-for-erase');
+            dialog.showErrorBox('Window protection unavailable', 'ContextHalo could not confirm capture protection. The window will stay hidden and the app will close.');
+            quitForProtectionFailure();
+        },
         saveBounds(value) {
             pendingBounds = value;
             clearTimeout(boundsTimer);
@@ -181,7 +191,9 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
     const handleDisplayMetricsChanged = () => windowModeController.repositionHud();
     for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(event, handleDisplayMetricsChanged);
 
+    mainWindow.on('restore', windowModeController.protectContent);
     mainWindow.on('show', () => {
+        if (!windowModeController.protectContent()) return;
         windowModeController.reassertHudMode();
         if (!recoveryTray) mainWindow.setSkipTaskbar(false);
     });
@@ -204,7 +216,7 @@ function createWindow(sendToRenderer, { emergencyErase, isErasing = () => false 
 
     setupWindowIpcHandlers(mainWindow, windowModeController);
     // Establish capture protection and tray/taskbar recovery before first display.
-    mainWindow.show();
+    if (windowModeController.protectContent()) mainWindow.show();
     return mainWindow;
 }
 

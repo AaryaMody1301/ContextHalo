@@ -33,7 +33,11 @@ function windowFixture(t, options = {}) {
         getBounds() { return { ...this.bounds }; }
         setBounds(bounds) { this.bounds = { ...bounds }; }
         setMinimumSize() {}
-        setContentProtection(value) { this.protected = value; }
+        isContentProtected() { return this.protected && !options.failProtection; }
+        setContentProtection(value) {
+            if (options.throwProtection) throw new Error('Window service unavailable');
+            this.protected = value;
+        }
         setAlwaysOnTop(value) { this.topmost = value; }
         setSkipTaskbar(value) { this.taskbar = !value; taskbarChanges.push(value); }
         setIgnoreMouseEvents(value) { this.ignores = value; }
@@ -72,7 +76,8 @@ function windowFixture(t, options = {}) {
         },
         ipcMain: { on: (channel, listener) => listeners.set(channel, listener), handle: (channel, handler) => handlers.set(channel, handler) },
         session: { defaultSession: { webRequest: { onHeadersReceived() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-        app: { quit() { assert.fail('Window visibility must not quit the app'); } },
+        dialog: { showErrorBox() { options.warned = true; } },
+        app: { quit() { if (options.warned) return; assert.fail('Window visibility must not quit the app'); } },
     };
     const session = { close() { sessionCloses++; } };
     const sessionRef = { current: session };
@@ -175,4 +180,47 @@ test('the isolated compositor smoke remains unprotected while using the same tas
         assert.equal(f.win.protected, false);
         assert.equal(f.win.taskbar, false);
     }
+});
+
+test('a failed protection check keeps the assistant hidden on launch and restore', t => {
+    const launch = { failProtection: true };
+    const blocked = windowFixture(t, launch);
+    assert.equal(blocked.shows.length, 0);
+    assert.equal(launch.warned, true);
+    const options = {};
+    const f = windowFixture(t, options);
+    f.win.hide();
+    options.throwProtection = true;
+    f.trays[0].emit('click');
+    assert.equal(f.shows.length, 1);
+    assert.equal(f.win.isVisible(), false);
+    assert.equal(options.warned, true);
+});
+
+test('region selector refuses to show when protection is lost before paint', async () => {
+    const handlers = new Map();
+    let shown = false;
+    class Selector extends EventEmitter {
+        constructor() {
+            super();
+            this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+        }
+        isDestroyed() { return false; }
+        setAlwaysOnTop() {}
+        setContentProtection(enabled) { this.protected = enabled; }
+        isContentProtected() { return this.protected; }
+        async loadFile() { this.protected = false; this.emit('ready-to-show'); }
+        close() { this.emit('closed'); }
+        show() { shown = true; }
+    }
+    const main = { getBounds: () => ({}), isDestroyed: () => false, webContents: { id: 1, mainFrame: {} } };
+    const capture = loadMain('src/utils/contextCaptureMain.js', {
+        electron: { BrowserWindow: Selector, screen: { getDisplayMatching: () => ({ id: 1, bounds: {} }) },
+            session: { defaultSession: { setDisplayMediaRequestHandler() {} } } },
+        '../storage': { getPreferences: () => ({}) },
+    }, { process: { platform: 'win32' } });
+    capture.setupContextCaptureMain(main, { handle: (name, callback) => handlers.set(name, callback) });
+    const result = await handlers.get('context-capture:select-region')({ sender: main.webContents, senderFrame: main.webContents.mainFrame });
+    assert.equal(shown, false);
+    assert.match(result.error, /protection/);
 });

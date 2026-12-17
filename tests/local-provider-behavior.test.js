@@ -5,7 +5,7 @@ const {loadMain}=require('./helpers/native-boundary');
 const requests=require('../src/utils/sessionRequests');
 
 test('Local screen-only startup skips Whisper, including its language requirement', async t => {
-    const checked = [], started = [], stopped = [];
+    const checked = [], started = [], stopped = [], bodies = [];
     const native = {
         ensureNativeBinary: async type => { checked.push(type); return '/llama-server.exe'; },
         ensureWhisperModel: async () => assert.fail('Audio-off startup must not load a Whisper model'),
@@ -19,6 +19,7 @@ test('Local screen-only startup skips Whisper, including its language requiremen
         './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests(), saveScreenAnalysis() {} },
     }, { console: { log() {}, warn() {} }, fetch: async (url, init) => {
         assert.match(url, /\/chat\/completions$/);
+        bodies.push(JSON.parse(init.body).messages);
         assert.ok(JSON.parse(init.body).messages.at(-1).content.some(part => part.type === 'image_url'));
         return new Response('data: {"choices":[{"delta":{"content":"Local screen answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     } });
@@ -28,6 +29,10 @@ test('Local screen-only startup skips Whisper, including its language requiremen
     assert.deepEqual(started, ['/llama-server.exe']);
     const result = await requests.runSessionRequest('screen', () => api.sendLocalImage('aW1hZ2U=', 'screen question'));
     assert.equal(result.text, 'Local screen answer');
+    await requests.runSessionRequest('screen', () => api.sendLocalImage('aW1hZ2U=', 'Reviewed crop'), { reviewedScreen: true });
+    assert.equal(bodies.at(-1).length, 2);
+    assert.equal(bodies.at(-1)[0].content, requests.REVIEWED_SCREEN_INSTRUCTION);
+    assert.doesNotMatch(JSON.stringify(bodies.at(-1)), /screen question|Local screen answer/);
     api.closeLocalSession();
     assert.deepEqual(stopped, ['/llama-server.exe']);
     assert.equal(await api.initializeLocalSession('selected-model', 'tiny.en', 'assistant', '', 'fr-FR'), false);

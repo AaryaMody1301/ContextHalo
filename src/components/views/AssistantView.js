@@ -1,5 +1,6 @@
 import { MARKER_TYPES, getRealtimeState, addMarker } from '../../utils/realtimeContextRenderer.js';
 import { getContextState, expandQuickCommand, selectAndAnalyzeRegion } from '../../utils/contextCaptureRenderer.js';
+import { installMaskEditor } from '../../utils/regionPreviewRenderer.js';
 import '../GroundingSources.js';
 import { sanitizeAssistantHtml } from '../../utils/responseSanitizerRenderer.js';
 import { html, css, LitElement } from '../../assets/lit-core-3.3.3.min.js';
@@ -340,6 +341,44 @@ export class AssistantView extends LitElement {
         }
 
         @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }
+        .attach-area { display:flex; align-items:center; gap:6px; }
+        .attach-area::before { content:''; width:12px; height:10px; border:1.5px dashed currentColor; border-radius:2px; }
+        .preview-dialog { box-sizing:border-box; padding:0; width:min(860px, calc(100vw - 24px)); height:min(500px, calc(100vh - 24px));
+            background:var(--bg-app); color:var(--text-primary); border:1px solid var(--border-strong); border-radius:14px;
+            max-width:none; max-height:none; overflow:auto; -webkit-app-region:no-drag; font-size:13px; }
+        .preview-dialog[open] { display:grid; grid-template-columns:minmax(0, 1.2fr) minmax(244px, 1fr); grid-template-rows:auto minmax(204px, 1fr); }
+        .preview-dialog::backdrop { background:rgb(0 0 0 / .58); }
+        .preview-dialog header { grid-column:1 / -1; display:flex; align-items:center; padding:11px 16px; gap:12px; border-bottom:1px solid var(--border); }
+        .preview-dialog h2 { font:600 16px var(--font); margin:0 auto 0 0; }
+        .preview-dialog header span, .preview-dialog p { color:var(--text-secondary); line-height:1.45; margin:0; }
+        .crop-pane, .question-pane { min-width:0; min-height:0; display:flex; flex-direction:column; padding:14px; gap:10px; }
+        .crop-pane { background:var(--bg-surface); border-right:1px solid var(--border); }
+        .crop-stage { background:#15191f; border-radius:8px; position:relative; flex:1; min-height:0; overflow:hidden; }
+        .crop-stage canvas { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; touch-action:none; cursor:crosshair; }
+        .crop-stage canvas:focus-visible { outline:3px solid #60ddce; outline-offset:-3px; }
+        .mask-guide { position:absolute; outline:2px solid white; box-shadow:0 0 0 3px black; background:rgb(0 0 0 / .7); pointer-events:none; }
+        .preview-actions { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+        .question-pane { overflow:auto; }
+        .question-pane label { font-weight:600; }
+        .question-pane textarea { flex:1; box-sizing:border-box; min-height:52px; resize:none; user-select:text; padding:10px;
+            background:var(--bg-elevated); border:1px solid var(--border-strong); border-radius:8px; color:inherit; font:14px/1.4 var(--font); }
+        .preview-actions button { font-size:13px; min-height:32px; margin:0; }
+        .preview-submit { background:#136859; border:1px solid #37897a; color:white; font-weight:600; padding:7px 14px; border-radius:8px; cursor:pointer; }
+        .preview-submit:disabled { opacity:.55; cursor:default; }
+        /* 200% scaling on a 1024px desktop leaves just 512 CSS pixels.
+           Keep the image and confirmation side by side on short displays. */
+        @media (max-width:570px) {
+            .preview-dialog[open] { grid-template-columns:minmax(0, 1fr) minmax(212px, 1fr); }
+            .preview-dialog header { padding:9px 10px; gap:6px; flex-wrap:wrap; }
+            .preview-dialog h2 { font-size:15px; }
+            .crop-pane, .question-pane { padding:10px; gap:8px; }
+            .preview-dialog p { font-size:12px; line-height:1.4; }
+            .preview-actions { gap:6px; }
+            .preview-actions button { padding:6px 9px; }
+        }
+        @media (max-width:450px), (max-width:570px) and (min-height:510px) {
+            .preview-dialog[open] { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(180px, 1fr) auto; }
+        }
         .tools-dialog { position:fixed; inset:12px; width:auto; height:auto; max-width:none; max-height:none; margin:0; padding:0;
             display:flex; flex-direction:column; border:1px solid var(--border-strong); border-radius:12px;
             background:var(--bg-surface); color:var(--text-primary); -webkit-app-region:no-drag; }
@@ -375,6 +414,8 @@ export class AssistantView extends LitElement {
 
     static properties = {
         regionSelecting: { state: true },
+        preview: { state: true },
+        providerMode: { type: String },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
         currentResponseIndex: { type: Number },
@@ -526,6 +567,8 @@ export class AssistantView extends LitElement {
         window.removeEventListener('realtime-context-changed', this._contextChanged);
         document.removeEventListener('selectionchange', this._selectionChanged);
         this.cancelAnalysis();
+        this._previewSelection?.abort();
+        this.closePreview();
         if (this.sending) void this.cancelMessage();
         this.shadowRoot.querySelector('.tools-dialog')?.close();
 
@@ -589,7 +632,99 @@ export class AssistantView extends LitElement {
         if (result?.success === false) this.sendError = result.error || 'Message cancellation failed. Try again.';
     }
 
+    async attachArea() {
+        if (this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
+        const selection = new AbortController();
+        this._previewSelection = selection;
+        this.regionSelecting = true;
+        this.analysisError = this.sendError = '';
+        try {
+            const preview = await contextHalo.previewRegion(this.providerMode, selection.signal);
+            if (!preview) return;
+            if (selection.signal.aborted || !this.isConnected || preview.provider !== this.providerMode) return preview.discard();
+            this.preview = preview;
+            preview.signal.addEventListener('abort', () => {
+                if (this.preview !== preview) return;
+                this.closePreview();
+                this.analysisError = 'The preview expired or capture changed. Attach a new area.';
+            }, { once: true });
+            await this.updateComplete;
+            if (this.preview !== preview || preview.signal.aborted) return;
+            const dialog = this.shadowRoot.querySelector('.preview-dialog');
+            dialog.showModal();
+            this._resetMasks = installMaskEditor(preview.canvas, dialog.querySelector('.mask-guide'), preview.signal);
+            dialog.querySelector('textarea').focus();
+        } catch (error) {
+            this.closePreview();
+            if (!selection.signal.aborted) this.analysisError = error.message || 'Could not attach this area.';
+        } finally {
+            this._previewSelection = null;
+            this.regionSelecting = false;
+        }
+    }
+
+    closePreview() {
+        const preview = this.preview;
+        if (!preview) return;
+        this.preview = null;
+        this._resetMasks = null;
+        this.shadowRoot.querySelector('.preview-dialog')?.close();
+        preview.discard();
+    }
+
+    async submitPreview() {
+        const preview = this.preview;
+        const question = this.draft.trim();
+        if (!preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
+        if (preview.provider !== this.providerMode || preview.signal.aborted) {
+            this.closePreview();
+            this.analysisError = 'The destination or capture changed. Attach a new area.';
+            return;
+        }
+        this.preview = null;
+        this._resetMasks = null;
+        this.shadowRoot.querySelector('.preview-dialog')?.close();
+        try {
+            const result = await this.handleScreenAnswer({ preview, question });
+            if (result?.success && this.draft.trim() === question && this.isConnected) {
+                this.draft = '';
+                this._publishDraft();
+            }
+        } finally { preview.discard(); }
+    }
+
+    renderPreview() {
+        if (!this.preview) return null;
+        const { canvas, provider } = this.preview;
+        const destination = { byok: 'Gemini', groq: 'Groq', mistral: 'Mistral', local: 'Local AI' }[provider];
+        return html`<dialog class="preview-dialog" aria-labelledby="preview-title" @cancel=${this.closePreview}>
+            <header>
+                <h2 id="preview-title">Ask about this area</h2>
+                <span>${canvas.width} × ${canvas.height} px · Expires in 2 min</span>
+            </header>
+            <div class="crop-pane">
+                <div class="crop-stage">${canvas}<span class="mask-guide" hidden></span></div>
+                <div class="preview-actions">
+                    <p>Drag to mask, or use arrows and Space.</p>
+                    <button class="copy-btn" type="button" @click=${() => this._resetMasks?.()}>Reset masks</button>
+                </div>
+            </div>
+            <div class="question-pane">
+                <label for="area-question">Question for ${destination}</label>
+                <textarea id="area-question" rows="3" maxlength="32000" placeholder="What should I check here?"
+                    .value=${this.draft} @input=${event => { this.draft = event.target.value; this._publishDraft(); }}></textarea>
+                <p>Only this crop and question go to ${destination}. History saves the question and answer without the image.</p>
+                <div class="preview-actions">
+                    <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
+                    <button type="button" class="preview-submit" @click=${this.submitPreview}
+                        ?disabled=${!this.draft.trim() || this.sending || this.retryBlocked}>Send to ${destination}</button>
+                </div>
+            </div>
+        </dialog>`;
+    }
+
     async handleScreenAnswer(options = {}) {
+        if (this.preview || this._previewSelection) return { success: false, cancelled: true };
         if (this.isAnalyzing || this.retryBlocked) return { success: false, error: 'Screen analysis is already running' };
         const controller = new AbortController();
         this._analysisController = controller;
@@ -598,6 +733,7 @@ export class AssistantView extends LitElement {
         try {
             if (!this.onAnalyzeScreen && typeof contextHalo.captureManualScreenshot !== 'function') throw new Error('Screen capture is not ready.');
             const captureOptions = { signal: controller.signal, region: options.region };
+            if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question });
             const result = this.onAnalyzeScreen ? await this.onAnalyzeScreen(captureOptions) : await contextHalo.captureManualScreenshot(null, captureOptions);
             if (result?.cancelled) {
                 this.analysisError = 'Screen analysis cancelled. Your draft is unchanged.';
@@ -759,6 +895,7 @@ export class AssistantView extends LitElement {
 
         return html`
             ${this.renderSecondary()}
+            ${this.renderPreview()}
             <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}><div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources></div>
             <div class="response-toolbar">
             ${hasMultipleResponses ? html`
@@ -776,9 +913,12 @@ export class AssistantView extends LitElement {
                     </button>
                 </div>
             ` : ''}
+                <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
+                    ?disabled=${this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
+                    @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Attach area'}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Analyze the selected screen (${this.shortcut || 'Ctrl+Enter'})`}>Analyze Screen</button>`}
+                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Analyze Screen</button>`}
                 <button class="copy-btn" @click=${this.copyResponse} ?disabled=${!this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 

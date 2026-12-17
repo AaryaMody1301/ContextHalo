@@ -43,7 +43,17 @@ function createWindowModeController(mainWindow, screen, options = {}) {
     // Taskbar visibility belongs to window.js recovery, independently of layout.
     const contentProtectionEnabled = options.contentProtection !== false;
     const protectContent = () => {
-        if (contentProtectionEnabled) mainWindow.setContentProtection(true);
+        if (!contentProtectionEnabled) return true;
+        if (mainWindow.isDestroyed()) return false;
+        try {
+            mainWindow.setContentProtection(true);
+            if (!options.verifyProtection || mainWindow.isContentProtected() === true) return true;
+        } catch {
+            // If the OS rejects protection, keep the renderer out of sight.
+        }
+        mainWindow.hide();
+        options.onProtectionFailure?.();
+        return false;
     };
     let hudActive = false;
     let normalBounds = validBounds(options.bounds?.normal) ? options.bounds.normal : mainWindow.getBounds();
@@ -59,7 +69,7 @@ function createWindowModeController(mainWindow, screen, options = {}) {
     };
     const reassertHudMode = () => {
         if (!hudActive || mainWindow.isDestroyed()) return;
-        protectContent();
+        if (!protectContent()) return;
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
         try { mainWindow.moveTop(); } catch {}
     };
@@ -85,7 +95,7 @@ function createWindowModeController(mainWindow, screen, options = {}) {
         if (wasHud) hudBounds = mainWindow.getBounds();
         hudActive = false;
         mainWindow.setIgnoreMouseEvents(false);
-        protectContent();
+        if (!protectContent()) return;
         mainWindow.setAlwaysOnTop(false);
         if (wasHud) applyBounds(normalExpanded ? getDisplayForBounds(screen, normalBounds).workArea : normalBounds, NORMAL_MINIMUM_SIZE);
         rememberBounds();
@@ -153,11 +163,11 @@ function createWindowModeController(mainWindow, screen, options = {}) {
     if (normalExpanded || validBounds(options.bounds?.normal)) {
         applyBounds(normalExpanded ? getDisplayForBounds(screen, normalBounds).workArea : normalBounds, NORMAL_MINIMUM_SIZE);
     }
-    protectContent();
+    if (!options.verifyProtection) protectContent();
     // Do not call setBackgroundMaterial, including 'none': on Windows 11
     // Electron resets DWM margins/translucency independently of transparent:true.
     // This window never enables a system backdrop in the first place.
-    return { rememberBounds, enterHudMode, enterNormalMode, repositionHud, reassertHudMode, moveBy,
+    return { protectContent, rememberBounds, enterHudMode, enterNormalMode, repositionHud, reassertHudMode, moveBy,
         resize, cancelResize, toggleExpanded, isHudActive: () => hudActive };
 }
 module.exports = { NORMAL_MINIMUM_SIZE, HUD_MINIMUM_SIZE, HUD_MAXIMUM_SIZE, clampBoundsToWorkArea, getHudBounds, resizeBounds, createWindowModeController };

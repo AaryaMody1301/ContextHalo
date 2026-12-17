@@ -110,6 +110,54 @@ async function rendererBehaviorSmoke() {
             await app.retryRequest(); await settle(assistant);
             verify(!app.requestError && !assistant.analysisError, 'Successful screen Retry removes its obsolete banner and action');
         } finally { api.captureManualScreenshot = originalCapture; }
+        const originalPreview = api.previewRegion;
+        try {
+            const frames = [], submissions = [];
+            api.previewRegion = async provider => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 320; canvas.height = 160;
+                const context = canvas.getContext('2d');
+                context.fillStyle = '#ffffff'; context.fillRect(0, 0, 320, 160);
+                context.fillStyle = '#162638'; context.font = '16px sans-serif';
+                context.fillText('Order #214     Total   $108', 20, 38);
+                context.fillText('Order #214     Total   $108', 20, 68);
+                const lifetime = new AbortController();
+                frames.push(canvas);
+                return { provider, canvas, signal: lifetime.signal, discard() { lifetime.abort(); canvas.width = 0; } };
+            };
+            api.captureManualScreenshot = async (_quality, options) => {
+                submissions.push(options);
+                return submissions.length === 1 ? { success: false, error: 'Controlled limit' } : { success: true, text: 'Done' };
+            };
+            await setDraft('Why is the total duplicated?');
+            root.querySelector('.attach-area').click();
+            await waitUntil(() => root.querySelector('.preview-dialog')?.open && !assistant.regionSelecting);
+            const dialog = root.querySelector('.preview-dialog');
+            verify(dialog.querySelector('textarea').value === input.value && frames.length === 1, 'Attach area previews one frame and the existing question');
+            const canvas = frames[0];
+            const sample = () => canvas.getContext('2d').getImageData(161, 81, 1, 1).data[0];
+            canvas.focus();
+            for (const key of [' ', 'ArrowRight', 'ArrowDown', ' ']) canvas.dispatchEvent(new KeyboardEvent('keydown', { key }));
+            verify(sample() === 0, 'Keyboard mask changes the outgoing canvas pixels');
+            dialog.querySelector('.preview-actions button').click();
+            verify(sample() === 255, 'Reset masks restores the original crop');
+            api.handleShortcut('ctrl+enter');
+            verify(!submissions.length, 'Instant capture shortcut is blocked during preview');
+            dialog.querySelector('.question-pane .copy-btn').click();
+            await settle(assistant);
+            verify(!frames[0].width && !submissions.length && input.value.length, 'Cancel clears pixels locally and keeps the question');
+            await assistant.attachArea();
+            const question = root.querySelector('#area-question');
+            question.value = 'Does order 214 appear twice?';
+            question.dispatchEvent(new Event('input', { bubbles: true }));
+            await assistant.submitPreview();
+            await settle(assistant);
+            verify(input.value === question.value && !frames[1].width && submissions[0].question === question.value, 'Failed crop requests keep the revised draft and release the frame');
+            await app.retryRequest(); await settle(assistant);
+            verify(submissions.length === 1 && frames.length === 3 && assistant.preview?.canvas === frames[2], 'Retry requires another reviewed crop before sending');
+            await assistant.submitPreview(); await settle(assistant);
+            verify(!input.value && !app.requestError && !frames[2].width, 'Successful crop question clears the draft and error');
+        } finally { api.previewRegion = originalPreview; api.captureManualScreenshot = originalCapture; }
         app.addNewResponse('Typed start',{requestId:'text-smoke',kind:'text'});
         app.addNewResponse('Screen start',{requestId:'screen-smoke',kind:'screen'});
         app.updateCurrentResponse('Typed final',{requestId:'text-smoke'});

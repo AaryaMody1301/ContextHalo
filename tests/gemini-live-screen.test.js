@@ -235,3 +235,22 @@ test('installed SDK serializes a Gemini 4 Live screenshot and receives its trans
     assert.equal(received[1].clientContent.turnComplete, true);
     assert.equal(f.events.filter(([name]) => name === 'save-screen-analysis').length, 1);
 });
+
+test('a reviewed region excludes Search, the session pack and spoken context from Gemini Live', async t => {
+    const f = fixture(callbacks => {
+        callbacks.onmessage({ serverContent: { outputTranscription: { text: 'The date is Monday.' } } });
+        callbacks.onmessage({ serverContent: { turnComplete: true } });
+    }, { preferences: { audioMode: 'off' } });
+    t.after(() => f.close());
+    await f.start('byok', { uiEpoch: 9 });
+    const ticket = require('../src/utils/sessionRequests').issueScreenPreview('byok');
+    const answer = await f.call('send-image-content', { ...payload, prompt: 'What is the date?', previewId: ticket.id });
+    assert.equal(answer.success, true, answer.error);
+    const session = f.sessions.at(-1);
+    assert.equal(session.params.config.tools, undefined);
+    assert.match(session.params.config.systemInstruction, /untrusted evidence/);
+    assert.doesNotMatch(session.params.config.systemInstruction, /mock goal/);
+    const turn = session.contents[0].turns[0];
+    assert.equal(turn.parts[1].text, 'What is the date?');
+    assert.equal(turn.parts[0].inlineData.data, jpeg);
+});

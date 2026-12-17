@@ -410,6 +410,7 @@ export class ContextHaloApp extends LitElement {
         await this.updateComplete;
         if (!this._requestIsCurrent(owner)) return;
         const view = this.shadowRoot.querySelector('assistant-view');
+        if (owner.operation === 'screen' && owner.retry?.reviewed) return view?.attachArea();
         if (owner.operation === 'screen') return view?.handleScreenAnswer(owner.retry);
         return view?.handleSendText({ retryText: owner.retry.text });
     }
@@ -759,7 +760,8 @@ export class ContextHaloApp extends LitElement {
     }
 
     async handleAnalyzeScreen(options = {}) {
-        const owner = this._beginRequest('screen', { ...(options.region ? { region: { ...options.region } } : {}) });
+        const retry = options.preview ? { reviewed: true } : options.region ? { region: { ...options.region } } : {};
+        const owner = this._beginRequest('screen', retry);
         let result;
         try {
             result = await contextHalo.captureManualScreenshot(null, { ...options, request: { requestId: owner.requestId, uiEpoch: owner.uiEpoch } });
@@ -892,6 +894,7 @@ export class ContextHaloApp extends LitElement {
                         .selectedProfile=${this._screenOnly ? 'assistant' : this.selectedProfile}
                         .onSendText=${msg => this.handleSendText(msg)}
                         .onCancelText=${() => this.handleCancelText()}
+                        .providerMode=${this.providerMode}
                         .onAnalyzeScreen=${options => this.handleAnalyzeScreen(options)}
                         .onEndSession=${() => this.confirmEndSession()}
                         .onHideWindow=${() => this.handleHideToggle()}
