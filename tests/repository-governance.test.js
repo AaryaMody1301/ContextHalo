@@ -176,12 +176,16 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
     const expression = workflowCondition(workflow, 'attest-release');
     const allowed = ({ event = 'push', repository = 'AaryaMody1301/ContextHalo', ref = 'refs/heads/main',
-        source = 'success', build = 'success', capture = 'success', artifact = '88', publish = false, cancelled = false } = {}) => {
+        source = 'success', build = 'success', capture = 'success', artifact = '88', version = '0.9.0', publish = false, cancelled = false } = {}) => {
         return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish },
-            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact } }, 'capture-exclusion': { result: capture } },
+            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact, version } }, 'capture-exclusion': { result: capture } },
             cancelled: () => cancelled });
     };
-    assert.equal(allowed(), true, 'a successful main push publishes its own tested artifact');
+    assert.equal(allowed(), true, 'a successful maintenance push publishes its own tested artifact');
+    assert.ok(workflowJob(workflow, 'build').includes('version: ${{ steps.release_metadata.outputs.version }}'));
+    assert.equal(allowed({ version: '' }), false);
+    assert.equal(allowed({ version: '1.0.0' }), false, 'a 1.0.0 main build awaits physical qualification');
+    assert.equal(allowed({ version: '1.0.0', event: 'workflow_dispatch', publish: true, build: 'skipped', artifact: '' }), true);
     for (const options of [{ event: 'pull_request' }, { repository: 'contributor/fork' }, { ref: 'refs/heads/feature' },
         { source: 'failure' }, { capture: 'failure' }, { capture: 'skipped' }, { capture: 'cancelled' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },
         { artifact: '' }, { cancelled: true }, { event: 'workflow_dispatch', build: 'skipped' }]) {

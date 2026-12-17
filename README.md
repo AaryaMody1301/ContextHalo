@@ -85,7 +85,9 @@ ContextHalo currently ships as a portable Windows executable. Packaged releases 
 
 The portable app does not silently download, replace, or execute an update. Replace the executable manually after verifying the release/checksum. Release builds embed the exact portable SemVer (for example, `0.8.0-portable.372` for tag `v0.8.0-portable.372`) and the source commit used to build them. A future installer-based auto-update channel requires a signed Windows distribution identity and separate validation before it can replace this portable/manual path.
 
-The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. Successful pushes to `main` automatically attest and publish that build’s artifact, then verify the Git tag and downloaded bytes. The manual workflow can also publish an existing successful main build by enabling **publish** and entering its **candidate_run_id**. See the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) and [v0.9 release notes and verification steps](docs/PHASE_10_V0_9_RELEASE_NOTES.md).
+The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0.0 requires manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
+
+To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Other versions retain automatic publication on successful main builds. See the [1.0 release notes](docs/RELEASE_1_0.md).
 
 Release artifacts receive GitHub artifact provenance attestations. With the GitHub CLI installed, a downloaded executable can be checked against this repository with:
 
@@ -93,7 +95,7 @@ Release artifacts receive GitHub artifact provenance attestations. With the GitH
 gh attestation verify ContextHalo-Windows-x64.exe --repo AaryaMody1301/ContextHalo
 ```
 
-The repository's Phase 8 governance policy additionally requires pull requests, both the source/provenance check and Windows build check, resolved review threads, no force-pushes/deletions on `main`, and immutable releases. Signed-commit enforcement is intentionally deferred until the PR head-commit path itself produces verified signatures, so the rule cannot deadlock normal merges. The machine-readable target policy is in [`docs/PHASE_8_REPOSITORY_GOVERNANCE.json`](docs/PHASE_8_REPOSITORY_GOVERNANCE.json).
+The repository's Phase 8 governance policy additionally requires pull requests, the source, Windows build and protected capture checks, resolved review threads, no force-pushes/deletions on `main`, and immutable releases. Signed-commit enforcement is intentionally deferred until the PR head-commit path itself produces verified signatures, so the rule cannot deadlock normal merges. The machine-readable target policy is in [`docs/PHASE_8_REPOSITORY_GOVERNANCE.json`](docs/PHASE_8_REPOSITORY_GOVERNANCE.json).
 
 ## Validation
 
