@@ -161,3 +161,19 @@ test('an explicitly attached source requires live consent and an unchanged saved
     assert.equal(saved.sources[0].text, undefined);
     assert.equal(result.request.sources[0].version, source.version);
 });
+
+test('a second window cannot receive a reply or session history while selecting a region', async t => {
+    const leaked = [];
+    const selector = { isDestroyed: () => false, webContents: { id: 2, mainFrame: {},
+        getURL: () => 'file:///app/region-selector.html', send: channel => leaked.push(channel) } };
+    const f = geminiFixture({ extraWindows: [selector], model: 'gemini-4-hydrogen',
+        generate: () => ({ text: 'Private answer', candidates: [{ finishReason: 'STOP' }] }) });
+    t.after(() => f.close());
+    assert.equal((await f.start('byok', { screenOnly: true })).success, true);
+    assert.equal((await f.call('send-text-message', 'Private question')).success, true);
+    const wrongSender = { sender: selector.webContents, senderFrame: selector.webContents.mainFrame };
+    assert.equal((await f.handlers.get('close-session')(wrongSender)).error, 'Untrusted renderer');
+    assert.deepEqual(leaked, []);
+    assert.ok(f.events.some(([name]) => name === 'new-response'));
+    assert.ok(f.events.some(([name]) => name === 'save-conversation-turn'));
+});

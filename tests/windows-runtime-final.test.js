@@ -11,7 +11,7 @@ const {
     resetProviderSession,
     setFetchImplementationForTests,
 } = require('../src/utils/windowsProviderTransport');
-const { loadMain } = require('./helpers/native-boundary');
+const { loadMain, mainPageFixture } = require('./helpers/native-boundary');
 const { classifyProviderRequest } = require('../src/utils/providerRequestMain');
 const { mixPcm16 } = loadMain('src/utils/windowsRuntimeMain.js');
 const { normalizeEtag, parseModelReference, extractVulkanRuntime, VULKAN_LLAMA_RELEASE } = loadMain('src/utils/windowsLocalAiRuntime.js');
@@ -283,10 +283,10 @@ for (const provider of ['groq', 'local']) {
             const deliveries = [];
             const handlers = new Map();
             const frame = {};
-            const contents = { id: 1, mainFrame: frame, send() {} };
+            const { webContents: contents, ipc: mainIpc } = mainPageFixture({ id: 1, mainFrame: frame, send() {} });
             const ipcMain = { handle: (name, handler) => handlers.set(name, handler) };
             const runtime = loadMain('src/utils/windowsRuntimeMain.js', {
-                electron: { ipcMain, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: contents }] } },
+                electron: { ipcMain }, './mainWindowIpc': mainIpc,
                 '../storage': { getPreferences: () => ({ audioMode: 'both' }) },
                 './windowsProviderTransport': { resetProviderSession() {}, abortProviderSession() {} },
             }, { process: { platform: 'win32' }, Date: class extends Date { static now() { return now; } } });
@@ -297,6 +297,10 @@ for (const provider of ['groq', 'local']) {
             runtime.prepareWindowsProvider(provider, 7);
             const event = { sender: contents, senderFrame: frame };
             const pcm = Buffer.from([1, 0, 2, 0]).toString('base64');
+            for (const bad of [{ data: '!!!!' }, { data: 'AA==' }, { mimeType: 'audio/pcm;rate=1' }]) {
+                const result = await handlers.get(channel)(event, { data: pcm, mimeType: 'audio/pcm;rate=24000', uiEpoch: 7, ...bad });
+                assert.equal(result.success, false, 'reject malformed PCM before it enters the mixer');
+            }
             for (let i = 0; i < 40; i++) {
                 await handlers.get(channel)(event, { data: pcm, mimeType: 'audio/pcm;rate=24000', capturedAtMs: now, uiEpoch: 7 });
                 now += 100;
@@ -306,7 +310,7 @@ for (const provider of ['groq', 'local']) {
             assert.ok(deliveries.every(item => item.data === pcm));
             const count = deliveries.length;
             runtime.resetAudioMixer();
-            await handlers.get(channel)(event, { data: pcm, capturedAtMs: now - 1000, uiEpoch: 7 });
+            await handlers.get(channel)(event, { data: pcm, mimeType: 'audio/pcm;rate=24000', capturedAtMs: now - 1000, uiEpoch: 7 });
             await handlers.get(channel)(event, { data: pcm, capturedAtMs: now, uiEpoch: 6 });
             assert.equal(deliveries.length, count, 'stale source and session frames remain rejected');
         });

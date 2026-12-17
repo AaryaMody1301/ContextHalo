@@ -91,6 +91,15 @@ function calculateRms(pcm16Buffer) {
     return Math.sqrt(sumSquares / samples);
 }
 
+function resetLocalAudio() {
+    isSpeaking = false;
+    speechBuffers = [];
+    speechBytes = 0;
+    silenceFrameCount = 0;
+    speechFrameCount = 0;
+    resampleRemainder = Buffer.alloc(0);
+}
+
 function processVad(pcm16kBuffer) {
     const rms = calculateRms(pcm16kBuffer);
     const isVoice = rms > vadConfig.energyThreshold;
@@ -517,12 +526,7 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
         }
         controller.signal.throwIfAborted();
 
-        isSpeaking = false;
-        speechBuffers = [];
-        speechBytes = 0;
-        silenceFrameCount = 0;
-        speechFrameCount = 0;
-        resampleRemainder = Buffer.alloc(0);
+        resetLocalAudio();
         localConversationHistory = [];
 
         localRuntime = { runner: vulkan ? 'vulkan' : 'cpu', offline, fallback,
@@ -611,12 +615,7 @@ function closeLocalSession() {
     llamaApiKey = null;
     whisperBaseUrl = null;
     llamaModel = null;
-    isSpeaking = false;
-    speechBuffers = [];
-    speechBytes = 0;
-    silenceFrameCount = 0;
-    speechFrameCount = 0;
-    resampleRemainder = Buffer.alloc(0);
+    resetLocalAudio();
     localConversationHistory = [];
     currentSystemPrompt = null;
     currentLanguage = 'en';
@@ -709,6 +708,7 @@ module.exports = {
     getLocalInitializationFailure: () => initializationFailure,
     cancelLocalInitialization,
     processLocalAudio,
+    resetLocalAudio,
     waitForLocalShutdown,
     closeLocalSession,
     isLocalSessionActive,

@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const { createRequire } = require('node:module');
-const { loadMain } = require('./native-boundary');
+const { loadMain, mainPageFixture } = require('./native-boundary');
 
 // Execute the real owning module. Only platform/account boundaries are mocked;
 // request epochs, history, configuration, retry policy and IPC handlers are real.
@@ -20,8 +20,8 @@ function geminiFixture(options = {}) {
     const diagnostics = [];
     const preparations = [];
     const frame = {};
-    const webContents = { id: 1, mainFrame: frame, getURL: () => 'file:///app/src/index.html', send: (...args) => events.push(args) };
-    const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents }] },
+    const { ipc: mainIpc, webContents } = mainPageFixture({ id: 1, mainFrame: frame, send: (...args) => events.push(args) });
+    const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [...(options.extraWindows || []), { isDestroyed: () => false, webContents }] },
         ipcMain: { handle: (key, fn) => handlers.set(key, fn) } };
     const preferences = { googleSearchEnabled: options.search === true, responseMode: 'balanced', ...options.preferences };
     const config = { geminiLiveModel: 'gemini-3.8-live', groqModel: 'test-chat', ...options.config };
@@ -60,7 +60,7 @@ function geminiFixture(options = {}) {
     let api;
     const local = {
         initializeLocalSession: async () => { api.initializeNewSession('interview', ''); return true; },
-        cancelLocalInitialization: async () => true, closeLocalSession() {}, processLocalAudio() {},
+        cancelLocalInitialization: async () => true, closeLocalSession() {}, resetLocalAudio() {}, processLocalAudio() {},
         sendLocalText: async () => ({ success: true, text: 'Local answer' }),
         sendLocalImage: async () => ({ success: true, text: 'Local screen answer' }),
         ...options.local,
@@ -84,6 +84,7 @@ function geminiFixture(options = {}) {
         fetch: options.fetch || (async () => new Response('data:{"choices":[{"delta":{"content":"Groq answer"},"finish_reason":"stop"}]}\n\n')),
         require: name => {
             if (name === 'electron') return electron;
+            if (name === './mainWindowIpc') return mainIpc;
             if (name === '@google/genai') return options.sdk || { GoogleGenAI: AI, Modality: { AUDIO: 'AUDIO' } };
             if (name === '../storage') return storage;
             if (name === './knowledgeStore' && options.knowledgeStore) return options.knowledgeStore;
@@ -130,7 +131,7 @@ function geminiFixture(options = {}) {
     const { createProviderFetch } = loadMain('src/utils/providerRequestMain.js', requestMocks);
     scope.fetch = createProviderFetch(scope.fetch, () => api?.getActiveSessionId());
     const audioRuntime = options.audio ? loadMain('src/utils/runtimeHardeningMain.js', {
-        electron, '../storage': storage, './sessionRequests': actual('./sessionRequests'),
+        electron, '../storage': storage, './sessionRequests': actual('./sessionRequests'), './mainWindowIpc': mainIpc,
     }, { fetch: (...args) => scope.fetch(...args) }) : null;
     if (audioRuntime) audioRuntime.installIpcHandlerHardening();
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), scope, { filename });

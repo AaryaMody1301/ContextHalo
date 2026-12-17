@@ -241,3 +241,28 @@ test('Groq binds a cooldown to the model actually uploaded rather than startup c
     await audio(f, 1, true); await audio(f, 1.7, false); await settle();
     assert.equal(uploads.length, 2, 'the unused startup model must not inherit the uploaded model cooldown');
 });
+
+test('voice answers keep the cited source, active UI session and model quota together', async t => {
+    const { fixture: f, chats } = voiceFixture({
+        preferences: { cloudKnowledgeEnabled: true },
+        knowledgeDocuments: [{ id: 'a'.repeat(24), title: 'Arithmetic', chunks: [{ id: 'chunk-1', text: 'Six plus six equals twelve.' }] }],
+        chat: () => {
+            const response = answer('Twelve [S1]');
+            response.headers.set('x-ratelimit-remaining-requests', '9');
+            return response;
+        },
+    });
+    t.after(() => f.close());
+    assert.equal((await f.start('groq', { uiEpoch: 51 })).success, true);
+    await audio(f, 1, true);
+    await audio(f, 2, false);
+    await settle();
+    assert.match(JSON.stringify(chats), /Six plus six equals twelve/);
+    const answerEvent = f.events.find(([channel]) => channel === 'new-response');
+    const saved = f.api.getCurrentSessionData().history[0];
+    assert.equal(answerEvent[2].sources?.[0]?.title, 'Arithmetic');
+    assert.equal(answerEvent[2].uiEpoch, 51);
+    assert.equal(f.events.find(([name]) => name === 'groq-rate-limit')[2].uiEpoch, 51);
+    assert.equal(saved.sources[0].version, answerEvent[2].sources[0].version);
+    assert.equal(saved.sources[0].text, undefined);
+});

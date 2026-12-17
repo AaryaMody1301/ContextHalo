@@ -92,7 +92,8 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
     const reserve = createGroqBudget();
     return async (input, init = {}) => {
         const { kind, body } = inspectProviderRequest(input, init);
-        const preferences = kind?.startsWith('groq-') || body ? storage.getPreferences() || {} : {};
+        const groq = kind?.startsWith('groq-') === true;
+        const preferences = groq || body ? storage.getPreferences(groq) || {} : {};
         let requestInit = composeChatRequest(kind, init, body, preferences);
         if (kind?.startsWith('local-') && init.contextHaloContextTokens && body?.messages) {
             const contextTokens = init.contextHaloContextTokens || 8192;
@@ -111,7 +112,7 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
             requestInit = { ...requestInit, body: JSON.stringify(fitted) };
         }
         const transcription = kind === 'groq-transcription' ? 'groq' : kind === 'local-whisper' ? 'local' : null;
-        const guarded = kind?.startsWith('groq-') && preferences.usageGuard === true;
+        const guarded = groq && preferences.usageGuard === true;
         if (guarded) {
             const model = transcription ? init.body?.get?.('model') : body?.model;
             const decision = reserve(kind, model, init.contextHaloAudioSeconds);

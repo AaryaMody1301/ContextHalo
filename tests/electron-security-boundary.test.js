@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadMain } = require('./helpers/native-boundary');
+const { loadMain, mainPageFixture } = require('./helpers/native-boundary');
 const { normalizeExternalUrl } = require('../src/utils/electronSecurity');
 
 function read(relativePath) {
@@ -11,16 +11,13 @@ function read(relativePath) {
 }
 
 test('main-window IPC and permissions reject child frames and unrelated documents', () => {
-    const windowModule = loadMain('src/utils/window.js', {
-        electron: {},
-        '../storage': {},
-        './windowModeController': {},
-    });
-    const { isTrustedEvent, isTrustedMainFramePermission, MAIN_PAGE_URL } = windowModule._test;
-
     const mainFrame = {};
-    const webContents = { id: 7, mainFrame, getURL: () => MAIN_PAGE_URL };
-    const mainWindow = { isDestroyed: () => false, webContents };
+    const { ipc, webContents, window: mainWindow } = mainPageFixture({ id: 7, mainFrame });
+    const windowModule = loadMain('src/utils/window.js', {
+        electron: {}, '../storage': {}, './windowModeController': {}, './mainWindowIpc': ipc,
+    });
+    const { isTrustedEvent, isTrustedMainFramePermission } = windowModule._test;
+    const MAIN_PAGE_URL = webContents.getURL();
 
     assert.equal(isTrustedEvent({ sender: webContents, senderFrame: mainFrame }, mainWindow), true);
     assert.equal(isTrustedEvent({ sender: webContents, senderFrame: {} }, mainWindow), false);
@@ -35,6 +32,25 @@ test('main-window IPC and permissions reject child frames and unrelated document
         { ...details, requestingUrl: 'https://example.invalid/' }, 'null'), false);
     assert.equal(isTrustedMainFramePermission(webContents, mainWindow, 'media', details, 'https://example.invalid'), false);
     assert.equal(isTrustedMainFramePermission(null, mainWindow, 'media', details, 'null'), false);
+});
+
+test('only the pinned portable document can issue session commands, even if another window loads the same page', () => {
+    const { ipc, window, webContents } = mainPageFixture({ id: 3, mainFrame: {} });
+    const event = { sender: webContents, senderFrame: webContents.mainFrame };
+    assert.equal(ipc.trustedSessionSender(event), true);
+    assert.equal(ipc.trustedSessionSender({ ...event, sender: { ...webContents } }), false);
+    assert.equal(ipc.trustedSessionSender({ ...event, senderFrame: {} }), false);
+    const initial = webContents.getURL;
+    webContents.getURL = () => 'file:///other/src/index.html';
+    webContents.emit('did-navigate', {}, webContents.getURL());
+    assert.equal(ipc.mainRenderer(), null);
+    assert.equal(ipc.trustedSessionSender(event), false);
+    webContents.getURL = initial;
+    window.emit('closed');
+    assert.equal(ipc.mainRenderer(), null);
+    for (const url of ['file:///C:/app/src/region-selector.html', 'https://example.invalid/src/index.html']) {
+        assert.equal(mainPageFixture({}, url).ipc.mainRenderer(), null);
+    }
 });
 
 test('region selector and display capture accept only their expected main frame', () => {

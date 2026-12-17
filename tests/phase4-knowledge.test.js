@@ -790,3 +790,20 @@ test('Markdown export limits fields and redacts credentials, links to images and
     assert.equal(redactReview(selected), selected);
     assert.doesNotMatch(redactReview('Bearer ABCDEFGHIJK\ndata:image/jpeg;base64,abcdef'), /ABC|data:/);
 });
+
+test('export masks quoted settings, URL credentials, auth headers and image references while retaining comparisons', async () => {
+    const { redactReview } = await import('../src/utils/reviewExportRenderer.js');
+    const text = [
+        '{"api_key":"fixture-private"}', "client_secret='hidden-field'", 'Basic dXNlcjpwYXNz',
+        'postgres://user:internal-password@db/production', '![badge][asset]', '[asset]: https://private.invalid/image.png',
+        'Basic requirements', 'Latency < 200 ms and availability > 99%', 'Count <= 100', '<img src="sensitive">',
+        'Follow up with name+testing@company.test after lunch.',
+    ].join('\n');
+    const result = redactReview(text);
+    assert.doesNotMatch(result, /fixture-private|hidden-field|dXNl|internal-password|private.invalid|sensitive|company.test|!\[badge/);
+    assert.match(result, /Latency < 200 ms and availability > 99%/);
+    assert.match(result, /Count <= 100/);
+    assert.match(result, /Basic requirements/);
+    assert.match(result, /after lunch/);
+    assert.equal(redactReview(result), result);
+});

@@ -399,6 +399,9 @@ test('a fully stalled input gets one automatic repair and a fresh frame clears t
     f.scope.checkAudioChannels(3, Date.now() + 7000);
     assert.equal(f.api.getCaptureState().audioReady, false);
     assert.match(f.api.getCaptureState().stallWarning, /No frames/);
+    assert.equal(f.calls.filter(([name]) => name === 'audio-stream-end').length, 2);
+    f.scope.checkAudioChannels(3, Date.now() + 9000);
+    assert.equal(f.calls.filter(([name]) => name === 'audio-stream-end').length, 2, 'each stall closes one stream only');
     f.workletNodes.at(-1).port.onmessage({ data: { pcm: new ArrayBuffer(48), peak: 0, sequence: 1 } });
     f.scope.checkAudioChannels(3);
     assert.equal(f.api.getCaptureState().audioReady, true);
