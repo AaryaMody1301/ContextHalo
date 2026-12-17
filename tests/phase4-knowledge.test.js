@@ -748,3 +748,45 @@ test('screen-only review and practice use saved answers without prompts, images 
     assert.doesNotMatch(JSON.stringify(review), /temporary|private instructions|raw data/);
     assert.equal(buildSessionReview({ screenAnalysisHistory: null }).screenAnswerCount, 0);
 });
+
+test('source receipts resolve the original lines only, and reject edited or disabled copies', async t => {
+    const { knowledge, storage, documentFile } = knowledgeFixture(t);
+    const doc = knowledge.addText('Release', 'Juno deployment window.\nDeploy after the signed tag passes checks.');
+    const requests = require('../src/utils/sessionRequests');
+    const rag = loadMain('src/utils/knowledgeRagMain.js', { './sessionRequests': requests, './knowledgeStore': knowledge, '../storage': storage });
+    requests.resetSessionRequests();
+    t.after(requests.closeSessionRequests);
+    await requests.runSessionRequest('text', async () => {
+        const prefs = { sessionPack: { goal: 'Juno deployment' } };
+        assert.equal(rag.retrieveContext('Does it still apply?', { scope: 'local' }, {}), '');
+        assert.match(rag.retrieveContext('Does it still apply?', { scope: 'local' }, prefs), /\[S1\]/);
+        const [ref] = requests.getRequestMetadata().sources;
+        assert.equal(ref.documentId, doc.id);
+        assert.equal(Object.hasOwn(ref, 'text'), false);
+        const resolve = () => knowledge.getKnowledgeExcerpt(doc.id, ref.chunkId, ref.version);
+        assert.equal(resolve().endLine, 2);
+        assert.throws(() => knowledge.getKnowledgeExcerpt(doc.id, ref.chunkId, '0'.repeat(64)), /changed/);
+        knowledge.setDocumentEnabled(doc.id, false);
+        assert.throws(resolve, /unavailable/);
+        knowledge.setDocumentEnabled(doc.id, true);
+        const stored = knowledge.loadDocument(doc.id);
+        fs.writeFileSync(documentFile(doc.id), JSON.stringify({ ...stored, title: 'Edited' }));
+        assert.throws(resolve, /changed/);
+        knowledge.deleteDocument(doc.id);
+        assert.throws(resolve, /unavailable/);
+    });
+    await requests.runSessionRequest('text', async () => assert.equal(requests.getRequestMetadata().sources, undefined));
+});
+
+test('Markdown export limits fields and redacts credentials, links to images and private addresses', async () => {
+    const { reviewMarkdown, redactReview } = await import('../src/utils/reviewExportRenderer.js');
+    const review = { goal: 'private goal', liveTranscript: ['private discussion'], actions: ['Ask owner@example.test to review [S1]'],
+        decisions: ['secret=example-value'], screenAnswers: ['Visible answer ![picture](https://private.example.test/)'],
+        sources: [{ title: 'private note' }], clipboardText: 'sensitive' };
+    assert.doesNotMatch(reviewMarkdown(review), /private|sensitive|example|Visible|\[S1\]/);
+    const selected = reviewMarkdown(review, true);
+    assert.match(selected, /Visible answer/);
+    assert.doesNotMatch(selected, /private|example|https|\[S1\]/);
+    assert.equal(redactReview(selected), selected);
+    assert.doesNotMatch(redactReview('Bearer ABCDEFGHIJK\ndata:image/jpeg;base64,abcdef'), /ABC|data:/);
+});

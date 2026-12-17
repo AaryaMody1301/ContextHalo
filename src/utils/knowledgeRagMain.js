@@ -1,5 +1,6 @@
 const storage = require('../storage');
-const { formatRetrievedContext, normalizeText, retrieveChunks, tokenize } = require('./knowledgeCore');
+const { recordKnowledgeSources } = require('./sessionRequests');
+const { formatRetrievedContext, normalizeText, retrieveChunks, sourceVersion, tokenize } = require('./knowledgeCore');
 const { getEnabledDocuments } = require('./knowledgeStore');
 
 const { getProviderSessionPack } = require('./sessionPackMain');
@@ -21,6 +22,13 @@ function lastUserQuery(messages) {
     return normalizeText(messageText(latest?.content), 12_000);
 }
 
+// Generic request words are useful in manual search but make weak evidence.
+// A multi-term question needs corroboration beyond one coincidental match.
+const REQUEST_WORDS = new Set('am can could did do does should must may might need needs has had have would tell give show explain summarize please find much many long happen happens gets going about again still only there before after go use using get according based source document notes'.split(' '));
+function evidenceTerms(text) {
+    return new Set(tokenize(text).filter(word => !REQUEST_WORDS.has(word)));
+}
+
 function retrieveContext(query, options = {}, preferences = storage.getPreferences()) {
     const scope = options.scope || 'cloud';
     if (scope !== 'local' && preferences?.cloudKnowledgeEnabled !== true) return '';
@@ -36,11 +44,35 @@ function retrieveContext(query, options = {}, preferences = storage.getPreferenc
     }
     const pack = getProviderSessionPack(scope, preferences);
     const seed = normalizeText([pack.goal, pack.notes, pack.clipboardText].filter(Boolean).join('\n'), 10_000);
-    const effectiveQuery = [question, seed].find(value => tokenize(value).length > 0);
+    // A pronoun-only follow-up has no entity. Avoid matching a stray
+    // 'apply' or 'still' against an unrelated document.
+    const vague = /^(?:do(?:es)?|did|can|could|will|would|should|is|are|was|were) (?:it|that|this|they|those|these) (?:still )?(?:apply|work|hold|valid|true|relevant|correct)[?.!]*$/i.test(question);
+    const prior = vague ? normalizeText(options.previousQuestion, 2500) : '';
+    const effectiveQuery = [vague ? prior : question, seed].find(value => tokenize(value).length > 0);
     if (!effectiveQuery) return '';
 
     const budget = { limit: options.limit || 5, maxChars: options.maxChars || 7200 };
-    return formatRetrievedContext(retrieveChunks(getEnabledDocuments(), effectiveQuery, budget), KNOWLEDGE_MARKER);
+    const terms = evidenceTerms(effectiveQuery);
+    if (!terms.size) return '';
+    // Keep distinctive identifiers and names even when the rest is a paraphrase.
+    const names = new Set(tokenize((effectiveQuery.match(/\b(?:[A-Z][\w-]+|[\w-]*\d[\w-]*)\b/g) || []).join(' ')));
+    const results = retrieveChunks(getEnabledDocuments(), effectiveQuery, budget).filter(item => {
+        const words = new Set(tokenize(item.text));
+        const title = new Set(tokenize(item.title));
+        let matches = 0;
+        for (const term of terms) {
+            if (title.has(term)) return true;
+            if (!words.has(term) && !(term.length >= 4 && words.has(term + 's'))) continue;
+            matches++;
+            if (terms.size === 1 || names.has(term) || term.length >= 7 || matches >= 2 || /[^\x00-\x7F]/.test(term)) return true;
+        }
+        return false;
+    });
+    const formatted = formatRetrievedContext(results, KNOWLEDGE_MARKER);
+    if (formatted) recordKnowledgeSources(results.map(({ documentId, chunkId, title, text }) => ({
+        documentId, chunkId, title, version: sourceVersion(documentId, chunkId, title, text),
+    })));
+    return formatted;
 }
 
 function appendContext(base, context) {
@@ -51,7 +83,10 @@ function appendContext(base, context) {
 
 function augmentMessages(messages, scope, preferences) {
     if (!Array.isArray(messages)) return messages;
-    const context = retrieveContext(lastUserQuery(messages), { scope }, preferences);
+    if (messages.some(message => message?.role === 'system' && typeof message.content === 'string' && message.content.includes(KNOWLEDGE_MARKER))) return messages;
+    const last = messages.findLastIndex(message => message?.role === 'user');
+    const previousQuestion = last > 0 ? lastUserQuery(messages.slice(0, last)) : '';
+    const context = retrieveContext(lastUserQuery(messages), { scope, previousQuestion }, preferences);
     if (!context) return messages;
 
     let updated = false;
@@ -93,7 +128,9 @@ function extractContentsText(contents) {
 }
 
 function augmentGenerateParams(params = {}) {
-    const context = retrieveContext(extractContentsText(params.contents), { limit: 4, maxChars: 6500 });
+    const turns = Array.isArray(params.contents) ? params.contents.filter(turn => turn?.role === 'user') : [];
+    const previousQuestion = turns.length > 1 ? extractContentsText([turns.at(-2)]) : '';
+    const context = retrieveContext(extractContentsText(params.contents), { limit: 4, maxChars: 6500, previousQuestion });
     if (!context) return params;
     return {
         ...params,

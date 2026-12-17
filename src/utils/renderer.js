@@ -30,6 +30,44 @@ let captureRecoveryPromise = null;
 let captureRecoveryToken = 0;
 let lastCaptureOptions = { screenshotIntervalSeconds: 5, imageQuality: 'medium' };
 let lastAudioQueueWarningAt = 0;
+let audioWatchdog;
+let audioStartedAt = 0;
+let attemptedStallRepair = false;
+const inputActivity = new Map();
+
+function inputDiagnostics(now = Date.now()) {
+    const describe = (active, channel) => {
+        if (!active) return 'Off';
+        const activity = inputActivity.get(channel);
+        if (now - (activity?.lastFrame ?? audioStartedAt) > 6000) return 'No frames';
+        if (!activity) return 'Waiting';
+        return now - activity.lastSound < 1500 ? 'Signal' : 'Quiet';
+    };
+    return {
+        microphone: describe(captureState.microphone, 'send-mic-audio-content'),
+        speakers: describe(captureState.system, 'send-audio-content'),
+    };
+}
+
+function checkAudioChannels(epoch, now = Date.now()) {
+    if (captureEpoch !== epoch || captureState.state !== 'ready') return;
+    const stalled = Object.entries(inputDiagnostics(now)).filter(([, status]) => status === 'No frames');
+    const active = Number(captureState.microphone) + Number(captureState.system);
+    if (!active) return;
+    if (!stalled.length) {
+        if (captureState.stallWarning) publishCaptureState({ stallWarning: '', audioReady: true });
+        return;
+    }
+    // Silence produces valid PCM frames. Never loop on a driver that stops
+    // producing frames or interrupt a working input in a mixed session.
+    if (!attemptedStallRepair && stalled.length === active) {
+        attemptedStallRepair = true;
+        scheduleCaptureRecovery('audio', epoch);
+    } else {
+        const warning = 'No frames from ' + stalled.map(([label]) => label).join(' and ') + '. Check your device and restart capture.';
+        if (warning !== captureState.stallWarning) publishCaptureState({ stallWarning: warning, audioReady: stalled.length < active });
+    }
+}
 let screenDiagnostic = null;
 const captureStreams = new Set();
 const captureContexts = new Set();
@@ -43,6 +81,7 @@ let captureState = { state: 'stopped', screen: false, microphone: false, system:
 
 function publishCaptureState(patch) {
     captureState = { ...captureState, ...patch };
+    if (captureState.state !== 'ready') captureState.stallWarning = '';
     window.dispatchEvent(new CustomEvent('capture-state-changed', { detail: { ...captureState } }));
 }
 
@@ -329,7 +368,79 @@ async function initializeLocal(profile = 'interview', language = 'en-US', option
 }
 
 
+// A local device check has no session, provider, audio queue or recovery path.
+// The worklet reports a peak only. Close permissions that resolve after cancellation.
+let inputCheck = null;
+async function checkInputs(mode, signal, duration = 4000) {
+    if (!['both', 'speaker_only', 'mic_only'].includes(mode) || captureState.state !== 'stopped' || inputCheck || signal?.aborted) return '';
+    const controller = new AbortController();
+    inputCheck = controller;
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, { once: true });
+    async function sample(mic) {
+        let closed = false;
+        let stream;
+        let context;
+        let timer;
+        let result = 'No frames';
+        try {
+            const devices = navigator.mediaDevices;
+            const pending = mic ? devices.getUserMedia(microphoneConstraints())
+                : devices.getDisplayMedia({ video: { frameRate: 1 }, audio: true });
+            await waitForCapture(pending.then(value => {
+                if (closed || controller.signal.aborted) {
+                    for (const track of value.getTracks()) track.stop();
+                    throw captureAbortError();
+                }
+                stream = value;
+                for (const track of stream.getVideoTracks()) track.stop();
+            }), controller.signal, 10000);
+            if (!stream.getAudioTracks().some(track => track.readyState === 'live')) return 'Unavailable';
+            context = new AudioContext({ sampleRate: preferredCaptureSampleRate() });
+            await waitForCapture(context.audioWorklet.addModule(AUDIO_WORKLET_MODULE), controller.signal, 5000);
+            const node = new AudioWorkletNode(context, 'context-halo-audio-capture', {
+                processorOptions: { samplesPerChunk: Math.round(context.sampleRate / 10), levelOnly: true },
+            });
+            node.port.onmessage = ({ data }) => {
+                if (closed) return;
+                node.port.postMessage({ ack: data.sequence });
+                if (data.peak >= 0.01) result = 'Signal detected';
+                else if (result === 'No frames') result = 'Quiet';
+            };
+            context.createMediaStreamSource(stream).connect(node);
+            node.connect(context.destination);
+            await waitForCapture(context.resume(), controller.signal, 3000);
+            await waitForCapture(new Promise(resolve => { timer = setTimeout(resolve, duration); }), controller.signal, duration + 1000);
+            return stream.getAudioTracks().some(track => track.readyState === 'live') ? result : 'Disconnected';
+        } catch { return 'Unavailable'; }
+        finally {
+            closed = true;
+            clearTimeout(timer);
+            for (const track of stream?.getTracks() || []) track.stop();
+            if (context) await context.close().catch(() => {});
+        }
+    }
+    try {
+        const checks = [];
+        if (mode !== 'mic_only') checks.push(sample(false).then(value => 'Speakers · ' + value));
+        if (mode !== 'speaker_only') checks.push(sample(true).then(value => 'Microphone · ' + value));
+        const results = await Promise.all(checks);
+        return controller.signal.aborted ? '' : results.join(' / ');
+    } finally {
+        signal?.removeEventListener('abort', cancel);
+        inputCheck = null;
+    }
+}
+
+function microphoneConstraints() {
+    return {
+        audio: { sampleRate: preferredCaptureSampleRate(), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+    };
+}
+
 function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'medium', options = {}) {
+    inputCheck?.abort();
     if (options.recovery && options.recoveryToken !== captureRecoveryToken) return Promise.resolve(false);
     if (!options.recovery) captureRecoveryToken += 1;
     lastCaptureOptions = { screenshotIntervalSeconds, imageQuality, screenOnly: options.screenOnly === true };
@@ -378,10 +489,7 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         }
         if (needsMic) {
             try {
-                micMediaStream = await ownCaptureStream(navigator.mediaDevices.getUserMedia({
-                    audio: { sampleRate: preferredCaptureSampleRate(), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-                    video: false,
-                }), epoch, signal);
+                micMediaStream = await ownCaptureStream(navigator.mediaDevices.getUserMedia(microphoneConstraints()), epoch, signal);
                 if (!micMediaStream.getAudioTracks().some(track => track.readyState === 'live')) throw new Error('No live microphone track.');
                 await setupMicAudioProcessing(micMediaStream, epoch, signal);
             } catch (error) {
@@ -397,6 +505,12 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         if (signal.aborted || epoch !== captureEpoch) throw captureAbortError();
         const microphone = Boolean(micAudioProcessor && micMediaStream?.getAudioTracks().some(track => track.readyState === 'live'));
         const audioReady = systemAvailable || microphone;
+        if (!options.recovery) attemptedStallRepair = false;
+        if (audioReady) {
+            audioStartedAt = Date.now();
+            audioWatchdog = setInterval(() => checkAudioChannels(epoch), 2000);
+            audioWatchdog.unref?.();
+        }
         publishCaptureState({ state: 'ready', screen: true, microphone, system: systemAvailable, audioReady, audioMode, warning });
         return true;
     } catch (error) {
@@ -438,7 +552,12 @@ async function createCaptureAudioProcessor(stream, channel, epoch, signal) {
             const ageMs = Number.isFinite(data?.audioTime) && Number.isFinite(context.currentTime)
                 ? Math.max(0, (context.currentTime - data.audioTime) * 1000) : 0;
             if (ageMs > MAX_AUDIO_DISPATCH_AGE_MS) return;
-            enqueueAudioDispatch(channel, pcm, context.sampleRate, epoch, Date.now() - ageMs);
+            const timestamp = Date.now() - ageMs;
+            const activity = inputActivity.get(channel) || { lastSound: -Infinity };
+            activity.lastFrame = timestamp;
+            if (data.peak >= 0.01) activity.lastSound = timestamp;
+            inputActivity.set(channel, activity);
+            enqueueAudioDispatch(channel, pcm, context.sampleRate, epoch, timestamp);
         };
         processor.onprocessorerror = () => {
             if (epoch === captureEpoch) scheduleCaptureRecovery('audio', epoch);
@@ -562,7 +681,7 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
         diagnostic.stage = 'request';
         try {
             const result = await waitForCapture(ipcRenderer.invoke('send-image-content', { data, prompt, request: options.request,
-                ...(reviewed ? { previewId } : {}) }),
+                ...(reviewed ? { previewId, source: options.source } : {}) }),
                 signal, SCREEN_RENDERER_TIMEOUT_MS, 'Screen analysis timed out while waiting for the selected provider. Retry Analyze Screen.');
             check();
             diagnostic.outcome = result?.success === true ? 'success' : result?.cancelled ? 'cancelled' : 'failed';
@@ -645,6 +764,7 @@ async function encodeScreenImage({ canvas, signal, check, imageQuality, diagnost
 }
 
 function stopCapture(warning = '', options = {}) {
+    inputCheck?.abort();
     const hadAudio = captureState.audioReady === true;
     if (!options.preserveRecovery) {
         captureRecoveryToken += 1;
@@ -652,6 +772,8 @@ function stopCapture(warning = '', options = {}) {
     }
     captureEpoch += 1;
     captureController?.abort();
+    clearInterval(audioWatchdog);
+    inputActivity.clear();
     clearInterval(screenshotInterval);
     screenshotInterval = null;
     for (const [track, listener] of captureListeners) track.removeEventListener('ended', listener);
@@ -784,6 +906,8 @@ const contextHalo = {
     initializeLocal,
     startCapture,
     stopCapture,
+    inputDiagnostics,
+    checkInputs,
     getCaptureState: () => ({ ...captureState }),
     previewRegion,
     captureManualScreenshot,

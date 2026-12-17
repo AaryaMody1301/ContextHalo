@@ -24,7 +24,7 @@ export class MainView extends LitElement {
         .preparation label { display: block; margin: 12px 0 4px; color: var(--text-secondary); }
         .preparation textarea, .preparation select, .preparation input { width: 100%; font: inherit; }
         .preparation input[type=checkbox] { width: auto; }
-        .cloud-context { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); }
+        .cloud-context, .usage-guard { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); }
         .preparation textarea { min-height: 72px; padding: 8px; resize: vertical; background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; }
         .preparation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
         .preparation button { background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); padding: 7px 10px; border-radius: 6px; cursor: pointer; }
@@ -665,6 +665,9 @@ export class MainView extends LitElement {
         onOpenSettings: { type: Function },
         _configurationLoading: { state: true }, _setupOpen: { state: true },
         _startPending: { state: true },
+        _usageGuard: { state: true },
+        _deviceCheck: { state: true },
+        _deviceReport: { state: true },
         _saveState: { state: true }, _saveError: { state: true },
         onRetrySave: { attribute: false },
         onStart: { type: Function },
@@ -770,6 +773,7 @@ export class MainView extends LitElement {
                 contextHalo.storage.getCredentialStatus(),
             ]);
 
+            this._usageGuard = prefs.usageGuard === true;
             this._audioMode = prefs.audioMode || 'speaker_only';
             this._searchRequested = prefs.googleSearchEnabled === true;
             const storedMode = prefs.providerMode || 'groq';
@@ -816,6 +820,7 @@ export class MainView extends LitElement {
     }
 
     disconnectedCallback() {
+        this._deviceCheck?.abort();
         super.disconnectedCallback();
         window.removeEventListener('session-context-changed', this._contextChanged);
         window.removeEventListener('realtime-context-changed', this._contextChanged);
@@ -1086,7 +1091,21 @@ export class MainView extends LitElement {
         return this._startWithMode(true);
     }
 
+    async _checkInputs() {
+        if (this._deviceCheck) return this._deviceCheck.abort();
+        if (this.sessionActive || this.isInitializing || this._startPending) return;
+        const check = new AbortController();
+        this._deviceCheck = check;
+        this._deviceReport = 'Testing locally for 4 seconds. Speak or play audio now.';
+        try {
+            this._deviceReport = await contextHalo.checkInputs(this._audioMode, check.signal);
+        } finally {
+            this._deviceCheck = null;
+        }
+    }
+
     async _startWithMode(screenOnly) {
+        this._deviceCheck?.abort();
         if (this.sessionActive) return screenOnly ? false : this.onStart();
         if (this._configurationLoading || this.isInitializing || this._startPending || this.downloadProgress?.active || this.retryBlocked
             || getContextState().cloudConsentSaving) return false;
@@ -1169,6 +1188,12 @@ export class MainView extends LitElement {
             <p class="readiness" role="status">${this._readinessSummary()}</p>
             <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio}<br />
                 ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
+            ${!this.sessionActive && this._mode !== 'mistral' && this._audioMode !== 'off' ? html`
+                <button type="button" class="mode-link" ?disabled=${this.isInitializing || this._configurationLoading || this._startPending}
+                    @click=${this._checkInputs}>${this._deviceCheck ? 'Stop test' : 'Test audio locally'}</button>
+                <span class="form-hint" role="status">${this._deviceReport || (this._audioMode === 'mic_only' ? 'Checks your microphone without uploading audio.'
+                    : 'Windows briefly opens display capture for speaker audio. No recording or upload.')}</span>
+            ` : ''}
             <button type="button" class="mode-link" @click=${this.onOpenSettings}>Change audio, appearance or Search in Settings</button>
         </section>`;
     }
@@ -1483,6 +1508,19 @@ export class MainView extends LitElement {
                     <button type="button" class="mode-link" @click=${this._openLocalHelp}>Local AI setup help</button>${this._renderLocalMode()}</div></details>`
                     : this._renderHostedProvider(this._mode === 'byok' ? 'gemini' : this._mode)}
             </fieldset>
+            ${this._mode !== 'local' ? html`<fieldset class="usage-guard" ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading}>
+                <legend>API usage</legend>
+                <label><input type="checkbox" .checked=${this._usageGuard === true} @change=${event => {
+                    this._usageGuard = event.target.checked;
+                    void this._persistConfiguration('preference', 'usageGuard', this._usageGuard);
+                }} /> Limit cloud usage</label>
+                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests.
+                Account charges can still apply. Use Local AI with Offline for no API usage.</p>
+                <details><summary>View limits</summary><p class="form-hint">Gemini 4 Live, 3.8 Flash and 4 Hydrogen only.
+                Groq supports GPT-OSS, Qwen 3.8 and Whisper v3. Each model allows up to 10 requests per minute and 100 per day.
+                Up to 3 images per minute and 30 audio minutes per hour or 2 hours per day. Each clip counts for at least 10 seconds.
+                Counts reset on app exit. Token limits and activity in other apps may reduce availability.</p></details>
+            </fieldset>` : ''}
             ${this.renderPreparation()}
         </div>${this._renderLocalHelp()}`;
     }

@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const storage = require('../storage');
-const { chunkText, normalizeText, retrieveChunks } = require('./knowledgeCore');
+const { chunkText, normalizeText, retrieveChunks, sourceVersion } = require('./knowledgeCore');
 
 const KNOWLEDGE_VERSION = 1;
 const DOCUMENT_ID = /^[a-f0-9]{1,64}$/i;
@@ -137,6 +137,9 @@ function readDocumentEntry(id, includeDocument = false) {
 
         const metadata = unchanged ? cached.metadata : metadataFromDocument(document);
         const retainDocument = includeDocument && cachedDocumentBytes + stat.size <= MAX_CACHED_DOCUMENT_BYTES;
+        if (retainDocument) {
+            for (const chunk of document.chunks) if (Array.isArray(chunk.tokens)) Object.freeze(chunk.tokens);
+        }
         const bytes = retainDocument ? stat.size : 0;
         const entry = { version, metadata, document: retainDocument ? document : null, bytes };
         cachedDocumentBytes += bytes;
@@ -402,18 +405,23 @@ function searchKnowledge(query, options = {}) {
     return retrieveChunks(loadDocuments(options.documentIds), query, options);
 }
 
-function getKnowledgeExcerpt(documentId, chunkId) {
+function getKnowledgeExcerpt(documentId, chunkId, expectedVersion) {
     if (typeof documentId !== 'string' || !DOCUMENT_ID.test(documentId)
         || typeof chunkId !== 'string' || !/^chunk-[1-9]\d{0,6}$/.test(chunkId)) {
         throw new Error('Invalid knowledge excerpt.');
     }
-    const document = readDocumentEntry(documentId, true)?.document;
+    // Re-read a cited copy even if filesystem timestamps match a cached entry.
+    const document = expectedVersion === undefined ? readDocumentEntry(documentId, true)?.document : loadDocument(documentId);
     if (!document || document.enabled === false) throw new Error('This source is unavailable. Search enabled sources again.');
     const index = Number(chunkId.slice(6)) - 1;
     const storedChunk = document.chunks[index];
     const locatedChunk = chunkText(document.content, { includeSpans: true })[index];
     if (storedChunk?.id !== chunkId || !locatedChunk || locatedChunk.text !== storedChunk.text) {
         throw new Error('This excerpt could not be located in the imported copy. Reimport the source to refresh it.');
+    }
+    const version = sourceVersion(documentId, chunkId, document.title, storedChunk.text);
+    if (expectedVersion !== undefined && (version !== expectedVersion || makeDocumentId(document.title, document.content) !== documentId)) {
+        throw new Error('The cited source has changed or is unavailable. Select the excerpt again.');
     }
     const { start, end } = locatedChunk;
     let startLine = 1;
@@ -424,7 +432,7 @@ function getKnowledgeExcerpt(documentId, chunkId) {
         endLine++;
     }
     const { title, sourceName } = metadataFromDocument(document);
-    return { title, sourceName, start, end, startLine, endLine, text: document.content.slice(start, end) };
+    return { title, sourceName, version, start, end, startLine, endLine, text: document.content.slice(start, end) };
 }
 
 function getEnabledDocuments() {

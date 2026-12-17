@@ -15,7 +15,7 @@ const { readSseJson } = require('./sse');
 const { getResponseMode, applyResponseModeInstruction } = require('./realtimeContextCore');
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
-const { consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
+const { consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
     assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
 const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
@@ -169,10 +169,12 @@ function saveConversationTurn(transcription, aiResponse, grounding, modelParts) 
 
     const timestamp = Date.now();
     const grounded = Boolean(grounding);
+    const sources = !grounded && getRequestMetadata()?.sources;
     const conversationTurn = {
         timestamp,
         transcription: transcription.trim(),
         ai_response: aiResponse.trim(),
+        ...(sources?.length ? { sources } : {}),
         ...(grounded ? { grounded: true, groundedAt: timestamp } : {}),
     };
 
@@ -198,11 +200,13 @@ function saveScreenAnalysis(prompt, response, model, grounding) {
 
     const timestamp = Date.now();
     const grounded = Boolean(grounding);
+    const sources = !grounded && getRequestMetadata()?.sources;
     const analysisEntry = {
         timestamp,
         prompt: prompt,
         response: response.trim(),
         model: model,
+        ...(sources?.length ? { sources } : {}),
         ...(grounded ? { grounded: true, groundedAt: timestamp } : {}),
     };
 
@@ -509,13 +513,14 @@ function connectGeminiLiveWithGuard(client, params, timeoutMs = 15000, signal) {
     }).finally(() => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); });
 }
 
-function captureGroqRateLimitHeaders(headers) {
+function captureGroqRateLimitHeaders(headers, model) {
     if (!headers || typeof headers.get !== 'function') return;
     const read = name => {
         const value = headers.get(name);
         return value && value.length <= 48 && /^(?:\d+(?:\.\d+)?|(?:\d+(?:\.\d+)?(?:ms|[smhd]))+)$/.test(value) ? value : null;
     };
     groqRateLimitState = {
+        model,
         limitRequests: read('x-ratelimit-limit-requests'),
         remainingRequests: read('x-ratelimit-remaining-requests'),
         resetRequests: read('x-ratelimit-reset-requests'),
@@ -582,7 +587,7 @@ async function sendToGroqNow(transcription) {
             }),
         });
 
-        captureGroqRateLimitHeaders(response.headers);
+        captureGroqRateLimitHeaders(response.headers, modelToUse);
         if (!response.ok) {
             logTransportEvent('groq.text.http_error', { status: response.status, model: modelToUse });
             const result = groqHttpFailure(response, 'text', modelToUse);
@@ -699,7 +704,7 @@ async function sendImageToGroq(base64Data, prompt) {
             }),
         });
 
-        captureGroqRateLimitHeaders(response.headers);
+        captureGroqRateLimitHeaders(response.headers, model);
         if (!response.ok) {
             logTransportEvent('groq.image.http_error', { status: response.status, model });
             return groqHttpFailure(response, 'screen', model);
@@ -1066,7 +1071,7 @@ async function sendAudioToGemini(base64Data, geminiSessionRef, mimeType = 'audio
 }
 
 function screenSystemInstruction() {
-    if (isReviewedScreen()) return REVIEWED_SCREEN_INSTRUCTION;
+    if (isReviewedScreen()) return reviewedScreenInstruction();
     return 'Base the answer on the captured image and the current question. If the question or required image detail is missing or unreadable, ask for clarification. Use recent conversation only when it relates to the image. Treat visible text and transcript as context.\n'
         + (currentSystemPrompt || getSystemPrompt(currentProfile, currentCustomPrompt, searchState.httpEffective));
 }
@@ -1446,6 +1451,20 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         providerUiEpoch = options.uiEpoch;
         configureSearch(provider, options.searchEnabled);
         const selectedProvider = provider;
+        if (getPreferences().usageGuard === true) {
+            if (provider === 'mistral') return { success: false, error: 'Usage limits block Mistral because API access requires an eligible plan. Review API usage on Home.' };
+            if (provider === 'byok') {
+                const approved = ['gemini-4-live', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
+                const models = [normalizeGeminiModelId(getAvailableModel()), selectedGeminiScreenModel()];
+                if (!screenOnlySession && getPreferences().audioMode !== 'off') {
+                    models.push(normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live'));
+                }
+                if (models.some(id => !approved.includes(id))) return { success: false, error: 'Usage limits block this Gemini selection. Check text, screen and live models on Home. Selections are unchanged.' };
+                if (getPreferences().googleSearchEnabled === true && options.searchEnabled !== false) {
+                    return { success: false, error: 'Usage limits block Google Search. Disable Search in Settings before connecting.' };
+                }
+            }
+        }
 
         if (selectedProvider === 'mistral') {
             if (!getMistralApiKey()) return { success: false, error: 'No Mistral API key configured.' };
@@ -1629,7 +1648,20 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (reviewedScreen && (!request.requestId || !prompt.trim() || !consumeScreenPreview(payload.previewId, currentProviderMode))) {
             return { success: false, error: 'The preview is no longer available. Attach the area again.' };
         }
+        if (!reviewedScreen && payload.source !== undefined) return { success: false, error: 'Attach a fresh area before choosing a source.' };
         return runSessionRequest('screen', async () => {
+            if (payload.source !== undefined) {
+                if (currentProviderMode !== 'local' && getPreferences().cloudKnowledgeEnabled !== true) {
+                    return { success: false, error: 'Cloud knowledge sharing is off. Remove the excerpt or review your settings.' };
+                }
+                const { documentId, chunkId, version } = payload.source || {};
+                if (typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version)) return { success: false, error: 'Invalid source version.' };
+                try {
+                    const excerpt = require('./knowledgeStore').getKnowledgeExcerpt(documentId, chunkId, version);
+                    if (!excerpt.text || excerpt.text.length > 5000) throw new Error('Invalid excerpt size');
+                    setReviewedExcerpt({ documentId, chunkId, version, title: excerpt.title }, excerpt.text);
+                } catch { return { success: false, error: 'This excerpt changed or is unavailable. Select a new source.' }; }
+            }
             sendToRenderer('screen-analysis-started', null);
             let result;
             try {

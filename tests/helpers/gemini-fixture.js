@@ -86,6 +86,7 @@ function geminiFixture(options = {}) {
             if (name === 'electron') return electron;
             if (name === '@google/genai') return options.sdk || { GoogleGenAI: AI, Modality: { AUDIO: 'AUDIO' } };
             if (name === '../storage') return storage;
+            if (name === './knowledgeStore' && options.knowledgeStore) return options.knowledgeStore;
             if (name === './localai') return local;
             if (name === './mistral') return loadMain('src/utils/mistral.js', {
                 './sessionRequests': actual('./sessionRequests'),
@@ -99,6 +100,7 @@ function geminiFixture(options = {}) {
                 extractGeminiTranscript: (message, field) => message.serverContent?.[field]?.text?.trim() || '',
                 tuneLiveSystemInstruction: text => text,
             };
+            if (name === './knowledgeRagMain' && options.knowledgeDocuments) return loadMain('src/utils/knowledgeRagMain.js', requestMocks);
             if (name === './knowledgeRagMain') return {
                 augmentGenerateParams: params => params,
                 augmentLiveTextPayload: params => params,

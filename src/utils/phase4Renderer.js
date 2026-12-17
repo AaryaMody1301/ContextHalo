@@ -1,3 +1,6 @@
+import { showReferences } from './sourceReferencesRenderer.js';
+import { reviewExportPanel } from './reviewExportRenderer.js';
+
 const ipcRenderer = window.electronAPI;
 const SESSION_PICKER_LIMIT = 80;
 
@@ -466,11 +469,22 @@ async function renderReview(app, body) {
             for (const topic of review.topics) tags.append(el('span', 'phase4-tag', topic));
             detailCard.append(tags);
         }
+        detailCard.append(reviewExportPanel(review));
         appendReviewList(detailCard, 'Decisions', review.decisions);
         appendReviewList(detailCard, 'Actions', review.actions);
         appendReviewList(detailCard, 'Open questions', review.questions);
         appendReviewList(detailCard, 'Important moments', review.important);
         appendReviewList(detailCard, 'Recent screen answers', review.screenAnswers);
+        if (review.sourcedAnswers?.length) {
+            const list = el('details', 'phase4-result');
+            list.append(el('summary', 'phase4-btn', 'Answers with local sources'));
+            for (const { answer, sources } of review.sourcedAnswers) {
+                const references = el('div', 'phase4-result-text');
+                showReferences(references, sources, answer);
+                list.append(el('p', 'phase4-result-text', answer), references);
+            }
+            detailCard.append(list);
+        }
         const practice = el('button', 'phase4-btn primary', review.practiceReady ? 'Practice this session' : 'Not enough text for practice');
         practice.disabled = !review.practiceReady;
         practice.style.marginTop = '14px';

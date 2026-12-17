@@ -1,5 +1,6 @@
 const storage = require('../storage');
-const { isReviewedScreen } = require('./sessionRequests');
+const { isReviewedScreen, recordKnowledgeSources } = require('./sessionRequests');
+const { createGroqBudget } = require('./usageGuard');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
 const { formatGroqMessages } = require('./groqRequestPolicy');
@@ -53,12 +54,11 @@ function classifyProviderRequest(input, init) {
     return inspectProviderRequest(input, init).kind;
 }
 
-function composeChatRequest(kind, init, body) {
+function composeChatRequest(kind, init, body, preferences) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return init;
 
     const scope = kind.startsWith('local-') ? 'local' : 'cloud';
     let messages = body.messages;
-    const preferences = storage.getPreferences() || {};
     const reviewed = isReviewedScreen();
     if (!reviewed) {
         try {
@@ -89,9 +89,11 @@ function composeChatRequest(kind, init, body) {
 }
 
 function createProviderFetch(send, getActiveSessionId = () => null) {
+    const reserve = createGroqBudget();
     return async (input, init = {}) => {
         const { kind, body } = inspectProviderRequest(input, init);
-        let requestInit = composeChatRequest(kind, init, body);
+        const preferences = kind?.startsWith('groq-') || body ? storage.getPreferences() || {} : {};
+        let requestInit = composeChatRequest(kind, init, body, preferences);
         if (kind?.startsWith('local-') && init.contextHaloContextTokens && body?.messages) {
             const contextTokens = init.contextHaloContextTokens || 8192;
             const fitted = await fitLocalRequest(JSON.parse(requestInit.body), body.messages, contextTokens, async content => {
@@ -104,13 +106,26 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
                 if (!Array.isArray(result.tokens)) throw new Error('The local tokenizer returned an invalid response.');
                 return result.tokens.length;
             });
+            const instruction = JSON.parse(requestInit.body).messages.find(message => message.role === 'system')?.content;
+            if (!isReviewedScreen() && fitted.messages.find(message => message.role === 'system')?.content !== instruction) recordKnowledgeSources([]);
             requestInit = { ...requestInit, body: JSON.stringify(fitted) };
         }
         const transcription = kind === 'groq-transcription' ? 'groq' : kind === 'local-whisper' ? 'local' : null;
-        if (!transcription) return send(input, requestInit, kind);
+        const guarded = kind?.startsWith('groq-') && preferences.usageGuard === true;
+        if (guarded) {
+            const model = transcription ? init.body?.get?.('model') : body?.model;
+            const decision = reserve(kind, model, init.contextHaloAudioSeconds);
+            if (!decision.allowed) {
+                const denied = new Response(null, { status: 429 });
+                denied.localBudget = decision;
+                return denied;
+            }
+            requestInit = { ...requestInit, redirect: 'error' };
+        }
+        if (!transcription) return send(input, requestInit, kind, guarded);
 
         const sessionId = getActiveSessionId();
-        const response = await send(input, requestInit, kind);
+        const response = await send(input, requestInit, kind, guarded);
         observeTranscriptResponse(response, transcription, sessionId, getActiveSessionId);
         return response;
     };

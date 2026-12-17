@@ -8,6 +8,7 @@ export function addResponseState(host, response, metadata) {
     const canFollow = requestedReply || host.shadowRoot?.querySelector('assistant-view')?.canFollowResponse?.() !== false;
 
     host.responses = [...host.responses, String(response || '')];
+    (host._responseSources ||= []).push(metadata?.sources);
     (host._responseGrounding ||= []).push(metadata?.grounding);
     host._responseIds.push(id || null);
     if (id) host._responseRequestIndex.set(id, host.responses.length - 1);
@@ -24,6 +25,7 @@ export function updateResponseState(host, response, metadata) {
 
     const index = id ? host._responseRequestIndex.get(id) : host.responses.length - 1;
     if (index < 0) return addResponseState(host, response, metadata);
+    if (metadata?.sources) (host._responseSources ||= [])[index] = metadata.sources;
     if (metadata?.grounding) (host._responseGrounding ||= [])[index] = metadata.grounding;
 
     const next = [...host.responses];

@@ -221,3 +221,18 @@ test('screen help keeps capture silent across restart and returns to the normal 
         assert.deepEqual(captured, [true, true, false]);
     } finally { await f.app.endSession(); }
 });
+
+test('pausing stops capture and blocks source-driven restarts until explicit resume', async () => {
+    const f = appFixture();
+    await f.app.handleStart();
+    f.app.toggleCapturePause();
+    assert.equal(f.app.sessionActive, true);
+    assert.match(f.app._captureStatus(), /paused/);
+    const before = f.calls.filter(call => call === 'capture').length;
+    await f.app.restartCapture();
+    assert.equal(f.calls.filter(call => call === 'capture').length, before);
+    await f.app.toggleCapturePause();
+    assert.equal(f.calls.filter(call => call === 'capture').length, before + 1);
+    await f.app.endSession();
+    assert.equal(f.app.capturePaused, false);
+});

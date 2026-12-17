@@ -1,6 +1,7 @@
 import { MARKER_TYPES, getRealtimeState, addMarker } from '../../utils/realtimeContextRenderer.js';
 import { getContextState, expandQuickCommand, selectAndAnalyzeRegion } from '../../utils/contextCaptureRenderer.js';
 import { installMaskEditor } from '../../utils/regionPreviewRenderer.js';
+import { showReferences } from '../../utils/sourceReferencesRenderer.js';
 import '../GroundingSources.js';
 import { sanitizeAssistantHtml } from '../../utils/responseSanitizerRenderer.js';
 import { html, css, LitElement } from '../../assets/lit-core-3.3.3.min.js';
@@ -353,6 +354,16 @@ export class AssistantView extends LitElement {
         .preview-dialog header span, .preview-dialog p { color:var(--text-secondary); line-height:1.45; margin:0; }
         .crop-pane, .question-pane { min-width:0; min-height:0; display:flex; flex-direction:column; padding:14px; gap:10px; }
         .crop-pane { background:var(--bg-surface); border-right:1px solid var(--border); }
+        .answer-sources, .source-picker { font-size:13px; overflow-wrap:anywhere; line-height:1.45; }
+        .answer-sources summary { cursor:pointer; font-weight:600; padding:5px 0; }
+        .answer-sources details div, .source-text { white-space:pre-wrap; user-select:text; padding:8px; background:var(--bg-elevated); }
+        .source-picker { grid-column:1; grid-row:2; padding:10px; min-height:0; overflow:auto; }
+        .source-picker > * { display:block; margin-bottom:8px; }
+        .source-picker .preview-actions { display:flex; }
+        .source-hit { display:block; width:100%; text-align:left; font:inherit; cursor:pointer; color:inherit;
+            border:1px solid var(--border-strong); background:var(--bg-elevated); padding:8px; border-radius:8px; }
+        .preview-dialog header button { margin:0; font-size:12px; padding:5px 8px; }
+        .preview-dialog .crop-pane[hidden] { display:none; }
         .crop-stage { background:#15191f; border-radius:8px; position:relative; flex:1; min-height:0; overflow:hidden; }
         .crop-stage canvas { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; touch-action:none; cursor:crosshair; }
         .crop-stage canvas:focus-visible { outline:3px solid #60ddce; outline-offset:-3px; }
@@ -415,6 +426,7 @@ export class AssistantView extends LitElement {
     static properties = {
         regionSelecting: { state: true },
         preview: { state: true },
+        sources: { attribute: false }, lookup: { state: true }, attachment: { state: true },
         providerMode: { type: String },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
@@ -632,6 +644,51 @@ export class AssistantView extends LitElement {
         if (result?.success === false) this.sendError = result.error || 'Message cancellation failed. Try again.';
     }
 
+    async findSource() {
+        const preview = this.preview;
+        const question = this.draft.trim();
+        if (!preview || !question) return;
+        const pending = { message: 'Searching enabled sources…' };
+        this.lookup = pending;
+        try {
+            const result = await window.electronAPI.invoke('knowledge:search', question, { limit: 3, maxChars: 6000 });
+            if (preview !== this.preview || pending !== this.lookup || question !== this.draft.trim()) return;
+            if (!result?.success) throw new Error();
+            this.lookup = result.data.length ? { hits: result.data } : { message: 'No matching excerpt. Try a more specific question.' };
+        } catch {
+            if (preview === this.preview && pending === this.lookup) this.lookup = { message: 'Search failed. Check your library.' };
+        }
+    }
+
+    async inspectSource(item) {
+        const lookup = this.lookup;
+        try {
+            const result = await window.electronAPI.invoke('knowledge:excerpt', item.documentId, item.chunkId);
+            if (lookup !== this.lookup || !this.preview) return;
+            if (!result?.success || !result.data.version) throw new Error();
+            const { title, version, startLine, endLine, text } = result.data;
+            this.lookup = { reference: { documentId: item.documentId, chunkId: item.chunkId, version, title }, text, startLine, endLine };
+        } catch {
+            if (lookup === this.lookup) this.lookup = { message: 'Source unavailable. Search again.' };
+        }
+    }
+
+    renderSourcePicker() {
+        const { message, hits, reference, text, startLine, endLine } = this.lookup;
+        const allowed = this.providerMode === 'local' || getContextState().cloudContext?.cloudKnowledgeEnabled === true;
+        return html`<div class="source-picker">
+            <div class="preview-actions"><strong>Local library</strong>
+                <button class="copy-btn" @click=${() => { this.lookup = null; }}>Back to crop</button></div>
+            ${message ? html`<p role="status">${message}</p>` : ''}
+            ${hits?.map(item => html`<button class="source-hit" @click=${() => this.inspectSource(item)}>
+                <strong>${item.title}</strong><br>${item.text.slice(0, 140)}</button>`)}
+            ${reference ? html`<strong>${reference.title} · Lines ${startLine}–${endLine}</strong>
+                <div class="source-text">${text}</div>
+                ${allowed ? html`<button class="copy-btn" @click=${() => { this.attachment = reference; this.lookup = null; }}>Attach this excerpt</button>`
+                    : html`<p>Cloud knowledge sharing is off. You can read this excerpt locally.</p>`}` : ''}
+        </div>`;
+    }
+
     async attachArea() {
         if (this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
         const selection = new AbortController();
@@ -667,6 +724,7 @@ export class AssistantView extends LitElement {
         const preview = this.preview;
         if (!preview) return;
         this.preview = null;
+        this.lookup = this.attachment = null;
         this._resetMasks = null;
         this.shadowRoot.querySelector('.preview-dialog')?.close();
         preview.discard();
@@ -675,17 +733,19 @@ export class AssistantView extends LitElement {
     async submitPreview() {
         const preview = this.preview;
         const question = this.draft.trim();
-        if (!preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
+        const source = this.attachment;
+        if (this.lookup || !preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
         if (preview.provider !== this.providerMode || preview.signal.aborted) {
             this.closePreview();
             this.analysisError = 'The destination or capture changed. Attach a new area.';
             return;
         }
         this.preview = null;
+        this.lookup = this.attachment = null;
         this._resetMasks = null;
         this.shadowRoot.querySelector('.preview-dialog')?.close();
         try {
-            const result = await this.handleScreenAnswer({ preview, question });
+            const result = await this.handleScreenAnswer({ preview, question, source });
             if (result?.success && this.draft.trim() === question && this.isConnected) {
                 this.draft = '';
                 this._publishDraft();
@@ -700,9 +760,13 @@ export class AssistantView extends LitElement {
         return html`<dialog class="preview-dialog" aria-labelledby="preview-title" @cancel=${this.closePreview}>
             <header>
                 <h2 id="preview-title">Ask about this area</h2>
-                <span>${canvas.width} × ${canvas.height} px · Expires in 2 min</span>
+                <span>${canvas.width} × ${canvas.height} px</span>
+                ${this.attachment ? html`<button class="copy-btn" @click=${() => { this.attachment = null; }}>Remove source</button>`
+                    : html`<button class="copy-btn" ?disabled=${!this.draft.trim() || Boolean(this.lookup)}
+                        @click=${this.findSource}>Find source</button>`}
             </header>
-            <div class="crop-pane">
+            ${this.lookup ? this.renderSourcePicker() : ''}
+            <div class="crop-pane" ?hidden=${Boolean(this.lookup)}>
                 <div class="crop-stage">${canvas}<span class="mask-guide" hidden></span></div>
                 <div class="preview-actions">
                     <p>Drag to mask, or use arrows and Space.</p>
@@ -712,12 +776,13 @@ export class AssistantView extends LitElement {
             <div class="question-pane">
                 <label for="area-question">Question for ${destination}</label>
                 <textarea id="area-question" rows="3" maxlength="32000" placeholder="What should I check here?"
-                    .value=${this.draft} @input=${event => { this.draft = event.target.value; this._publishDraft(); }}></textarea>
-                <p>Only this crop and question go to ${destination}. History saves the question and answer without the image.</p>
+                    .value=${this.draft} @input=${event => { this.draft = event.target.value; this.lookup = this.attachment = null; this._publishDraft(); }}></textarea>
+                <p>${this.attachment ? `Include [S1] · ${this.attachment.title.slice(0, 45)} with this crop and question.`
+                    : 'Send only the crop and question. The image expires in 2 minutes.'} History saves text only.</p>
                 <div class="preview-actions">
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
-                        ?disabled=${!this.draft.trim() || this.sending || this.retryBlocked}>Send to ${destination}</button>
+                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked}>Send to ${destination}</button>
                 </div>
             </div>
         </dialog>`;
@@ -733,7 +798,7 @@ export class AssistantView extends LitElement {
         try {
             if (!this.onAnalyzeScreen && typeof contextHalo.captureManualScreenshot !== 'function') throw new Error('Screen capture is not ready.');
             const captureOptions = { signal: controller.signal, region: options.region };
-            if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question });
+            if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question, source: options.source });
             const result = this.onAnalyzeScreen ? await this.onAnalyzeScreen(captureOptions) : await contextHalo.captureManualScreenshot(null, captureOptions);
             if (result?.cancelled) {
                 this.analysisError = 'Screen analysis cancelled. Your draft is unchanged.';
@@ -777,6 +842,8 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
+        const references = this.shadowRoot.querySelector('.answer-sources');
+        if (references) showReferences(references, this.sources, this.responses[this.currentResponseIndex]);
         if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
             this.updateResponseContent();
         }
@@ -896,7 +963,7 @@ export class AssistantView extends LitElement {
         return html`
             ${this.renderSecondary()}
             ${this.renderPreview()}
-            <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}><div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources></div>
+            <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}><div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
             <div class="response-toolbar">
             ${hasMultipleResponses ? html`
                 <div class="response-nav">
