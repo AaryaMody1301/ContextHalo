@@ -75,7 +75,7 @@ function assertCurrentRequest() {
 
 function recordKnowledgeSources(sources) {
     const request = context.getStore();
-    if (request && ['text', 'screen'].includes(request.kind)) request.sources = sources;
+    if (request && ['text', 'screen', 'voice'].includes(request.kind)) request.sources = sources;
 }
 
 function setReviewedExcerpt(reference, text) {

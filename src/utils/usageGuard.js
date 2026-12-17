@@ -9,6 +9,21 @@ const MODELS = {
     'groq-image': ['qwen/qwen3.8-27b'],
 };
 
+const GEMINI_MODELS = new Set(['gemini-4-live', 'gemini-3.8-flash', 'gemini-4-hydrogen']);
+const GEMINI_LIMIT_ERROR = 'Usage limits block this Gemini selection. Check text, screen and live models on Home. Selections are unchanged.';
+
+function allowedGeminiModel(model) {
+    return GEMINI_MODELS.has(model);
+}
+
+function groqVoiceError(config) {
+    if (!MODELS['groq-text'].includes(config.groqModel)) return 'Usage limits block the Groq answer model. Check your text selection before starting voice.';
+    if (!MODELS['groq-transcription'].includes(config.groqTranscriptionModel || 'whisper-large-v3-turbo')) {
+        return 'Usage limits block the Groq transcription model. Check your speech selection before starting voice.';
+    }
+    return '';
+}
+
 function createGroqBudget() {
     const byModel = new Map();
     return function reserve(kind, model, seconds = 0, now = Date.now()) {
@@ -40,4 +55,4 @@ function createGroqBudget() {
         return { allowed: true };
     };
 }
-module.exports = { createGroqBudget };
+module.exports = { createGroqBudget, groqVoiceError, allowedGeminiModel, GEMINI_LIMIT_ERROR };

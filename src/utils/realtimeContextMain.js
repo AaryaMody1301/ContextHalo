@@ -1,3 +1,4 @@
+const { mainRenderer } = require('./mainWindowIpc');
 const { requestIsCurrent } = require('./sessionRequests');
 const { groqTranscriptText } = require('./groqRequestPolicy');
 const {
@@ -17,10 +18,7 @@ function emitLiveTranscript(payload) {
     }
 
     const { BrowserWindow } = require('electron');
-    for (const window of BrowserWindow.getAllWindows()) {
-        if (!window || window.isDestroyed()) continue;
-        window.webContents.send('live-transcript', { ...event, sessionId: payload.sessionId });
-    }
+    mainRenderer(BrowserWindow)?.send('live-transcript', { ...event, sessionId: payload.sessionId });
 }
 
 function getRecentTranscript(sessionId, now = Date.now()) {

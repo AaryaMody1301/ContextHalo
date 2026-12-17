@@ -32,6 +32,7 @@ let lastCaptureOptions = { screenshotIntervalSeconds: 5, imageQuality: 'medium' 
 let lastAudioQueueWarningAt = 0;
 let audioWatchdog;
 let audioStartedAt = 0;
+let audioStreamOpen = false;
 let attemptedStallRepair = false;
 const inputActivity = new Map();
 
@@ -64,6 +65,7 @@ function checkAudioChannels(epoch, now = Date.now()) {
         attemptedStallRepair = true;
         scheduleCaptureRecovery('audio', epoch);
     } else {
+        if (stalled.length === active) endAudioStream();
         const warning = 'No frames from ' + stalled.map(([label]) => label).join(' and ') + '. Check your device and restart capture.';
         if (warning !== captureState.stallWarning) publishCaptureState({ stallWarning: warning, audioReady: stalled.length < active });
     }
@@ -104,6 +106,13 @@ function waitForCapture(work, signal, timeoutMs = 60000, timeoutMessage = 'Captu
     });
 }
 
+function endAudioStream() {
+    if (!audioStreamOpen) return;
+    resetAudioDispatchQueues();
+    audioStreamOpen = false;
+    void ipcRenderer.invoke('audio-stream-end', { uiEpoch: contextHaloApp._uiSessionEpoch }).catch(() => {});
+}
+
 function resetAudioDispatchQueues() {
     for (const state of audioDispatchStates.values()) {
         state.queue = [];
@@ -140,6 +149,7 @@ async function drainAudioDispatch(channel, generation) {
 function enqueueAudioDispatch(channel, pcmBuffer, sampleRate, epoch, capturedAtMs = Date.now()) {
     const state = audioDispatchStates.get(channel);
     if (!state || epoch !== captureEpoch || !pcmBuffer?.byteLength) return;
+    audioStreamOpen = true;
     const payload = {
         data: arrayBufferToBase64(pcmBuffer),
         mimeType: `audio/pcm;rate=${sampleRate}`,
@@ -507,6 +517,7 @@ async function prepareCapture(imageQuality, epoch, signal, options = {}) {
         const audioReady = systemAvailable || microphone;
         if (!options.recovery) attemptedStallRepair = false;
         if (audioReady) {
+            audioStreamOpen = true;
             audioStartedAt = Date.now();
             audioWatchdog = setInterval(() => checkAudioChannels(epoch), 2000);
             audioWatchdog.unref?.();
@@ -765,7 +776,6 @@ async function encodeScreenImage({ canvas, signal, check, imageQuality, diagnost
 
 function stopCapture(warning = '', options = {}) {
     inputCheck?.abort();
-    const hadAudio = captureState.audioReady === true;
     if (!options.preserveRecovery) {
         captureRecoveryToken += 1;
         captureRecoveryPromise = null;
@@ -793,13 +803,12 @@ function stopCapture(warning = '', options = {}) {
     }
     captureContexts.clear();
     audioContext = micAudioContext = null;
-    resetAudioDispatchQueues();
+    endAudioStream();
     for (const stream of captureStreams) {
         for (const track of stream.getTracks()) { try { track.stop(); } catch {} }
     }
     captureStreams.clear();
     mediaStream = micMediaStream = null;
-    if (hadAudio) void ipcRenderer.invoke('audio-stream-end', { uiEpoch: contextHaloApp._uiSessionEpoch }).catch(() => {});
     if (hiddenVideo) {
         hiddenVideo.pause();
         hiddenVideo.srcObject = null;

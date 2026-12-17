@@ -1,3 +1,4 @@
+const { mainRenderer, trustedSessionSender, validAudioFrame } = require('./mainWindowIpc');
 const { BrowserWindow, ipcMain } = require('electron');
 const storage = require('../storage');
 const {
@@ -48,9 +49,7 @@ function mixPcm16(systemBuffer, microphoneBuffer) {
 }
 
 function sendRendererStatus(message) {
-    const window = BrowserWindow.getAllWindows()[0];
-    if (!window || window.isDestroyed()) return;
-    window.webContents.send('update-status', message);
+    mainRenderer(BrowserWindow)?.send('update-status', message);
 }
 
 async function drainMixedAudioDispatch(generation) {
@@ -212,7 +211,7 @@ function wrapWindowsIpcHandler(channel, handler) {
         return async (event, payload, ...rest) => {
             if (providerMode === 'mistral') return { success: false, error: 'Mistral supports text and screenshots only.' };
             if (!acceptingAudio || (sessionEpoch !== undefined && payload?.uiEpoch !== sessionEpoch)) return { success: true, ignored: true };
-            if (!payload || typeof payload.data !== 'string' || payload.data.length > 262144) return { success: false, error: 'Invalid audio payload' };
+            if (!validAudioFrame(payload)) return { success: false, error: 'Invalid audio payload' };
             const mode = storage.getPreferences().audioMode || 'speaker_only';
             if (mode === 'off') return { success: true, ignored: true };
             if (process.platform === 'win32' && mode === 'both') {
@@ -232,9 +231,7 @@ function installWindowsIpcHardening() {
     ipcMain.handle = (channel, handler) => {
         const wrapped = wrapWindowsIpcHandler(channel, handler);
         return originalIpcHandle(channel, (event, ...args) => {
-            const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed()
-                && candidate.webContents.id === event?.sender?.id);
-            if (!window || event.senderFrame !== window.webContents.mainFrame) return { success: false, error: 'Untrusted renderer' };
+            if (!trustedSessionSender(BrowserWindow, event)) return { success: false, error: 'Untrusted renderer' };
             return wrapped(event, ...args);
         });
     };

@@ -1,6 +1,7 @@
 const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
+const { mainRenderer, trustedSessionSender } = require('./mainWindowIpc');
 const { BrowserWindow, ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
@@ -13,6 +14,7 @@ const { emitLiveTranscript, getRecentTranscript, extractGeminiTranscript, tuneLi
 const { augmentGenerateParams, augmentLiveTextPayload, retrieveContext, appendContextToInstruction } = require('./knowledgeRagMain');
 const { readSseJson } = require('./sse');
 const { getResponseMode, applyResponseModeInstruction } = require('./realtimeContextCore');
+const { allowedGeminiModel, GEMINI_LIMIT_ERROR, groqVoiceError } = require('./usageGuard');
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
 const { consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
@@ -35,6 +37,7 @@ let liveController = new AbortController();
 let mainSessionActive = false;
 let providerUiEpoch;
 let screenOnlySession = false;
+let guardedGemini = false;
 let lastGeminiFailure = null;
 let searchState = { requested: false, liveEffective: false, httpEffective: false, status: 'off', liveReason: '', httpReason: '' };
 let liveSetupCompatibility = false;
@@ -100,13 +103,10 @@ let isUserClosing = false;
 let sessionParams = null;
 
 function sendToRenderer(channel, data, metadata = getRequestMetadata()) {
-    metadata = { uiEpoch: providerUiEpoch, ...metadata };
+    metadata = { ...metadata, uiEpoch: metadata?.uiEpoch ?? providerUiEpoch };
     if (!requestIsCurrent()) return;
     if (['new-response', 'update-response'].includes(channel) && typeof data === 'string' && data.trim()) markFirstResponse();
-    const windows = BrowserWindow.getAllWindows();
-    if (windows.length > 0) {
-        if (!windows[0].isDestroyed()) windows[0].webContents.send(channel, data, metadata);
-    }
+    mainRenderer(BrowserWindow)?.send(channel, data, metadata);
 }
 
 // Build context message for session restoration
@@ -237,8 +237,8 @@ function getCurrentSessionData() {
 
 // Explicit user fallback disables Search everywhere. A Live setup workaround
 // applies only to Live, never to the independent HTTP text/screen API.
-function configureSearch(provider, override) {
-    const requested = getPreferences().googleSearchEnabled === true;
+function configureSearch(provider, override, preferences = getPreferences()) {
+    const requested = preferences.googleSearchEnabled === true;
     const effective = provider === 'byok' && requested && override !== false;
     searchState = { requested, liveEffective: effective, httpEffective: effective, liveReason: '', httpReason: '', status: provider !== 'byok' ? 'not-supported'
         : effective ? 'pending' : requested ? 'user-disabled' : 'off' };
@@ -761,6 +761,12 @@ async function sendImageToGroq(base64Data, prompt) {
 
 async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'interview', language = 'en-US', isReconnect = false) {
     if (isInitializingSession) return null;
+    const liveModel = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live');
+    if (guardedGemini && !allowedGeminiModel(liveModel)) {
+        lastGeminiFailure = { operation: 'live', category: 'invalid-configuration', message: GEMINI_LIMIT_ERROR };
+        publishProviderState('failed', lastGeminiFailure);
+        return null;
+    }
     let languageCodes = [];
     try { languageCodes = Intl.getCanonicalLocales(language); } catch {}
     const generation = liveGeneration;
@@ -780,7 +786,6 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
     let audioTextBuffer = '';
     let completedUtterances = '';
     let liveGrounding;
-    const liveModel = normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live');
     const extendedThinking = geminiModelPolicy(liveModel)?.requiresInteractionStatus === true;
     if (!geminiLiveRuntime) {
         geminiLiveRuntime = createGeminiLiveRuntime({
@@ -1124,7 +1129,8 @@ async function generateGeminiLiveAnswer(client, params, requestOptions, onText) 
 
 async function sendImageToGemini(base64Data, prompt) {
     const model = selectedGeminiScreenModel();
-    if (geminiModelPolicy(model)?.route !== 'live') return sendImageToGeminiHttp(base64Data, prompt);
+    if (geminiModelPolicy(model)?.route !== 'live') return sendImageToGeminiHttp(base64Data, prompt, model);
+    if (guardedGemini && !allowedGeminiModel(model)) return { success: false, error: GEMINI_LIMIT_ERROR };
     if (!geminiModelPolicy(model)?.roles.includes('screen')) {
         return { success: false, error: 'Choose a compatible Live or text and screen model in Home.' };
     }
@@ -1159,8 +1165,8 @@ async function sendImageToGemini(base64Data, prompt) {
     }
 }
 
-async function sendImageToGeminiHttp(base64Data, prompt) {
-    const model = selectedGeminiScreenModel();
+async function sendImageToGeminiHttp(base64Data, prompt, model = selectedGeminiScreenModel()) {
+    if (guardedGemini && !allowedGeminiModel(model)) return { success: false, error: GEMINI_LIMIT_ERROR };
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     try {
@@ -1197,6 +1203,7 @@ async function sendTypedGeminiText(text) {
     const apiKey = getApiKey();
     if (!apiKey) return { success: false, error: 'No Gemini API key configured' };
     const model = normalizeGeminiModelId(getAvailableModel());
+    if (guardedGemini && !allowedGeminiModel(model)) return { success: false, error: GEMINI_LIMIT_ERROR };
     const useLive = geminiModelPolicy(model)?.route === 'live' && geminiModelPolicy(model).roles.includes('text');
     if (!useLive) assertGeminiModelRoute(model, 'text');
     const transcript = (getRecentTranscript(currentSessionId)
@@ -1372,10 +1379,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     // Store the geminiSessionRef globally for reconnection access
     global.geminiSessionRef = geminiSessionRef;
     const register = (channel, handler) => ipcMain.handle(channel, async (event, ...args) => {
-        const mainWindow = BrowserWindow.getAllWindows().find(window => !window.isDestroyed()
-            && window.webContents.id === event?.sender?.id
-            && /(?:^|\/)index\.html$/.test(window.webContents.getURL()));
-        if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) {
+        if (!trustedSessionSender(BrowserWindow, event)) {
             return { success: false, error: 'Untrusted renderer' };
         }
         if (isErasing()) return { success: false, error: 'Local data deletion is in progress.' };
@@ -1449,18 +1453,24 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof customPrompt !== 'string' || customPrompt.length > 32000 || typeof profile !== 'string'
             || typeof language !== 'string' || language.length > 32) return { success: false, error: 'Invalid session configuration' };
         providerUiEpoch = options.uiEpoch;
-        configureSearch(provider, options.searchEnabled);
+        const preferences = getPreferences(true);
+        configureSearch(provider, options.searchEnabled, preferences);
         const selectedProvider = provider;
-        if (getPreferences().usageGuard === true) {
+        guardedGemini = provider === 'byok' && preferences.usageGuard === true;
+        if (preferences.usageGuard === true) {
+            const voice = !screenOnlySession && preferences.audioMode !== 'off';
+            if (provider === 'groq' && voice) {
+                const error = groqVoiceError(getConfig(true));
+                if (error) return { success: false, error };
+            }
             if (provider === 'mistral') return { success: false, error: 'Usage limits block Mistral because API access requires an eligible plan. Review API usage on Home.' };
             if (provider === 'byok') {
-                const approved = ['gemini-4-live', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
                 const models = [normalizeGeminiModelId(getAvailableModel()), selectedGeminiScreenModel()];
-                if (!screenOnlySession && getPreferences().audioMode !== 'off') {
+                if (voice) {
                     models.push(normalizeGeminiModelId(getConfig().geminiLiveModel || 'gemini-4-live'));
                 }
-                if (models.some(id => !approved.includes(id))) return { success: false, error: 'Usage limits block this Gemini selection. Check text, screen and live models on Home. Selections are unchanged.' };
-                if (getPreferences().googleSearchEnabled === true && options.searchEnabled !== false) {
+                if (!models.every(allowedGeminiModel)) return { success: false, error: GEMINI_LIMIT_ERROR };
+                if (preferences.googleSearchEnabled === true && options.searchEnabled !== false) {
                     return { success: false, error: 'Usage limits block Google Search. Disable Search in Settings before connecting.' };
                 }
             }
@@ -1615,6 +1625,10 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     });
 
     register('audio-stream-end', async () => {
+        if (currentProviderMode === 'local') {
+            getLocalAi().resetLocalAudio();
+            return { success: true };
+        }
         if (currentProviderMode !== 'byok' || !geminiSessionRef.current) return { success: true, ignored: true };
         try {
             geminiSessionRef.current.sendRealtimeInput({ audioStreamEnd: true });

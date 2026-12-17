@@ -1,6 +1,8 @@
+const { mainRenderer, trustedSessionSender, validAudioFrame } = require('./mainWindowIpc');
 const { BrowserWindow, ipcMain } = require('electron');
 const storage = require('../storage');
-const { randomUUID } = require('node:crypto');
+const { groqVoiceError } = require('./usageGuard');
+const { createHash, randomUUID } = require('node:crypto');
 const { runSessionRequest, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
 const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
@@ -23,6 +25,10 @@ const GROQ_VAD = {
 
 let groqVadState = createGroqVadState();
 
+function voiceScope(apiKey, model) {
+    return createHash('sha256').update(apiKey || '').digest('hex') + ':' + model;
+}
+
 function voiceCooldown(scope = groqVoiceScope) {
     for (const [key, failure] of groqVoiceCooldowns) {
         if (!(failure.retryAt > Date.now())) groqVoiceCooldowns.delete(key);
@@ -31,8 +37,8 @@ function voiceCooldown(scope = groqVoiceScope) {
 }
 
 function publishVoiceState(error) {
-    const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed());
-    window?.webContents.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch,
+    const renderer = mainRenderer(BrowserWindow);
+    renderer?.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch,
         state: error ? 'paused' : 'ready', error: error || null });
 }
 
@@ -100,14 +106,17 @@ function pcmToWavBuffer(pcm, sampleRate = 24000) {
 async function transcribeGroqUtterance(pcm, sampleRate) {
     const apiKey = storage.getGroqApiKey();
     if (!apiKey) throw new Error('No Groq API key configured');
-    const model = storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo';
-    const scope = `${apiKey}\0${model}`;
+    const config = storage.getConfig(true);
+    const preferences = storage.getPreferences(true);
+    const error = preferences.usageGuard === true && groqVoiceError(config);
+    if (error) throw new Error(error);
+    const model = config.groqTranscriptionModel || 'whisper-large-v3-turbo';
+    const scope = voiceScope(apiKey, model);
     assertCurrentRequest();
     groqVoiceScope = scope;
     const cooling = voiceCooldown(scope);
     if (cooling) throw Object.assign(new Error(cooling.message), { failure: cooling });
 
-    const preferences = storage.getPreferences();
     const selectedLanguage = String(preferences.selectedLanguage || 'en-US').split('-')[0].toLowerCase();
     const language = selectedLanguage === 'cmn' ? 'zh' : /^[a-z]{2}$/.test(selectedLanguage) ? selectedLanguage : null;
 
@@ -162,11 +171,11 @@ function queueGroqUtterance(event, state) {
         .catch(error => {
             if (state !== groqVadState || state.revision !== revision) return;
             // Keep transcripts and provider-returned error bodies out of diagnostics.
-            const windows = BrowserWindow.getAllWindows();
-            if (windows.length > 0 && !windows[0].isDestroyed()) {
+            const renderer = mainRenderer(BrowserWindow);
+            if (renderer) {
                 if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
-                if (error.failure) windows[0].webContents.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
-                windows[0].webContents.send('update-status', 'Groq voice error: ' + error.message);
+                if (error.failure) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
+                renderer.send('update-status', 'Groq voice error: ' + error.message);
             }
         })
         .finally(() => {
@@ -220,8 +229,8 @@ function processGroqVadFrame(event, pcm, sampleRate) {
     if (state.silenceMs >= GROQ_VAD.silenceMs) {
         if (state.tooLong) {
             resetGroqVad();
-            const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed());
-            window?.webContents.send('update-status', 'Groq voice input exceeded two minutes. Please repeat a shorter question.');
+            const renderer = mainRenderer(BrowserWindow);
+            renderer?.send('update-status', 'Groq voice input exceeded two minutes. Please repeat a shorter question.');
         } else if (state.voicedMs < GROQ_VAD.minimumSpeechMs) resetGroqVad();
         else queueGroqUtterance(event, state);
     }
@@ -295,7 +304,7 @@ function prepareRuntimeProvider(mode, uiEpoch, screenOnly = false) {
     screenOnlySession = screenOnly;
     runtimeProviderMode = mode;
     runtimeUiEpoch = uiEpoch;
-    if (mode === 'groq') groqVoiceScope = `${storage.getGroqApiKey()}\0${storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo'}`;
+    if (mode === 'groq') groqVoiceScope = voiceScope(storage.getGroqApiKey(), storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo');
     resetGroqVad();
     if (mode === 'groq' && !screenOnly) publishVoiceState(voiceCooldown());
 }
@@ -307,16 +316,11 @@ function installIpcHandlerHardening() {
     ipcMain.handle = (channel, handler) => {
         const wrapped = wrapIpcHandler(channel, handler);
         return originalIpcHandle(channel, (event, ...args) => {
-            const window = BrowserWindow.getAllWindows().find(candidate => !candidate.isDestroyed()
-                && candidate.webContents.id === event?.sender?.id);
-            if (!window || event.senderFrame !== window.webContents.mainFrame) {
+            if (!trustedSessionSender(BrowserWindow, event)) {
                 return { success: false, error: 'Untrusted renderer' };
             }
             if (channel === 'send-audio-content' || channel === 'send-mic-audio-content') {
-                const payload = args[0];
-                if (typeof payload?.data !== 'string' || payload.data.length > 262144
-                    || payload.data.length % 4 || (payload.data && !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.data))
-                    || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(payload.mimeType || '')) {
+                if (!validAudioFrame(args[0])) {
                     return { success: false, error: 'Invalid audio payload' };
                 }
             }

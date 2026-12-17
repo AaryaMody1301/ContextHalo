@@ -3,12 +3,19 @@ export function redactReview(text) {
     return String(text || '')
         .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi, '[redacted key]')
         .replace(/data:(?:image|audio)\/[^\s)]+/gi, '[media removed]')
-        .replace(/\b(?:authorization|password|passwd|api[ _-]?key|secret|access[ _-]?token|token)\s*[:=]\s*[^\n]+/gi, '[redacted credential]')
-        .replace(/\b(?:bearer\s+|sk-|gsk_|AIza|gh[pousr]_|github_pat_|monid_live_)[a-z\d_./+=-]{8,}/gi, '[redacted credential]')
-        .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[redacted email]')
+        .replace(/\b[a-z][a-z\d+.-]{0,31}:\/\/[^/\s@:]+:[^/\s@]+@/gi, '[redacted login]@')
+        .replace(/\b(?:authorization|password|passwd|api[ _-]?key|(?:client[ _-]?)?secret|(?:access[ _-]?)?token)["']?[^\S\r\n]*[:=]\s*\S[^\n\r]*/gi, '[redacted credential]')
+        // Basic auth encodes user:password. Keep prose such as "basic requirements".
+        .replace(/\bbasic[ \t]+([a-z\d+/]+={0,2})/gi, (match, value) => {
+            try { return atob(value).includes(':') ? '[redacted credential]' : match; } catch { return match; }
+        })
+        .replace(/\b(?:bearer[ \t]+|sk-|gsk_|AIza|gh[pousr]_|github_pat_|monid_live_)[a-z\d_./+=-]{8,}/gi, '[redacted credential]')
+        // Start once per word, even on a long unbroken log or base64 fragment.
+        .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[redacted email]')
         .replace(/\[S\d+\]/g, '')
-        .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, '[image removed]')
-        .replace(/<[^>\n]+>/g, '[markup removed]')
+        .replace(/!\[[^\]\n]*\](?:\([^\n)]*\)|\[[^\]\n]*\])?/g, '[image removed]')
+        .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S+[^\n]*/gm, '[link target removed]')
+        .replace(/<\/?[a-z][\w:-]*(?:\s[^<>\n]*)?\/?>/gi, '[markup removed]')
         .trim();
 }
 

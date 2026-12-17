@@ -1,6 +1,6 @@
 const { BrowserWindow, globalShortcut, ipcMain, screen, session, Tray, Menu, app, dialog } = require('electron');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { MAIN_PAGE_PATH, MAIN_PAGE_URL } = require('./mainWindowIpc');
 const storage = require('../storage');
 const { createWindowModeController } = require('./windowModeController');
 
@@ -84,8 +84,6 @@ function installRecovery(mainWindow, controller) {
 const DEFAULT_MAIN_WINDOW_SIZE = { width: 1100, height: 800 };
 const MIN_WINDOW_SIZE = { width: 700, height: 320 };
 const WINDOWS_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
-const MAIN_PAGE_PATH = path.join(__dirname, '../index.html');
-const MAIN_PAGE_URL = pathToFileURL(MAIN_PAGE_PATH).toString();
 
 function isTrustedEvent(event, mainWindow) {
     return Boolean(event?.sender && mainWindow && !mainWindow.isDestroyed()

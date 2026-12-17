@@ -70,3 +70,41 @@ test('usage limits block unapproved routes and Search before connection without 
     t.after(() => f.close());
     assert.equal((await f.start('byok', { screenOnly: true })).success, true);
 });
+
+test('guarded voice rejects unsupported Groq speech or answer models before accepting audio', async t => {
+    const config = { groqModel: 'openai/gpt-oss-20b', groqImageModel: imageModel, groqTranscriptionModel: audioModel };
+    for (const key of ['groqModel', 'groqTranscriptionModel']) {
+        const f = geminiFixture({ preferences: { usageGuard: true }, config: { ...config, [key]: 'unknown' } });
+        t.after(() => f.close());
+        const result = await f.start('groq');
+        assert.equal(result.success, false);
+        assert.match(result.error, /Usage limits/);
+        assert.equal(f.config[key], 'unknown');
+        assert.equal(f.api.getActiveSessionId(), null);
+    }
+    const f = geminiFixture({ preferences: { usageGuard: true }, config: { ...config, groqTranscriptionModel: 'unknown' } });
+    t.after(() => f.close());
+    assert.ok((await f.start('groq', { screenOnly: true })).success);
+});
+
+test('a guarded Gemini session rechecks the actual model before sending an image', async t => {
+    const f = geminiFixture({ model: 'gemini-4-hydrogen', preferences: { usageGuard: true } });
+    t.after(() => f.close());
+    assert.ok((await f.start('byok', { screenOnly: true })).success);
+    f.config.geminiScreenModel = 'gemini-4-carbon';
+    const result = await f.call('send-image-content', { data: require('./helpers/screen-image').jpeg, prompt: 'Read this heading' });
+    assert.equal(result.success, false);
+    assert.match(result.error, /Usage limits/);
+    assert.equal(f.clients.length, 0);
+    assert.equal(f.generated.length, 0);
+});
+
+test('a read failure cannot silently disable the guard or cause a Groq upload', async () => {
+    let uploads = 0;
+    const { createProviderFetch } = loadMain('src/utils/providerRequestMain.js', {
+        '../storage': { getPreferences(strict) { if (strict) throw new Error('Unreadable preferences'); return {}; } },
+    });
+    const send = createProviderFetch(async () => { uploads++; return new Response(); });
+    await assert.rejects(send('https://api.groq.com/openai/v1/audio/transcriptions'), /Unreadable preferences/);
+    assert.equal(uploads, 0);
+});

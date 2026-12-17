@@ -148,7 +148,7 @@ test('screen-only requests cannot open voice, accept audio or start local speech
             assert.equal(f.connections.length, 0);
             if (provider === 'local') assert.equal(localOptions.audioEnabled, false);
             for (const channel of ['send-audio-content', 'send-mic-audio-content']) {
-                const res = await f.call(channel, { data: 'AAAA', mimeType: 'audio/pcm;rate=24000' });
+                const res = await f.call(channel, { data: Buffer.alloc(4).toString('base64'), mimeType: 'audio/pcm;rate=24000' });
                 assert.equal(res.ignored, true);
             }
             assert.equal(f.preferences.audioMode, 'both');

@@ -189,8 +189,10 @@ test('late transcription from a closed provider session is discarded', async () 
         return { ok: true, clone: () => ({ json: async () => ({ text }) }) };
     }
     const { createProviderFetch } = loadMain('src/utils/providerRequestMain.js', {
-        electron: { BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false,
-            webContents: { send: (event, data) => sent.push([event, data.sessionId, data.text]) } }] } },
+        electron: { BrowserWindow: { getAllWindows: () => [
+            { isDestroyed: () => false, webContents: { getURL: () => 'file:///app/src/region-selector.html', send: () => sent.push('wrong window') } },
+            { isDestroyed: () => false, webContents: { getURL: () => require('node:url').pathToFileURL(require('node:path').resolve('src/index.html')).href,
+                send: (event, data) => sent.push([event, data.sessionId, data.text]) } }] } },
         '../storage': { getPreferences: () => ({}) },
         './sessionRequests': { requestIsCurrent: () => true },
     });

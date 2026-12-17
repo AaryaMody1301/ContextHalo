@@ -202,3 +202,34 @@ test('fast local presets use a smaller native context and current Vulkan cache r
     assert.ok(source.includes('Qwen3\\.5-(?:0\\.8B|2B)-'));
     assert.match(source, /'--cache-reuse',\s*'256'/);
 });
+
+test('ending the audio stream discards partial local speech without stopping the voice model', async t => {
+    const { geminiFixture } = require('./helpers/gemini-fixture');
+    const calls = [];
+    const native = {
+        ensureNativeBinary: async () => '/runner', ensureWhisperModel: async () => '/whisper',
+        ensureLlamaModel: async () => ({ modelPath: '/model', projectorPath: '/projector' }),
+        getAvailablePort: async () => 1234, getModelsDirectory: () => '/models', startNativeServer: () => ({}),
+        stopNativeServer() {}, waitForServer: async () => {},
+    };
+    const local = loadMain('src/utils/localai.js', {
+        fs: { existsSync: () => true, readdirSync: () => [] }, './native-ai-runtime': native, './sessionRequests': requests,
+        './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests() },
+    }, { console: { log() {}, warn() {} }, fetch: async url => { calls.push(url); return Response.json({ text: '' }); } });
+    const f = geminiFixture({ local });
+    t.after(() => f.close());
+    assert.equal((await f.start('local', { uiEpoch: 91 })).success, true);
+    const frames = (count, value) => {
+        for (let i = 0; i < count; i++) local.processLocalAudio(Buffer.alloc(4800, value));
+    };
+    frames(9, 20);
+    await f.call('audio-stream-end', { uiEpoch: 91 });
+    frames(12, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 0, 'silence after resume cannot transcribe pre-pause samples');
+    frames(9, 20);
+    await f.call('audio-stream-end', { uiEpoch: 90 });
+    frames(12, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1, 'a stale stop cannot drop speech from a fresh session');
+});

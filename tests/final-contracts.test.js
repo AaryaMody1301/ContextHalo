@@ -218,7 +218,7 @@ test('saved credential status hydrates Home without exposing a saved key; replac
 
 test('Windows audio validates the sender and session epoch before queues mutate', async () => {
     const handlers = new Map(); const delivered = []; const frame = {};
-    const webContents = { id: 7, mainFrame: frame, send() {} };
+    const webContents = { id: 7, mainFrame: frame, getURL: () => require('../src/utils/mainWindowIpc').MAIN_PAGE_URL, send() {} };
     const ipc = { handle: (key, fn) => handlers.set(key, fn) };
     const actual = loadMain('src/utils/windowsRuntimeMain.js', {
         electron: { BrowserWindow: { getAllWindows: () => [{ webContents, isDestroyed: () => false }] }, ipcMain: ipc },

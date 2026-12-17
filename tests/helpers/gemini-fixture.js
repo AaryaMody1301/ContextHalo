@@ -20,8 +20,8 @@ function geminiFixture(options = {}) {
     const diagnostics = [];
     const preparations = [];
     const frame = {};
-    const webContents = { id: 1, mainFrame: frame, getURL: () => 'file:///app/src/index.html', send: (...args) => events.push(args) };
-    const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents }] },
+    const webContents = { id: 1, mainFrame: frame, getURL: () => require('node:url').pathToFileURL(path.resolve('src/index.html')).href, send: (...args) => events.push(args) };
+    const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [...(options.extraWindows || []), { isDestroyed: () => false, webContents }] },
         ipcMain: { handle: (key, fn) => handlers.set(key, fn) } };
     const preferences = { googleSearchEnabled: options.search === true, responseMode: 'balanced', ...options.preferences };
     const config = { geminiLiveModel: 'gemini-3.8-live', groqModel: 'test-chat', ...options.config };
@@ -60,7 +60,7 @@ function geminiFixture(options = {}) {
     let api;
     const local = {
         initializeLocalSession: async () => { api.initializeNewSession('interview', ''); return true; },
-        cancelLocalInitialization: async () => true, closeLocalSession() {}, processLocalAudio() {},
+        cancelLocalInitialization: async () => true, closeLocalSession() {}, resetLocalAudio() {}, processLocalAudio() {},
         sendLocalText: async () => ({ success: true, text: 'Local answer' }),
         sendLocalImage: async () => ({ success: true, text: 'Local screen answer' }),
         ...options.local,
