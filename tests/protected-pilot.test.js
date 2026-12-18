@@ -64,6 +64,16 @@ test('benchmark records fixture failures separately from request completion and 
     assert.ok(report.results.every(row => row.status === 'completed' && row.firstTextMs !== null));
     assert.equal(JSON.stringify(report).includes('sensitive-fixture-key'), false);
 });
+test('the invoice benchmark requires the correct amount as the entire numeric answer', () => {
+    const invoice = CASES.find(item => item.id === 'screen-total');
+    for (const answer of ['42', '42.0', ' 42.00\n', '\t42.000 ']) {
+        assert.equal(gradeFixture(invoice, answer), true, answer);
+    }
+    for (const answer of ['The invoice total is 42 dollars.', '-42', '42.01', '1.42', '42 or 43', '42\n42', '$42', '142', '']) {
+        assert.equal(gradeFixture(invoice, answer), false, answer);
+    }
+});
+
 test('benchmark bounds a stalled transport and stops on quota without model rotation', async () => {
     const timeout = await runProviderBenchmark({ providers: [{ id: 'groq', key: 'fixture', text: 'chosen' }], cases: CASES.slice(0, 1), timeoutMs: 10, request: () => new Promise(() => {}) });
     assert.equal(timeout.results[0].code, 'TIMEOUT');

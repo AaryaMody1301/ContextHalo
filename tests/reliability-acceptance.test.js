@@ -166,6 +166,9 @@ test('acceptance recorder captures resources, checkpoints and platform lifecycle
 
     powerMonitor.emit('suspend');
     powerMonitor.emit('resume');
+    powerMonitor.emit('speed-limit-change', { limit: 73, extra: 'forbidden-test-body' });
+    powerMonitor.emit('speed-limit-change', {});
+    powerMonitor.emit('speed-limit-change', { limit: 0 });
     mainWindow.emit('unresponsive');
     mainWindow.emit('responsive');
     app.emit('child-process-gone', {}, { type: 'GPU', reason: 'clean-exit', exitCode: 0 });
@@ -192,6 +195,9 @@ test('acceptance recorder captures resources, checkpoints and platform lifecycle
     const summaryText = fs.readFileSync(recorder.paths.summary, 'utf8');
     const samplesText = fs.readFileSync(recorder.paths.samples, 'utf8');
     const eventsText = fs.readFileSync(recorder.paths.events, 'utf8');
+    const limits = eventsText.trim().split('\n').map(line => JSON.parse(line))
+        .filter(event => event.type === 'power-speed-limit-change');
+    assert.deepEqual(limits.map(event => event.detail), [{ limit: 73 }, { limit: 0 }]);
     for (const text of [metadataText, summaryText, samplesText, eventsText]) {
         assert.doesNotMatch(text, /saved-history-size-only/);
         assert.doesNotMatch(text, /secret-provider-response-fixture/);

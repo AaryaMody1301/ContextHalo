@@ -17,7 +17,7 @@ const CASES = Object.freeze([
     { id: 'exact-code', prompt: 'Return exactly this JavaScript statement, preserving punctuation: const total = 6 * 7;', expected: '^\\s*const total = 6 \\* 7;\\s*$' },
     { id: 'context', prompt: 'Synthetic source: Project Kestrel launches on 19 February. What is the launch date? Return the date only.', expected: '19 February|February 19' },
     { id: 'unknown', prompt: 'Synthetic source: Project Kestrel has no owner recorded. Who is its owner? Say unknown if absent.', expected: 'unknown|not (?:recorded|specified|provided)|cannot' },
-    { id: 'screen-total', screen: true, prompt: 'Read the invoice image. What is the total in dollars? Return the number only.', expected: '\\b42\\b' },
+    { id: 'screen-total', screen: true, prompt: 'Read the invoice image. What is the total in dollars? Return the number only.', expected: '^\\s*42(?:\\.0+)?\\s*$' },
     { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES?', expected: '\\b3\\b' },
     { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: 'not shown|not (?:provided|specified|visible)|unknown|cannot' },
 ]);

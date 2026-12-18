@@ -228,9 +228,10 @@ function createReliabilityAcceptance({
     for (const name of ['suspend', 'resume', 'lock-screen', 'unlock-screen', 'on-ac', 'on-battery']) {
         listen(powerMonitor, name, () => recordEvent('power-' + name));
     }
-    listen(powerMonitor, 'speed-limit-change', (_event, details) => recordEvent('power-speed-limit-change', {
-        limit: safeNumber(details?.limit),
-    }));
+    listen(powerMonitor, 'speed-limit-change', details => {
+        // Electron supplies one details argument. Missing data must not become a measured zero.
+        if (Number.isFinite(details?.limit)) recordEvent('power-speed-limit-change', { limit: details.limit });
+    });
     listen(mainWindow, 'unresponsive', () => recordEvent('unresponsive'));
     listen(mainWindow, 'responsive', () => recordEvent('responsive'));
     listen(mainWindow, 'session-end', () => recordEvent('windows-session-end'));
