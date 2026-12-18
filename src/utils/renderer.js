@@ -696,6 +696,7 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
                 signal, SCREEN_RENDERER_TIMEOUT_MS, 'Screen analysis timed out while waiting for the selected provider. Retry Analyze Screen.');
             check();
             diagnostic.outcome = result?.success === true ? 'success' : result?.cancelled ? 'cancelled' : 'failed';
+            if (typeof result?.failure?.category === 'string' && result.failure.category.startsWith('local-')) diagnostic.category = result.failure.category;
             diagnostic.httpStatus = result?.failure?.httpStatus;
             diagnostic.attempts = result?.failure?.attempts;
             return result;

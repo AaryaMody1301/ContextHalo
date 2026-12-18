@@ -71,6 +71,10 @@ test('Local AI text and vision use successful history only and forward cancellat
     const run=fn=>requests.runSessionRequest('text',fn);
     const first=await run(()=>api.sendLocalText('first'));assert.equal(first.text,'Local answer');
     status=500;assert.equal((await run(()=>api.sendLocalText('failed'))).success,false);
+    const failedScreen = await requests.runSessionRequest('screen', () => api.sendLocalImage('aW1hZ2U=', 'failed screen'));
+    assert.equal(failedScreen.failure?.category, 'local-runner');
+    assert.equal(failedScreen.failure.httpStatus, 500);
+    assert.doesNotMatch(JSON.stringify(failedScreen), /private response body/);
     status=200;assert.equal((await requests.runSessionRequest('screen',()=>api.sendLocalImage('aW1hZ2U=','screen question'))).success,true);
     assert.equal(turns.length,1);assert.deepEqual(screens,[['screen question','Local answer','existing-model']]);assert.equal(JSON.stringify(bodies.at(-1)).includes('failed'),false);assert.equal(JSON.stringify(bodies.at(-1)).includes('first'),true);
     requests.closeSessionRequests();api.closeLocalSession();assert.equal(api.isLocalSessionActive(),false);assert.equal(stopped.length,2);
@@ -92,6 +96,8 @@ test('Local AI bounds repeated prompt work and output for interactive latency', 
     const last=bodies.at(-1);
     assert.equal(last.max_tokens,768);
     assert.equal(last.cache_prompt,true);
+    assert.equal(last.messages[1].role, 'user', 'never start retained history with an orphaned answer');
+    assert.ok(last.messages.at(-3).content.startsWith('question-10'));
     assert.ok(last.messages.length<=10, 'system plus bounded history stays small');
     assert.ok(JSON.stringify(last.messages).length<14000, 'prompt history remains bounded');
     requests.closeSessionRequests();api.closeLocalSession();
@@ -233,3 +239,37 @@ test('ending the audio stream discards partial local speech without stopping the
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.length, 1, 'a stale stop cannot drop speech from a fresh session');
 });
+
+for (const chunkMs of [40, 100]) {
+    test('local speech retains the quiet onset and joins a short pause with ' + chunkMs + ' ms packets', async t => {
+        const uploads = [];
+        const local = loadMain('src/utils/localai.js', {
+            fs: { existsSync: () => true },
+            './native-ai-runtime': {
+                ensureNativeBinary: async () => '/runner', ensureWhisperModel: async () => '/whisper',
+                ensureLlamaModel: async () => ({ modelPath: '/model', projectorPath: '/projector' }),
+                getAvailablePort: async () => 1234, startNativeServer: () => ({}),
+                stopNativeServer() {}, waitForServer: async () => {},
+            },
+            './sessionRequests': requests,
+            './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests() },
+        }, { console: { log() {}, warn() {} }, fetch: async (_url, init) => {
+            uploads.push(init.body.get('file'));
+            return Response.json({ text: '' });
+        } });
+        t.after(() => { requests.closeSessionRequests(); local.closeLocalSession(); });
+        assert.equal(await local.initializeLocalSession('model', 'tiny.en', 'assistant', ''), true);
+        const segment = (ms, byte) => Buffer.alloc(ms * 48, byte);
+        const input = Buffer.concat([
+            segment(400, 0), segment(80, 1), segment(100, 11), segment(500, 18),
+            segment(1000, 0), segment(600, 21), segment(1400, 0),
+        ]);
+        for (let at = 0; at < input.length; at += 48 * chunkMs) local.processLocalAudio(input.subarray(at, at + 48 * chunkMs));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(uploads.length, 1);
+        const pcm = Buffer.from(await uploads[0].arrayBuffer()).subarray(44);
+        assert.ok(pcm.includes(segment(40, 1)), 'retain low-energy speech before the first loud frame');
+        assert.ok(pcm.includes(segment(60, 11)), 'retain the complete first voiced packet');
+        assert.ok(pcm.includes(segment(300, 21)), 'the question after the pause belongs to the same utterance');
+    });
+}

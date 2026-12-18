@@ -408,3 +408,17 @@ test('a fully stalled input gets one automatic repair and a fresh frame clears t
     assert.equal(f.api.getCaptureState().stallWarning, '');
     assert.equal(f.calls.filter(([name]) => name === 'display').length, 2);
 });
+
+test('failed screen requests expose a bounded local error category without provider text', async t => {
+    const f = rendererFixture({ image: async () => ({ success: false, failure: {
+        category: 'local-runner', httpStatus: 503, message: 'sensitive response text',
+    } }) });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    await f.api.captureManualScreenshot();
+    const diagnostic = f.api.getScreenDiagnostic();
+    assert.equal(diagnostic.outcome, 'failed');
+    assert.equal(diagnostic.category, 'local-runner');
+    assert.equal(diagnostic.httpStatus, 503);
+    assert.doesNotMatch(JSON.stringify(diagnostic), /sensitive/);
+});

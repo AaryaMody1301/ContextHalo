@@ -70,6 +70,14 @@ function composeChatRequest(kind, init, body, preferences) {
     }
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
 
+    if (kind === 'local-text' && Array.isArray(request.messages)) {
+        const system = request.messages.find(message => message?.role === 'system');
+        if (typeof system?.content === 'string') {
+            system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
+                + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
+        }
+    }
+
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);
@@ -102,9 +110,17 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
                     method: 'POST', signal: init.signal, redirect: 'error', headers: init.headers,
                     body: JSON.stringify({ content, add_special: true }),
                 }, 'local-tokenize');
-                if (!response.ok) throw new Error('The local tokenizer is unavailable. Restart Local AI and retry.');
-                const result = await response.json();
-                if (!Array.isArray(result.tokens)) throw new Error('The local tokenizer returned an invalid response.');
+                if (!response.ok) {
+                    await response.body?.cancel().catch(() => {});
+                    throw Object.assign(new Error('The local tokenizer is unavailable. Restart Local AI and retry.'),
+                        { code: 'LOCAL_TOKENIZER', httpStatus: response.status });
+                }
+                let result;
+                try { result = await response.json(); }
+                catch (error) {
+                    if (error.name !== 'SyntaxError') throw error;
+                }
+                if (!Array.isArray(result?.tokens)) throw Object.assign(new Error('The local tokenizer returned an invalid response.'), { code: 'LOCAL_TOKENIZER' });
                 return result.tokens.length;
             });
             const instruction = JSON.parse(requestInit.body).messages.find(message => message.role === 'system')?.content;

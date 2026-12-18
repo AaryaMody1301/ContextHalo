@@ -45,14 +45,15 @@ const LOCAL_MAX_OUTPUT_TOKENS = 768;
 const LOCAL_CONTEXT_TOKENS = 8192;
 const LOCAL_FAST_CONTEXT_TOKENS = 4096;
 
-const VAD_MODES = {
-    NORMAL: { energyThreshold: 0.01, speechFramesRequired: 3, silenceFramesRequired: 30 },
-    LOW_BITRATE: { energyThreshold: 0.008, speechFramesRequired: 4, silenceFramesRequired: 35 },
-    AGGRESSIVE: { energyThreshold: 0.015, speechFramesRequired: 2, silenceFramesRequired: 20 },
-    VERY_AGGRESSIVE: { energyThreshold: 0.02, speechFramesRequired: 2, silenceFramesRequired: 10 },
-};
-
-let vadConfig = VAD_MODES.VERY_AGGRESSIVE;
+// Analyse fixed 20 ms windows at 16 kHz, independently of capture packet size.
+// Include quiet consonants and all the audio used to confirm a speech onset.
+const VAD_FRAME_BYTES = 320 * 2;
+const ONSET_FRAMES = 6;
+const LEAD_IN_FRAMES = 15;
+const END_SILENCE_FRAMES = 60;
+const SPEECH_LIMIT_BYTES = 16000 * 2 * 35;
+let leadIn = [];
+let vadRemainder = Buffer.alloc(0);
 let resampleRemainder = Buffer.alloc(0);
 
 function resample24kTo16k(inputBuffer) {
@@ -91,58 +92,48 @@ function calculateRms(pcm16Buffer) {
     return Math.sqrt(sumSquares / samples);
 }
 
-function resetLocalAudio() {
+function resetUtterance() {
     isSpeaking = false;
     speechBuffers = [];
     speechBytes = 0;
     silenceFrameCount = 0;
     speechFrameCount = 0;
+    leadIn = [];
+}
+
+function resetLocalAudio() {
+    resetUtterance();
+    vadRemainder = Buffer.alloc(0);
     resampleRemainder = Buffer.alloc(0);
 }
 
-function processVad(pcm16kBuffer) {
-    const rms = calculateRms(pcm16kBuffer);
-    const isVoice = rms > vadConfig.energyThreshold;
-
-    if (isVoice) {
-        speechFrameCount += 1;
-        silenceFrameCount = 0;
-
-        if (!isSpeaking && speechFrameCount >= vadConfig.speechFramesRequired) {
-            isSpeaking = true;
-            speechBuffers = [];
-            speechBytes = 0;
-            console.log('[LocalAI] Speech started (RMS:', rms.toFixed(4), ')');
-            sendToRenderer('update-status', 'Listening... (speech detected)');
-        }
+function processVad(frame) {
+    const isVoice = calculateRms(frame) > 0.02;
+    if (!isSpeaking) {
+        leadIn.push(frame);
+        if (leadIn.length > LEAD_IN_FRAMES) leadIn.shift();
+        speechFrameCount = isVoice ? speechFrameCount + 1 : 0;
+        if (speechFrameCount < ONSET_FRAMES) return;
+        isSpeaking = true;
+        speechBuffers = leadIn;
+        leadIn = [];
+        speechBytes = speechBuffers.length * VAD_FRAME_BYTES;
+        sendToRenderer('update-status', 'Listening... (speech detected)');
     } else {
-        silenceFrameCount += 1;
-        speechFrameCount = 0;
-
-        if (isSpeaking && silenceFrameCount >= vadConfig.silenceFramesRequired) {
-            isSpeaking = false;
-            const audioData = Buffer.concat(speechBuffers);
-            speechBuffers = [];
-            speechBytes = 0;
-            console.log('[LocalAI] Speech ended, accumulated', audioData.length, 'bytes');
-            sendToRenderer('update-status', 'Transcribing...');
-            handleSpeechEnd(audioData);
-            return;
-        }
+        speechBuffers.push(frame);
+        speechBytes += frame.length;
     }
 
-    if (isSpeaking) {
-        speechBuffers.push(Buffer.from(pcm16kBuffer));
-        speechBytes += pcm16kBuffer.length;
-        if (speechBytes >= 16000 * 2 * 35) {
-            const audio = Buffer.concat(speechBuffers);
-            speechBuffers = [];
-            speechBytes = 0;
-            isSpeaking = false;
-            speechFrameCount = 0;
-            void handleSpeechEnd(audio);
-        }
-    }
+    silenceFrameCount = isVoice ? 0 : silenceFrameCount + 1;
+    if (silenceFrameCount < END_SILENCE_FRAMES && speechBytes < SPEECH_LIMIT_BYTES) return;
+
+    // Keep a short tail for Whisper without transcribing a long stretch of silence.
+    // Preserve at least 500 ms, including padding, for very short questions.
+    const trimFrames = Math.max(0, Math.min(silenceFrameCount - 10, speechBuffers.length - 25));
+    const audio = Buffer.concat(speechBuffers, speechBytes - trimFrames * VAD_FRAME_BYTES);
+    resetUtterance();
+    sendToRenderer('update-status', 'Transcribing...');
+    void handleSpeechEnd(audio);
 }
 
 function createWavBuffer(pcm16Buffer) {
@@ -258,6 +249,8 @@ function trimLocalHistory(history) {
         chars += content.length;
         kept.unshift(message);
     }
+    // A character or message limit can cut between a question and its answer.
+    if (kept[0]?.role === 'assistant') kept.shift();
     return kept;
 }
 
@@ -285,7 +278,8 @@ async function requestLlama(messages, onText) {
 
     if (!response.ok || !response.body) {
         await response.body?.cancel().catch(() => {});
-        throw new Error(`Llama server returned HTTP ${response.status}. Check the local runner and retry.`);
+        throw Object.assign(new Error('Llama server returned HTTP ' + response.status + '. Check the local runner and retry.'),
+            { code: 'LOCAL_RUNNER', httpStatus: response.status });
     }
 
     return readStreamingResponse(response, onText);
@@ -311,7 +305,7 @@ async function sendToLlama(transcription) {
 
         assertCurrentRequest();
         if (fullText.trim()) {
-            localConversationHistory = [...trimLocalHistory([...localConversationHistory, requestHistory.at(-1)]), { role: 'assistant', content: fullText.trim() }];
+            localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), { role: 'assistant', content: fullText.trim() }]);
             saveConversationTurn(transcription, fullText);
         }
 
@@ -582,10 +576,14 @@ function localInitializationFailure(error, stage) {
 function processLocalAudio(monoChunk24k) {
     if (!isLocalActive || !whisperBaseUrl) return;
 
-    const pcm16k = resample24kTo16k(monoChunk24k);
-    if (pcm16k.length > 0) {
-        processVad(pcm16k);
+    const samples = resample24kTo16k(monoChunk24k);
+    const pcm = vadRemainder.length ? Buffer.concat([vadRemainder, samples]) : samples;
+    let offset = 0;
+    while (offset + VAD_FRAME_BYTES <= pcm.length) {
+        processVad(pcm.subarray(offset, offset + VAD_FRAME_BYTES));
+        offset += VAD_FRAME_BYTES;
     }
+    vadRemainder = pcm.subarray(offset);
 }
 
 function stopLocalRunner(child) {
@@ -650,6 +648,33 @@ async function sendLocalText(text) {
     }
 }
 
+function localScreenFailure(error) {
+    const timeout = error.name === 'TimeoutError' || /timed out|timeout/i.test(error.message);
+    const cancelled = error.name === 'AbortError' && !timeout;
+    let category = 'local-response';
+    let message = 'Local AI could not finish analyzing the screen. Try a smaller area or restart Local AI.';
+    if (cancelled) {
+        category = 'cancelled';
+        message = 'Screen analysis cancelled.';
+    } else if (timeout) {
+        category = 'local-timeout';
+        message = 'Local screen analysis timed out. Attach a smaller area and retry.';
+    } else if (error.code === 'LOCAL_CONTEXT_LIMIT') {
+        category = 'local-context';
+        message = 'The image and required instructions exceed the local context. Shorten the question or use a larger context model.';
+    } else if (error.code === 'LOCAL_TOKENIZER') {
+        category = 'local-tokenizer';
+        message = 'Local AI could not measure the screen prompt. Restart Local AI and retry.';
+    } else if (error.code === 'LOCAL_RUNNER' || error.cause?.code === 'ECONNREFUSED') {
+        category = 'local-runner';
+        message = 'The local runner could not process this image. Attach a smaller area or restart Local AI.';
+    }
+    const httpStatus = error.httpStatus;
+    const failure = { operation: 'screen', category, message,
+        ...(Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? { httpStatus } : {}) };
+    return { success: false, cancelled, error: message, failure };
+}
+
 async function sendLocalImage(base64Data, prompt) {
     if (!isLocalActive || !llamaProcess) {
         return { success: false, error: 'No active local session' };
@@ -689,16 +714,16 @@ async function sendLocalImage(base64Data, prompt) {
 
         assertCurrentRequest();
         if (fullText.trim()) {
-            localConversationHistory = [...trimLocalHistory([...localConversationHistory, requestHistory.at(-1)]), { role: 'assistant', content: fullText.trim() }];
+            localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), { role: 'assistant', content: fullText.trim() }]);
             saveScreenAnalysis(prompt, fullText, llamaModel);
         }
 
         sendToRenderer('update-status', 'Listening...');
         return { success: true, text: fullText, model: llamaModel };
     } catch (error) {
-        console.warn('[LocalAI] Image error:');
-        sendToRenderer('update-status', 'Local AI image error: ' + error.message);
-        return { success: false, error: error.message };
+        const result = localScreenFailure(error);
+        if (!result.cancelled && requestIsCurrent()) sendToRenderer('update-status', result.error);
+        return result;
     }
 }
 

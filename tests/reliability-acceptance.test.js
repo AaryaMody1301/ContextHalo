@@ -146,7 +146,7 @@ test('acceptance recorder captures resources, checkpoints and platform lifecycle
             providerState: 'ready',
             captureState: 'ready',
             audioReady: true,
-            screenDiagnostic: { stage: 'request', outcome: 'failed', httpStatus: 503, attempts: 3, privateBody: 'forbidden-test-body' },
+            screenDiagnostic: { stage: 'request', outcome: 'failed', category: clock === 1_000_000 ? 'local-runner' : 'local-forbidden-test-body', httpStatus: 503, attempts: 3, privateBody: 'forbidden-test-body' },
             screen: true,
             microphone: true,
             system: false,
@@ -161,7 +161,7 @@ test('acceptance recorder captures resources, checkpoints and platform lifecycle
     assert.equal(first.app.totalWorkingSetKb, 5000);
     assert.equal(first.mainMemoryKb.residentSet, 900);
     assert.equal(first.renderer.providerState, 'ready');
-    assert.deepEqual(first.renderer.screenDiagnostic, { stage: 'request', outcome: 'failed', httpStatus: 503, attempts: 3 });
+    assert.deepEqual(first.renderer.screenDiagnostic, { stage: 'request', outcome: 'failed', category: 'local-runner', httpStatus: 503, attempts: 3 });
     assert.ok(first.storage.knownBytes > 0);
 
     powerMonitor.emit('suspend');
