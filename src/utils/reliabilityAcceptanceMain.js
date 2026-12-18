@@ -26,9 +26,10 @@ function safeNumber(value) {
 function safeScreenDiagnostic(value) {
     if (!['capture', 'frame', 'encode', 'request'].includes(value?.stage)
         || !['pending', 'cancelled', 'failed', 'success'].includes(value?.outcome)) return null;
-    const { stage, outcome, httpStatus, attempts } = value;
+    const { stage, outcome, category, httpStatus, attempts } = value;
     return {
         stage, outcome,
+        ...(['local-runner', 'local-tokenizer', 'local-context', 'local-timeout', 'local-response'].includes(category) ? { category } : {}),
         ...(Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? { httpStatus } : {}),
         ...(Number.isInteger(attempts) && attempts >= 1 && attempts <= 20 ? { attempts } : {}),
     };

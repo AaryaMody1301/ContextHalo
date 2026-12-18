@@ -316,3 +316,23 @@ for (const provider of ['groq', 'local']) {
         });
     }
 }
+
+test('local tokenizer uses the Windows deadline and cancels once without a retry', async () => {
+    resetProviderSession();
+    let attempts = 0;
+    setFetchImplementationForTests(async (_url, init) => {
+        attempts++;
+        if (!init.signal) return new Response('missing deadline');
+        return new Promise((_, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        });
+    });
+    try {
+        await assert.rejects(runWithProviderScope('Local screen', 30, () =>
+            boundedFetch('http://127.0.0.1:1234/tokenize', { method: 'POST' }, 'local-tokenize')), /timed out/);
+        assert.equal(attempts, 1);
+    } finally {
+        setFetchImplementationForTests(global.fetch.bind(global));
+        resetProviderSession();
+    }
+});

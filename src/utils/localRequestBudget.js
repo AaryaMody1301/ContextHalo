@@ -8,19 +8,32 @@ async function fitLocalRequest(request, originalMessages, contextTokens, tokeniz
     const imageCount = messages.reduce((count, message) => count + (Array.isArray(message.content)
         ? message.content.filter(part => part.type === 'image_url').length : 0), 0);
     const maxOutput = Math.min(Number(request.max_tokens) || 768, 768);
-    const available = contextTokens - maxOutput - 512 - imageCount * 2048;
-    const text = () => messages.map(message => message.role + ': ' + (typeof message.content === 'string' ? message.content
-        : message.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))).join('\n');
-    while (true) {
-        if (available > 0 && await tokenize(text()) <= available) return { ...request, messages, max_tokens: maxOutput };
-        const old = messages.findIndex(message => message !== user && message.role !== 'system');
-        if (old >= 0) { messages.splice(old, 1); continue; }
-        if (system && typeof system.content === 'string' && system.content.length > baseInstruction.length) {
-            const extra = system.content.slice(baseInstruction.length);
-            system.content = baseInstruction + (extra.length > 256 ? extra.slice(0, Math.floor(extra.length / 2)) : '');
-            continue;
-        }
-        throw new Error('The question and required instructions exceed this local model context. Shorten the question or session instructions, or choose a model with a larger context.');
+    const available = contextTokens - 512 - imageCount * 2048;
+    const minOutput = imageCount ? Math.min(maxOutput, 256) : maxOutput;
+    async function fit() {
+        const text = messages.map(message => message.role + ': ' + (typeof message.content === 'string' ? message.content
+            : message.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))).join('\n');
+        const remaining = available - await tokenize(text);
+        if (remaining >= minOutput) return { ...request, messages, max_tokens: Math.min(maxOutput, remaining) };
     }
+
+    while (available >= minOutput) {
+        const fitted = await fit();
+        if (fitted) return fitted;
+        const old = messages.findIndex(message => message !== user && message.role !== 'system');
+        const end = old >= 0 && messages[old + 1]?.role === 'assistant' ? old + 2 : old + 1;
+        // Try keeping the last exchange without optional additions before losing
+        // the referent of a follow-up. Never cut a source or a number in half.
+        if ((old < 0 || messages[end] === user) && system && system.content !== baseInstruction) {
+            const composed = system.content;
+            system.content = baseInstruction;
+            const compact = await fit();
+            if (compact) return compact;
+            system.content = composed;
+        }
+        if (old < 0) break;
+        messages.splice(old, end - old);
+    }
+    throw Object.assign(new Error('The question and required instructions exceed this local model context. Shorten the question or session instructions, or choose a model with a larger context.'), { code: 'LOCAL_CONTEXT_LIMIT' });
 }
 module.exports = { fitLocalRequest };

@@ -25,6 +25,7 @@ const POLICIES = {
     'local-image': { totalMs: 55000, attemptMs: 54000, idleMs: 45000, attempts: 1 },
     'local-text': { totalMs: 180000, attemptMs: 179000, idleMs: 60000, attempts: 1 },
     'local-whisper': { totalMs: 60000, attemptMs: 59000, idleMs: 30000, attempts: 1 },
+    'local-tokenize': { totalMs: 10000, attemptMs: 10000, idleMs: 5000, attempts: 1 },
     'local-health': { totalMs: 10000, attemptMs: 9000, idleMs: 5000, attempts: 1 },
 };
 
