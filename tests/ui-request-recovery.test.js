@@ -135,3 +135,21 @@ test('request recovery shows the HTTP model and keeps Live fallback distinct fro
     assert.match(details, /Model: gemini-3\.8-flash/);
     assert.match(details, /Window visibility/);
 });
+
+test('a failed or cancelled typed or screen stream keeps its own partial card incomplete across navigation', async () => {
+    const { app } = requestApp();
+    await tick();
+    const text = app._beginRequest('text', { text: 'Count' });
+    const screen = app._beginRequest('screen', {});
+    app.addNewResponse('First part', text);
+    app.addNewResponse('Screen fragment', screen);
+    app._finishRequest(text, { success: false, error: 'Stream interrupted' });
+    app._finishRequest(screen, { success: false, cancelled: true });
+    const retry = app._beginRequest('text', text.retry);
+    app.addNewResponse('Final answer', retry);
+    app._finishRequest(retry, { success: true });
+    for (const index of [0, 1, 2]) {
+        app.currentResponseIndex = index;
+        assert.equal(app.currentResponseIncomplete, index !== 2);
+    }
+});

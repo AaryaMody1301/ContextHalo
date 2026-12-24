@@ -1,6 +1,6 @@
 // Shared SSE reader for Groq and llama.cpp. Handles split UTF-8, CRLF, data
 // without a space, multiline events, and the final event without a newline.
-async function* readSseJson(body, signal) {
+async function* readSseJson(body, signal, errorForCode) {
     if (!body) throw new Error('Provider returned no response body');
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -17,7 +17,7 @@ async function* readSseJson(body, signal) {
         try { event = JSON.parse(value); }
         catch { throw new SyntaxError('The provider sent an invalid JSON stream event.'); }
         if (!event || typeof event !== 'object' || Array.isArray(event)) throw new SyntaxError('The provider sent an invalid stream event.');
-        if (event.error) throw new Error('The provider reported an error while streaming the answer.');
+        if (event.error) throw errorForCode?.(event.error.code) ?? new Error('The provider reported an error while streaming the answer.');
         return event;
     };
     const line = value => {

@@ -26,6 +26,7 @@ function geminiFixture(options = {}) {
     const freeai = loadMain('src/utils/freeai.js', { './sessionRequests': actual('./sessionRequests') });
     const preferences = { googleSearchEnabled: options.search === true, responseMode: 'balanced', ...options.preferences };
     const config = { geminiLiveModel: 'gemini-3.8-live', groqModel: 'test-chat', ...options.config };
+    const savedTranscript = options.savedTranscript || [{ text: 'We discussed data pipelines', timestamp: Date.now() }];
     const storage = {
         getConfig: () => config, getPreferences: () => preferences,
         getAvailableModel: () => options.model || 'selected-http-model',
@@ -33,7 +34,7 @@ function geminiFixture(options = {}) {
         getFreeAiApiKey: options.getFreeAiApiKey || (() => 'freeai-test-key'),
         getMistralApiKey: options.getMistralApiKey || (() => 'mistral-test-key'),
         incrementLimitCount() {}, incrementCharUsage() {},
-        getSession: () => ({ liveTranscript: options.savedTranscript || [{ text: 'We discussed data pipelines', timestamp: Date.now() }] }),
+        getSession: () => ({ liveTranscript: savedTranscript }),
     };
     const readySession = { close() {}, sendRealtimeInput: data => realtime.push(data), sendClientContent: data => clientContent.push(data) };
     class AI {

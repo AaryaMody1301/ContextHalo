@@ -174,7 +174,9 @@ function runSessionRequest(kind, work, options = {}) {
         controllers.delete(controller);
         controller.abort(abortError('Request finished'));
     });
-    queues.set(lane, result.catch(() => {}));
+    // A queued caller can cancel before its predecessor finishes. Reject that
+    // caller immediately, but keep the lane occupied until both have settled.
+    queues.set(lane, Promise.allSettled([previous, result]).then(() => {}));
     return result;
 }
 

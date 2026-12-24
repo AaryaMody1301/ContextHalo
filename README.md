@@ -89,7 +89,7 @@ The portable app does not silently download, replace, or execute an update. Repl
 
 The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0 and later require manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
 
-To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.0.1 release notes](docs/RELEASE_1_0_1.md).
+To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.0.2 release notes](docs/RELEASE_1_0_2.md).
 
 Release artifacts receive GitHub artifact provenance attestations. With the GitHub CLI installed, a downloaded executable can be checked against this repository with:
 
@@ -154,7 +154,11 @@ Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.c
 - **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
 - **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
 
-FreeAI handles questions and screenshots through `auto/coding:free`. It can route successive requests to different models. Image support, latency and answer quality can vary. A failed request does not switch to a paid route or another provider. A temporary rate limit pauses further requests for the indicated delay or 30 seconds if no delay is supplied.
+FreeAI handles questions and screenshots through `auto/coding:free`. It can route successive requests to different models. Image support, latency and answer quality can vary. A failed request does not switch to a paid route or another provider. If an image is unsupported, type the visible details or explicitly choose a different provider. For a context limit, shorten the question or start a fresh session with fewer notes.
+
+FreeAI [documents a limit of two active tasks](https://www.freeai.com/docs/errors) across the account. ContextHalo serializes voice and text, with one separate screen request. A task limit or HTTP 429 pauses FreeAI requests until the indicated time, or for 30 seconds if there is no delay. Speech captured during the pause is discarded. Repeat your question when the pause ends. A Groq transcription limit alone leaves text and screenshots available.
+
+Interrupted replies stay marked **Incomplete**. The **Copy response** button is disabled for these fragments. Only completed answers enter History and follow-up context. Retry a typed question from **Session details** or review a fresh crop before sending again.
 
 Text and speech prompts may include the last three exchanges and a recent screen answer. Follow-ups do not send the previous image again. The **Share custom instructions and session notes with FreeAI** switch is off by default. Turning it on permits the session title, goal, notes and custom instructions, plus library and clipboard context only when their separate switches are enabled. Reviewed crops still use only the question, masked image and any expressly attached source.
 

@@ -5,7 +5,7 @@ const { mainRenderer, trustedSessionSender } = require('./mainWindowIpc');
 const { ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, getFreeAiApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
-const { FREEAI_MODEL, streamFreeAi, classifyFreeAiFailure } = require('./freeai');
+const { FREEAI_MODEL, streamFreeAi, classifyFreeAiFailure, freeAiRetryAt } = require('./freeai');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
 const { listProviderModels } = require('./providerModelRegistry');
@@ -1271,13 +1271,15 @@ async function sendToFreeAi(text, image) {
         apiKey: getFreeAiApiKey(), messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
         onText: (partial, model) => {
             assertCurrentRequest();
-            sendToRenderer(first ? 'new-response' : 'update-response', partial, { ...getRequestMetadata(), model });
+            sendToRenderer(first ? 'new-response' : 'update-response', partial, { ...getRequestMetadata(), model, incomplete: true });
             first = false;
         },
     });
     assertCurrentRequest();
     if (image) saveScreenAnalysis(text, result.text, result.model);
     else saveConversationTurn(text, result.text);
+    // Only a validated finish can make a streamed fragment a completed answer.
+    sendToRenderer('update-response', result.text, { ...getRequestMetadata(), model: result.model, incomplete: false });
     return { success: true, ...result };
 }
 
@@ -1363,6 +1365,25 @@ function reportUserRequestResult(result, operation) {
 
 function usesLocalWhisper() {
     return currentProviderMode === 'local' || (currentProviderMode === 'freeai' && sessionParams?.speech === 'local');
+}
+
+let lastWhisperCooldown = 0;
+function processWhisperAudio(data, mimeType) {
+    try {
+        const local = getLocalAi();
+        const retryAt = currentProviderMode === 'freeai' && freeAiRetryAt();
+        if (retryAt) {
+            // Don't retain pre-pause speech or replay it when FreeAI accepts work again.
+            if (lastWhisperCooldown !== retryAt) local.resetLocalAudio();
+            lastWhisperCooldown = retryAt;
+            return { success: true, ignored: true, retryAt };
+        }
+        local.processLocalAudio(resamplePcm16Mono(Buffer.from(data, 'base64'), parsePcmSampleRate(mimeType), 24000));
+        return { success: true };
+    } catch (error) {
+        console.warn('Error sending local audio:');
+        return { success: false, error: error.message };
+    }
 }
 
 async function closeActiveProviderSession(geminiSessionRef) {
@@ -1657,16 +1678,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (usesLocalWhisper()) {
-            try {
-                const pcmBuffer = Buffer.from(data, 'base64');
-                getLocalAi().processLocalAudio(resamplePcm16Mono(pcmBuffer, parsePcmSampleRate(mimeType), 24000));
-                return { success: true };
-            } catch (error) {
-                console.warn('Error sending local audio:');
-                return { success: false, error: error.message };
-            }
-        }
+        if (usesLocalWhisper()) return processWhisperAudio(data, mimeType);
         if (currentProviderMode === 'groq') {
             // The installed runtime wrapper owns Groq VAD and transcription.
             return { success: false, error: 'Groq audio capture is not initialized' };
@@ -1690,16 +1702,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (usesLocalWhisper()) {
-            try {
-                const pcmBuffer = Buffer.from(data, 'base64');
-                getLocalAi().processLocalAudio(resamplePcm16Mono(pcmBuffer, parsePcmSampleRate(mimeType), 24000));
-                return { success: true };
-            } catch (error) {
-                console.warn('Error sending local mic audio:');
-                return { success: false, error: error.message };
-            }
-        }
+        if (usesLocalWhisper()) return processWhisperAudio(data, mimeType);
         // Groq microphone capture is also owned by the runtime VAD wrapper.
         if (currentProviderMode === 'groq') return { success: false, error: 'Groq audio capture is not initialized' };
         if (!geminiSessionRef.current) return { success: false, error: 'No active Gemini session' };
