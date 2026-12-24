@@ -1,6 +1,6 @@
 // Fit composed text using the running model's tokenizer. Reserve space for chat
 // framing and image embeddings; the runner remains authoritative for vision size.
-async function fitLocalRequest(request, originalMessages, contextTokens, tokenize) {
+async function fitLocalRequest(request, originalMessages, contextTokens, tokenize, alternatives = []) {
     const messages = request.messages.map(message => ({ ...message }));
     const user = messages.findLast(message => message.role === 'user');
     const baseInstruction = originalMessages.find(message => message.role === 'system')?.content || '';
@@ -26,9 +26,12 @@ async function fitLocalRequest(request, originalMessages, contextTokens, tokeniz
         // the referent of a follow-up. Never cut a source or a number in half.
         if ((old < 0 || messages[end] === user) && system && system.content !== baseInstruction) {
             const composed = system.content;
-            system.content = baseInstruction;
-            const compact = await fit();
-            if (compact) return compact;
+            for (const instruction of new Set([...alternatives, baseInstruction])) {
+                if (instruction === composed) continue;
+                system.content = instruction;
+                const compact = await fit();
+                if (compact) return compact;
+            }
             system.content = composed;
         }
         if (old < 0) break;

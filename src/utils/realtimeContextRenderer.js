@@ -87,7 +87,7 @@ export async function flushSessionContext() {
     const id = await resolveSessionId();
     if (!id || epoch !== generation || id !== currentSessionId) return;
 
-    const snapshot = { liveTranscript: [...transcriptEntries], markers: [...markers] };
+    const snapshot = { rollingContext: true, liveTranscript: [...transcriptEntries], markers: [...markers] };
     const result = await contextHalo.storage.saveSession(id, snapshot);
     if (result?.success === false) throw new Error('Could not save transcript and markers.');
     if (epoch === generation && error) {

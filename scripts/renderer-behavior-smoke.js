@@ -134,10 +134,12 @@ async function rendererBehaviorSmoke() {
                 return submissions.length === 1 ? { success: false, error: 'Controlled limit' } : { success: true, text: 'Done' };
             };
             await setDraft('Why use idempotent ingestion?');
+            verify(root.querySelector('.attach-area').textContent.trim() === 'Preview area'
+                && root.querySelector('.analyze-btn').textContent.trim() === 'Send screen now', 'Screen actions identify immediate submission');
             root.querySelector('.attach-area').click();
             await waitUntil(() => root.querySelector('.preview-dialog')?.open && !assistant.regionSelecting);
             const dialog = root.querySelector('.preview-dialog');
-            verify(dialog.querySelector('textarea').value === input.value && frames.length === 1, 'Attach area previews one frame and the existing question');
+            verify(dialog.querySelector('textarea').value === input.value && frames.length === 1, 'Preview area shows one frame and the existing question');
             const canvas = frames[0];
             const sample = () => canvas.getContext('2d').getImageData(161, 81, 1, 1).data[0];
             canvas.focus();
@@ -233,6 +235,18 @@ async function rendererBehaviorSmoke() {
         home.shadowRoot.querySelector('.start-button').click();
         await waitUntil(() => starts === 2);
         const providerChoice = home.shadowRoot.querySelector('#provider-choice');
+        providerChoice.value = 'freeai'; providerChoice.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites; await settle(home);
+        const speech = home.shadowRoot.querySelector('#freeai-speech');
+        verify((await api.storage.getPreferences()).providerMode === 'freeai' && speech?.value === 'local'
+            && home.shadowRoot.querySelector('#whisper-model') && home.shadowRoot.querySelector('#provider-api-key')?.type === 'password'
+            && !home._freeaiShareContext, 'FreeAI defaults to local Whisper and private session notes');
+        speech.value = 'groq'; speech.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites; await settle(home);
+        verify((await api.storage.getPreferences()).freeaiSpeech === 'groq' && !home.shadowRoot.querySelector('#whisper-model'),
+            'The explicit Groq speech choice persists through the sandboxed bridge');
+        speech.value = 'local'; speech.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites; await settle(home);
         home._groqCatalogError = 'Groq catalog error fixture';
         providerChoice.value = 'mistral'; providerChoice.dispatchEvent(new Event('change', { bubbles: true }));
         await home._configurationWrites; await settle(home);

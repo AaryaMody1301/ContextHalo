@@ -19,8 +19,8 @@ test('release attestation fails closed when protected capture fails or is missin
         for (const capture of ['failure', 'cancelled', 'skipped', 'success']) {
             const actual = vm.runInNewContext(expression, {
                 github: { event_name: 'push', repository: 'AaryaMody1301/ContextHalo', ref: 'refs/heads/main' }, inputs: { publish: false },
-                needs: { 'source-check': { result: 'success' }, build: { result: 'success', outputs: { artifact_id: '88' } }, 'capture-exclusion': { result: capture } },
-                cancelled: () => false,
+                needs: { 'source-check': { result: 'success' }, build: { result: 'success', outputs: { artifact_id: '88', version: '0.9.0' } }, 'capture-exclusion': { result: capture } },
+                cancelled: () => false, startsWith: (value, prefix) => value.startsWith(prefix),
             });
             assert.equal(actual, capture === 'success', capture);
         }

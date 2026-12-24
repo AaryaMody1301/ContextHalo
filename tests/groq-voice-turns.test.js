@@ -266,3 +266,25 @@ test('voice answers keep the cited source, active UI session and model quota tog
     assert.equal(saved.sources[0].version, answerEvent[2].sources[0].version);
     assert.equal(saved.sources[0].text, undefined);
 });
+
+test('FreeAI with guarded Groq speech sends audio only to Groq and the resulting text only to FreeAI', async t => {
+    const calls = [];
+    const f = geminiFixture({ audio: true, preferences: { freeaiSpeech: 'groq', usageGuard: true },
+        fetch: async (url, init) => {
+            calls.push({ url, init });
+            return url.endsWith('/transcriptions') ? Response.json({ text: 'What is six plus six?' }) : answer();
+        } });
+    t.after(() => f.close());
+    const result = await f.start('freeai');
+    assert.equal(result.success, true, result.error);
+    await audio(f, 1, true);
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, 'https://api.groq.com/openai/v1/audio/transcriptions');
+    assert.ok(calls[0].init.body.get('file'));
+    assert.equal(calls[1].url, 'https://www.freeai.com/api/v1/chat/completions');
+    assert.match(calls[1].init.body, /six plus six/);
+    assert.doesNotMatch(calls[1].init.body, /groq-test-key|audio\/wav/);
+    assert.equal(f.api.getCurrentSessionData().history.length, 1);
+});

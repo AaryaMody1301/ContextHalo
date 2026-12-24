@@ -1,5 +1,5 @@
 const storage = require('../storage');
-const { isReviewedScreen, recordKnowledgeSources } = require('./sessionRequests');
+const { isReviewedScreen, recordKnowledgeSources, markContextTrimmed } = require('./sessionRequests');
 const { createGroqBudget } = require('./usageGuard');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
@@ -22,6 +22,7 @@ function matchProviderEndpoint(input) {
         if (pathname === '/openai/v1/chat/completions') return 'groq-chat';
         if (pathname === '/openai/v1/audio/transcriptions') return 'groq-transcription';
     }
+    if (origin === 'https://www.freeai.com' && pathname === '/api/v1/chat/completions') return 'freeai-chat';
     if (origin === 'https://api.mistral.ai' && pathname === '/v1/chat/completions') return 'mistral-chat';
     if (origin === 'https://generativelanguage.googleapis.com'
         && /^\/v1(?:beta|alpha)?\/models\/[^/]+:(?:generateContent|streamGenerateContent)$/.test(pathname)) return 'gemini-http';
@@ -54,13 +55,34 @@ function classifyProviderRequest(input, init) {
     return inspectProviderRequest(input, init).kind;
 }
 
+function addLocalRules(messages) {
+    const system = messages.find(message => message?.role === 'system');
+    if (typeof system?.content !== 'string') return;
+    system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
+        + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
+}
+
+// Recompose whole optional sections. Never parse prompt text for delimiters or
+// send partial source excerpts whose saved version would no longer match.
+function localFallbacks(kind, messages, preferences) {
+    if (isReviewedScreen()) return [];
+    const pack = { ...preferences.sessionPack, clipboardText: '' };
+    const notes = appendPackToMessages(messages, 'local', { sessionPack: pack });
+    return [notes, messages].map(input => {
+        const { messages: compact } = tuneChatRequestBody({ messages: input }, preferences.responseMode);
+        if (kind === 'local-text') addLocalRules(compact);
+        return compact.find(message => message.role === 'system')?.content || '';
+    });
+}
+
 function composeChatRequest(kind, init, body, preferences) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return init;
 
     const scope = kind.startsWith('local-') ? 'local' : 'cloud';
     let messages = body.messages;
     const reviewed = isReviewedScreen();
-    if (!reviewed) {
+    const freeai = kind.startsWith('freeai-');
+    if (!reviewed && (!freeai || preferences.freeaiShareContext === true)) {
         try {
             messages = augmentMessages(messages, scope, preferences);
         } catch {
@@ -69,15 +91,13 @@ function composeChatRequest(kind, init, body, preferences) {
         messages = appendPackToMessages(messages, scope, preferences);
     }
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
+    if (kind === 'local-text') addLocalRules(request.messages);
 
-    if (kind === 'local-text' && Array.isArray(request.messages)) {
-        const system = request.messages.find(message => message?.role === 'system');
-        if (typeof system?.content === 'string') {
-            system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
-                + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
-        }
+    if (freeai) {
+        // Leave room for reasoning on the free route. Groq counters only apply to Groq calls.
+        request.max_tokens = preferences.usageGuard === true || preferences.responseMode === 'instant' ? 1024
+            : preferences.responseMode === 'detailed' ? 4096 : 2048;
     }
-
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);
@@ -96,12 +116,12 @@ function composeChatRequest(kind, init, body, preferences) {
     };
 }
 
-function createProviderFetch(send, getActiveSessionId = () => null) {
-    const reserve = createGroqBudget();
+function createProviderFetch(send, getActiveSessionId = () => null, reserve = createGroqBudget()) {
     return async (input, init = {}) => {
         const { kind, body } = inspectProviderRequest(input, init);
         const groq = kind?.startsWith('groq-') === true;
-        const preferences = groq || body ? storage.getPreferences(groq) || {} : {};
+        const strict = groq || kind?.startsWith('freeai-') === true;
+        const preferences = strict || body ? storage.getPreferences(strict) || {} : {};
         let requestInit = composeChatRequest(kind, init, body, preferences);
         if (kind?.startsWith('local-') && init.contextHaloContextTokens && body?.messages) {
             const contextTokens = init.contextHaloContextTokens || 8192;
@@ -122,9 +142,12 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
                 }
                 if (!Array.isArray(result?.tokens)) throw Object.assign(new Error('The local tokenizer returned an invalid response.'), { code: 'LOCAL_TOKENIZER' });
                 return result.tokens.length;
-            });
+            }, localFallbacks(kind, body.messages, preferences));
             const instruction = JSON.parse(requestInit.body).messages.find(message => message.role === 'system')?.content;
-            if (!isReviewedScreen() && fitted.messages.find(message => message.role === 'system')?.content !== instruction) recordKnowledgeSources([]);
+            if (!isReviewedScreen() && fitted.messages.find(message => message.role === 'system')?.content !== instruction) {
+                recordKnowledgeSources([]);
+                markContextTrimmed?.();
+            }
             requestInit = { ...requestInit, body: JSON.stringify(fitted) };
         }
         const transcription = kind === 'groq-transcription' ? 'groq' : kind === 'local-whisper' ? 'local' : null;
@@ -142,7 +165,7 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
         if (!transcription) return send(input, requestInit, kind, guarded);
 
         const sessionId = getActiveSessionId();
-        const response = await send(input, requestInit, kind, guarded);
+        const response = await send(input, requestInit, kind, guarded || init.contextHaloSingleAttempt === true);
         observeTranscriptResponse(response, transcription, sessionId, getActiveSessionId);
         return response;
     };

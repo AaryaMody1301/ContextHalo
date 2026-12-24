@@ -1,10 +1,10 @@
 const { normalizeTranscriptEvent } = require('./realtimeContextCore');
 function sanitizeTranscriptHistory(value) {
-    return Array.isArray(value) ? value.map(normalizeTranscriptEvent).filter(Boolean).slice(-1000) : [];
+    return Array.isArray(value) ? value.map(normalizeTranscriptEvent).filter(Boolean).slice(-50000) : [];
 }
 function sanitizeMarkers(value) {
     const types = new Set(['important', 'decision', 'action', 'question']);
-    return Array.isArray(value) ? value.filter(item => item && types.has(item.type)).slice(-500).map(item => ({
+    return Array.isArray(value) ? value.filter(item => item && types.has(item.type)).slice(-25000).map(item => ({
         type: item.type, timestamp: Number(item.timestamp) || Date.now(),
         transcript: typeof item.transcript === 'string' ? item.transcript.slice(0, 2000) : '',
     })) : [];

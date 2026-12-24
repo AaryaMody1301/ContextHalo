@@ -108,3 +108,17 @@ test('a read failure cannot silently disable the guard or cause a Groq upload', 
     await assert.rejects(send('https://api.groq.com/openai/v1/audio/transcriptions'), /Unreadable preferences/);
     assert.equal(uploads, 0);
 });
+
+test('guard details report remaining rolling usage and next credit without charging for inspection', () => {
+    const reserve = createGroqBudget();
+    reserve('groq-image', imageModel, 0, 100);
+    reserve('groq-text', imageModel, 0, 300);
+    reserve('groq-transcription', audioModel, 2, 500);
+    const first = reserve.snapshot(600);
+    assert.deepEqual(first.find(row => row.model === imageModel && row.label === 'images/min'),
+        { model: imageModel, label: 'images/min', remaining: 2, limit: 3, nextAt: 60100 });
+    assert.equal(first.find(row => row.model === audioModel && row.label === 'audio seconds/hour').remaining, 1790);
+    assert.deepEqual(reserve.snapshot(600), first);
+    assert.equal(reserve.snapshot(60100).some(row => row.label === 'images/min'), false);
+    assert.deepEqual(reserve.snapshot(86400500), []);
+});

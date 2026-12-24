@@ -171,6 +171,9 @@ export class MainView extends LitElement {
             gap: 2px;
         }
 
+        input[type=checkbox] { width: auto; flex: none; margin: 0 6px 0 0; vertical-align: middle; }
+        label[for=local-offline], .usage-guard label { display: flex; align-items: center; gap: 4px; }
+
         .form-label {
             font-size: var(--font-size-xs);
             font-weight: var(--font-weight-medium);
@@ -635,6 +638,11 @@ export class MainView extends LitElement {
         .launch-heading h2 { font-size:20px; line-height:1.35; margin:0; color:var(--text-primary); }
         .primary-action { flex-shrink:0; min-width:172px; text-align:center; }
         .start-button { background:var(--accent); color:var(--bg-app); min-height:44px; }
+        .launch-card .launch-option {
+            justify-self:start; min-height:34px; padding:7px 12px; font-weight:600;
+            border:1px solid var(--border-strong); border-radius:8px; background:var(--bg-elevated);
+        }
+        .launch-card .launch-option:hover { border-color:var(--accent); }
         .readiness, .launch-summary { margin:0; font-size:14px; line-height:1.6; color:var(--text-secondary); }
         .setup-choices { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
         .provider-fields { border:0; padding:0; margin:0; min-width:0; }
@@ -692,6 +700,9 @@ export class MainView extends LitElement {
         _savedKeys: { state: true },
         _geminiKey: { state: true },
         _groqKey: { state: true },
+        _freeaiKey: { state: true },
+        _freeaiSpeech: { state: true },
+        _freeaiShareContext: { state: true },
         _mistralKey: { state: true },
         _mistralModel: { state: true },
         _geminiLiveModel: { state: true },
@@ -736,9 +747,12 @@ export class MainView extends LitElement {
         this.onCancelDownload = () => {};
 
         this._mode = 'groq';
-        this._savedKeys = { gemini: false, groq: false, mistral: false };
+        this._savedKeys = { gemini: false, groq: false, mistral: false, freeai: false };
         this._geminiKey = '';
         this._groqKey = '';
+        this._freeaiKey = '';
+        this._freeaiSpeech = 'local';
+        this._freeaiShareContext = false;
         this._mistralKey = '';
         this._mistralModel = MISTRAL_MODELS.find(model => model.recommended).id;
         this._geminiLiveModel = GEMINI_DEFAULTS.live;
@@ -755,7 +769,7 @@ export class MainView extends LitElement {
         this._whisperModel = 'tiny.en';
         this.selectedLanguage = 'en-US';
 
-        this._catalogEpochs = { gemini: 0, groq: 0, mistral: 0 };
+        this._catalogEpochs = { gemini: 0, groq: 0, mistral: 0, freeai: 0 };
         this._catalogTimers = {};
         this._keySavePromise = Promise.resolve();
         this._geminiHttpModel = GEMINI_DEFAULTS.screen;
@@ -783,7 +797,9 @@ export class MainView extends LitElement {
                 await contextHalo.storage.updatePreference('providerMode', this._mode);
             }
 
-            this._savedKeys = { gemini: credentialStatus.gemini === true, groq: credentialStatus.groq === true, mistral: credentialStatus.mistral === true };
+            this._savedKeys = { gemini: credentialStatus.gemini === true, groq: credentialStatus.groq === true, mistral: credentialStatus.mistral === true, freeai: credentialStatus.freeai === true };
+            this._freeaiSpeech = prefs.freeaiSpeech === 'groq' ? 'groq' : 'local';
+            this._freeaiShareContext = prefs.freeaiShareContext === true;
             this._geminiLiveModel = config.geminiLiveModel || GEMINI_DEFAULTS.live;
             this._geminiHttpModel = config.geminiHttpModel || GEMINI_DEFAULTS.screen;
             this._geminiScreenModel = config.geminiScreenModel || 'same-as-text';
@@ -800,8 +816,8 @@ export class MainView extends LitElement {
             this._localBackend = prefs.localBackend === 'cpu' ? 'cpu' : 'auto';
             this._whisperModel = prefs.whisperModel || 'tiny.en';
             this.selectedLanguage = prefs.selectedLanguage || 'en-US';
-            if (this._savedKeys?.gemini) void this._refreshProviderModels('gemini');
-            if (this._savedKeys?.groq) void this._refreshProviderModels('groq');
+            if (this._mode !== 'freeai' && this._savedKeys?.gemini) void this._refreshProviderModels('gemini');
+            if (this._mode !== 'freeai' && this._savedKeys?.groq) void this._refreshProviderModels('groq');
 
             this._setupOpen = !this._hasConfiguredProvider();
             this.requestUpdate();
@@ -843,7 +859,7 @@ export class MainView extends LitElement {
     // ── Persistence ──
 
     async _saveMode(mode) {
-        if (this.sessionActive || this.isInitializing || !['byok', 'groq', 'local', 'mistral'].includes(mode)) return;
+        if (this.sessionActive || this.isInitializing || !['byok', 'groq', 'local', 'mistral', 'freeai'].includes(mode)) return;
         this._mode = mode;
         this._keyError = false;
         this._setupOpen = !this._hasConfiguredProvider();
@@ -897,16 +913,17 @@ export class MainView extends LitElement {
         this._keyDraftDirty = false;
         value = String(value || '').trim();
         const gemini = provider === 'gemini';
-        const keyField = { gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider];
+        const keyField = { gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey', freeai: '_freeaiKey' }[provider];
         if (!keyField) return Promise.resolve();
         this[keyField] = value;
         this._keyError = false;
         this._catalogEpochs[provider]++;
-        if (provider !== 'mistral') this[gemini ? '_geminiCatalogLoading' : '_groqCatalogLoading'] = false;
+        if (gemini || provider === 'groq') this[gemini ? '_geminiCatalogLoading' : '_groqCatalogLoading'] = false;
         clearTimeout(this._catalogTimers[provider]);
         // Serialize key writes; Start awaits the latest write. No key is logged.
         this._keySavePromise = this._keySavePromise.catch(() => {}).then(async () => {
             const result = await (gemini ? contextHalo.storage.setApiKey(value)
+                : provider === 'freeai' ? contextHalo.storage.setFreeAiApiKey(value)
                 : provider === 'mistral' ? contextHalo.storage.setMistralApiKey(value) : contextHalo.storage.setGroqApiKey(value));
             if (result?.success === false) throw new Error('Credential storage rejected the update.');
         }).then(() => {
@@ -915,7 +932,7 @@ export class MainView extends LitElement {
             this[keyField] = '';
             this._keyError = false;
             this.startError = '';
-            if (provider !== 'mistral' && value.length >= 20) this._catalogTimers[provider] = setTimeout(() => this._refreshProviderModels(provider, true), 1200);
+            if ((gemini || provider === 'groq') && value.length >= 20) this._catalogTimers[provider] = setTimeout(() => this._refreshProviderModels(provider, true), 1200);
         }).catch(() => {
             if (this[keyField] !== value) return;
             this._keyError = true;
@@ -926,7 +943,7 @@ export class MainView extends LitElement {
     }
 
     async _refreshProviderModels(provider, forceRefresh = false) {
-        if (provider === 'mistral' || this._mode === 'local') return;
+        if (!['gemini', 'groq'].includes(provider) || ['local', 'freeai'].includes(this._mode)) return;
         const gemini = provider === 'gemini';
         const loading = gemini ? '_geminiCatalogLoading' : '_groqCatalogLoading';
         const errorKey = gemini ? '_geminiCatalogError' : '_groqCatalogError';
@@ -1119,14 +1136,19 @@ export class MainView extends LitElement {
 
     async _validateAndStart(screenOnly) {
         const provider = this._mode === 'byok' ? 'gemini' : this._mode;
-        const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey' }[provider]] || '';
+        const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey', freeai: '_freeaiKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
         await Promise.all([this._keySavePromise, this._configurationWrites]);
         if (this._saveError || this._keyError || this.isInitializing) { this._setupOpen = true; return; }
+        if (this._missingSpeechKey(screenOnly)) {
+            this.startError = 'Save a key under Groq API or choose local Whisper for speech.';
+            this._setupOpen = true;
+            return;
+        }
         if (!this._hasConfiguredProvider(screenOnly)) {
             this.startError = this._mode === 'local'
                 ? (screenOnly || this._audioMode === 'off') ? 'Choose a local language model before starting.' : 'Choose a local language model and transcription model before starting.'
-                : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key and review model settings before starting.`;
+                : `Enter a ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: 'FreeAI' }[provider]} API key and review model settings before starting.`;
             this._setupOpen = true;
             this._keyError = this._mode !== 'local';
             await this.updateComplete;
@@ -1147,11 +1169,17 @@ export class MainView extends LitElement {
     }
 
     _localLanguageError() {
-        return this._mode === 'local' && this._audioMode !== 'off' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
+        return (this._mode === 'local' || (this._mode === 'freeai' && this._freeaiSpeech === 'local'))
+            && this._audioMode !== 'off' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
             ? 'The selected local Whisper model is English-only. Select English in Settings or use Gemini/Groq for this language.' : '';
     }
 
+    _missingSpeechKey(screenOnly = false) {
+        return this._mode === 'freeai' && this._freeaiSpeech === 'groq' && !screenOnly && this._audioMode !== 'off' && !this._savedKeys?.groq;
+    }
+
     _hasConfiguredProvider(screenOnly = false) {
+        if (this._mode === 'freeai') return Boolean(this._savedKeys?.freeai || this._freeaiKey.trim()) && !this._missingSpeechKey(screenOnly);
         if (this._mode === 'local') return Boolean(this._localLlmModel.trim() && (screenOnly || this._audioMode === 'off' || this._whisperModel.trim()));
         if (this._mode === 'mistral') return Boolean(this._savedKeys?.mistral || this._mistralKey.trim()) && MISTRAL_MODELS.some(model => model.id === this._mistralModel);
         return this._mode === 'groq' ? Boolean((this._savedKeys?.groq || this._groqKey.trim()) && this._groqModel.trim() && this._groqImageModel.trim() && this._groqTranscriptionModel.trim())
@@ -1164,10 +1192,14 @@ export class MainView extends LitElement {
         if (this._saveState === 'saving') return 'Saving configuration. Start will wait for it to finish.';
         if (this._saveError || this._keyError) return 'Resolve the unsaved configuration below before starting.';
         if (this._localLanguageError()) return this._localLanguageError();
+        if (this._missingSpeechKey()) return 'Groq speech needs a saved Groq key. You can still ask about your screen with audio off.';
         if (!this._hasConfiguredProvider()) return 'First-time setup: add a provider key below, or choose Local AI.';
         if (this._audioMode === 'off' && this._mode !== 'mistral') {
             return 'Meeting audio is off. To capture other participants, choose Speaker Only under Settings → Audio Input.';
         }
+        if (this._mode === 'freeai') return this._freeaiSpeech === 'groq'
+            ? 'Groq receives speech clips. FreeAI receives transcripts, questions and requested screenshots.'
+            : 'Whisper runs on this PC. FreeAI receives transcripts, questions and requested screenshots.';
         if (this._mode === 'local' && this._localOffline) return 'Offline is selected. Start checks the cached runners and models.';
         if (this._mode === 'local') return 'Start checks your local runners and models. First use may require downloads.';
         return this._mode === 'byok' ? 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
@@ -1175,21 +1207,24 @@ export class MainView extends LitElement {
     }
 
     _renderLaunch() {
-        const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral' }[this._mode] || 'Provider';
+        const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral', freeai: 'FreeAI' }[this._mode] || 'Provider';
         const audio = this._mode === 'mistral' ? 'Text and screenshots; audio off'
             : { off: 'Audio off', speaker_only: 'Speaker audio', mic_only: 'Microphone', both: 'Microphone and speaker audio' }[this._audioMode] || 'Audio input';
-        const { captureState, captureSourceUnavailable } = getContextState();
+        const { captureState, captureSourceUnavailable, sessionPack } = getContextState();
+        const notes = !sessionPack?.notes?.trim() ? 'No session notes'
+            : this._mode === 'local' || (this._mode === 'freeai' && !this._freeaiShareContext)
+                ? 'Notes stay on this PC' : 'Notes shared with ' + provider;
         return html`<section class="launch-card" aria-label="Start or return to session">
             <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
-            ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link"
+            ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link launch-option"
                 ?disabled=${this.isInitializing || this._configurationLoading || this._startPending || this.downloadProgress?.active || this.retryBlocked || getContextState().cloudConsentSaving}
                 @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
                 <p class="form-hint">Uses General assistant with audio off for this session only. Your usual profile and audio settings stay saved.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
-            <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio}<br />
+            <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio} · ${notes}<br />
                 ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
             ${!this.sessionActive && this._mode !== 'mistral' && this._audioMode !== 'off' ? html`
-                <button type="button" class="mode-link" ?disabled=${this.isInitializing || this._configurationLoading || this._startPending}
+                <button type="button" class="mode-link launch-option" ?disabled=${this.isInitializing || this._configurationLoading || this._startPending}
                     @click=${this._checkInputs}>${this._deviceCheck ? 'Stop test' : 'Test audio locally'}</button>
                 <span class="form-hint" role="status">${this._deviceReport || (this._audioMode === 'mic_only' ? 'Checks your microphone without uploading audio.'
                     : 'Windows briefly opens display capture for speaker audio. No recording or upload.')}</span>
@@ -1298,19 +1333,19 @@ export class MainView extends LitElement {
                     @change=${event => this._changeCloudContext(event.currentTarget)} /> Share relevant excerpts from enabled knowledge sources</label>
                 <label><input type="checkbox" name="cloudClipboardEnabled" .checked=${cloudContext.cloudClipboardEnabled}
                     @change=${event => this._changeCloudContext(event.currentTarget)} /> Share clipboard text added to the session</label>
-                <p class="form-hint">These choices apply to future Gemini, Groq, and Mistral sessions. Local AI can use both on this device.
-                    The title, goal, and notes above go to the selected provider.</p>
+                <p class="form-hint">These choices apply to Gemini, Groq and Mistral. They also receive the session title, goal and notes.
+                    FreeAI requires separate permission under provider setup. Local AI uses context on this device.</p>
             </fieldset>
             ${error ? html`<p role="alert">${error}</p>` : ''}
         </details>`;
     }
 
     _renderStartButton() {
-        const downloading = this._mode === 'local' && this.downloadProgress.active;
+        const downloading = (this._mode === 'local' || this._mode === 'freeai') && this.downloadProgress.active;
         return html`<div class="primary-action">
             <button type="button" class="start-button" aria-describedby="start-shortcut"
                 ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._startPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
-                @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? 'Preparing local AI...' : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
+                @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? (this._mode === 'freeai' ? 'Preparing Whisper...' : 'Preparing local AI...') : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>
             ${downloading ? html`<div class="download-controls"><span>${this.downloadProgress.label || 'Downloading local AI files'}${Number.isFinite(this.downloadProgress.percentage) ? `: ${this.downloadProgress.percentage}%` : ''}</span>
                 <button type="button" class="download-cancel" @click=${this.onCancelDownload}>Cancel download</button></div>` : ''}
@@ -1331,11 +1366,51 @@ export class MainView extends LitElement {
     }
 
 
+    _renderWhisperPicker() {
+        return html`
+            <div class="whisper-label-row">
+                <label class="form-label" for="whisper-model">Whisper model</label>
+                ${this.whisperDownloading ? html`<div class="whisper-spinner"></div>` : ''}
+            </div>
+            <select id="whisper-model" .value=${this._whisperModel} @change=${e => this._saveWhisperModel(e.target.value)}>
+                <option value="tiny.en" ?selected=${this._whisperModel === 'tiny.en'}>Tiny English (75 MB, fastest)</option>
+                <option value="base.en" ?selected=${this._whisperModel === 'base.en'}>Base English (142 MB)</option>
+                <option value="small.en" ?selected=${this._whisperModel === 'small.en'}>Small English (466 MB, most accurate)</option>
+            </select>
+            <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._mode === 'local' && this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>`;
+    }
+
+    _renderFreeAiSettings() {
+        const groq = this._freeaiSpeech === 'groq';
+        return html`<div class="form-group">
+            <label class="form-label" for="freeai-speech">Transcribe audio with</label>
+            <select id="freeai-speech" .value=${this._freeaiSpeech} @change=${event => {
+                this._freeaiSpeech = event.target.value;
+                this.startError = '';
+                void this._persistConfiguration('preference', 'freeaiSpeech', this._freeaiSpeech);
+            }}>
+                <option value="local" ?selected=${!groq}>Local Whisper (on this PC)</option>
+                <option value="groq" ?selected=${groq}>Groq Whisper (cloud)</option>
+            </select>
+            ${groq ? html`<p class="form-hint">Groq receives speech clips using ${this._groqTranscriptionModel}. Its own usage limits apply.
+                ${this._savedKeys.groq ? 'Groq key saved.' : 'Select Groq API above to save its key, then return to FreeAI.'}</p>`
+                : html`<p class="form-hint">Audio stays on this PC. First use may download a verified Whisper runner and model.</p>${this._renderWhisperPicker()}`}
+            <p class="form-hint">FreeAI routes transcripts, questions, recent turns and requested screenshots through auto/coding:free.
+                The model and image support can vary. Upstream providers may use requests for training. Avoid sensitive material.</p>
+            <label><input type="checkbox" .checked=${this._freeaiShareContext} @change=${event => {
+                this._freeaiShareContext = event.target.checked;
+                void this._persistConfiguration('preference', 'freeaiShareContext', this._freeaiShareContext);
+            }} /> Share custom instructions and session notes with FreeAI</label>
+            <p class="form-hint">Also allows library excerpts and clipboard text when enabled under Cloud context sharing.</p>
+        </div>`;
+    }
+
     _renderHostedProvider(provider) {
         const gemini = provider === 'gemini';
         const mistral = provider === 'mistral';
-        const label = gemini ? 'Gemini' : mistral ? 'Mistral' : 'Groq';
-        const keyField = gemini ? '_geminiKey' : mistral ? '_mistralKey' : '_groqKey';
+        const freeai = provider === 'freeai';
+        const label = freeai ? 'FreeAI' : gemini ? 'Gemini' : mistral ? 'Mistral' : 'Groq';
+        const keyField = freeai ? '_freeaiKey' : gemini ? '_geminiKey' : mistral ? '_mistralKey' : '_groqKey';
         const catalog = gemini ? this._geminiCatalog : this._groqCatalog;
         const all = catalog?.all || [];
         const fields = gemini ? [
@@ -1359,13 +1434,13 @@ export class MainView extends LitElement {
                 all: catalog?.transcription || [], currentModel: all.find(model => model.id === this._groqTranscriptionModel),
                 allowAdvanced: false, onSave: this._saveGroqTranscriptionModel },
         ];
-        const loading = !mistral && (gemini ? this._geminiCatalogLoading : this._groqCatalogLoading);
-        const error = mistral ? '' : gemini ? this._geminiCatalogError : this._groqCatalogError;
+        const loading = !mistral && !freeai && (gemini ? this._geminiCatalogLoading : this._groqCatalogLoading);
+        const error = mistral || freeai ? '' : gemini ? this._geminiCatalogError : this._groqCatalogError;
         return html`
             <details class="config-section provider-setup" .open=${this._setupOpen} @toggle=${event => { this._setupOpen = event.target.open; }}>
                 <summary class="config-summary"><span class="config-summary-text">
                     <span class="config-summary-title">${label}</span>
-                    <span class="config-summary-description">${gemini ? 'Live audio, typed answers and screen analysis' : mistral ? 'Typed answers and screen analysis; audio off' : 'Transcription, reasoning and vision'}</span>
+                    <span class="config-summary-description">${freeai ? 'auto/coding:free · answers and screen analysis' : gemini ? 'Live audio, typed answers and screen analysis' : mistral ? 'Typed answers and screen analysis; audio off' : 'Transcription, reasoning and vision'}</span>
                 </span>${this._renderConfigChevron()}</summary>
                 <div class="config-content">
                     <div class="form-group">
@@ -1380,15 +1455,15 @@ export class MainView extends LitElement {
                                 @click=${() => this._saveProviderKey(provider, this[keyField])}>Save key</button>
                             <button type="button" class="mode-link" ?disabled=${this.sessionActive || this.isInitializing || !this._savedKeys[provider]}
                                 @click=${() => this._saveProviderKey(provider, '')}>Remove saved key</button>
-                            <button type="button" class="mode-link" @click=${() => this.onExternalLink(gemini ? 'https://aistudio.google.com/apikey' : mistral ? 'https://console.mistral.ai' : 'https://console.groq.com/keys')}>Open ${label} key settings</button>
-                            ${mistral ? '' : html`<button type="button" class="mode-link" ?disabled=${loading} @click=${() => this._refreshProviderModels(provider, true)}>${loading ? 'Loading models...' : 'Refresh available models'}</button>`}
+                            <button type="button" class="mode-link" @click=${() => this.onExternalLink(freeai ? 'https://www.freeai.com/settings/api' : gemini ? 'https://aistudio.google.com/apikey' : mistral ? 'https://console.mistral.ai' : 'https://console.groq.com/keys')}>Open ${label} key settings</button>
+                            ${mistral || freeai ? '' : html`<button type="button" class="mode-link" ?disabled=${loading} @click=${() => this._refreshProviderModels(provider, true)}>${loading ? 'Loading models...' : 'Refresh available models'}</button>`}
                         </div>
                         ${error ? html`<div class="config-note" role="status">${error}</div>` : ''}
                     </div>
                     ${gemini ? html`<button type="button" id="use-gemini-live-models" class="mode-link"
                         ?disabled=${this.sessionActive || this.isInitializing} @click=${() => this._useGeminiLiveModels()}>Use Live for voice, text and screens</button>
                         <div class="config-note">Selects Gemini 4 Live for voice and text, with screens following text. Unlimited request counts still have token limits. Translation and transcription models cannot perform these tasks.</div>` : ''}
-                    ${mistral ? html`<label for="mistral-model">Text and screenshot model</label>
+                    ${freeai ? this._renderFreeAiSettings() : mistral ? html`<label for="mistral-model">Text and screenshot model</label>
                         <select id="mistral-model" .value=${this._mistralModel} ?disabled=${this.sessionActive || this.isInitializing} @change=${event => this._saveMistralModel(event.target.value)}>
                             ${MISTRAL_MODELS.map(model => html`<option value=${model.id} ?selected=${model.id === this._mistralModel}>${model.displayName}${model.recommended ? ' (recommended)' : ''} · ${model.id}</option>`)}
                         </select>
@@ -1464,16 +1539,7 @@ export class MainView extends LitElement {
                 </summary>
                 <div class="config-content">
                     <div class="form-group">
-                        <div class="whisper-label-row">
-                            <label class="form-label" for="whisper-model">Whisper model</label>
-                            ${this.whisperDownloading ? html`<div class="whisper-spinner"></div>` : ''}
-                        </div>
-                        <select id="whisper-model" .value=${this._whisperModel} @change=${e => this._saveWhisperModel(e.target.value)}>
-                            <option value="tiny.en" ?selected=${this._whisperModel === 'tiny.en'}>Tiny English (75 MB, fastest)</option>
-                            <option value="base.en" ?selected=${this._whisperModel === 'base.en'}>Base English (142 MB)</option>
-                            <option value="small.en" ?selected=${this._whisperModel === 'small.en'}>Small English (466 MB, most accurate)</option>
-                        </select>
-                        <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>
+                        ${this._renderWhisperPicker()}
                     </div>
                 </div>
             </details>
@@ -1497,7 +1563,7 @@ export class MainView extends LitElement {
             <div class="setup-choices">
                 <div class="form-group"><label class="form-label" for="provider-choice" tabindex="-1">AI provider</label>
                     <select id="provider-choice" .value=${this._mode} ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading} @change=${event => this._saveMode(event.target.value)}>
-                        <option value="groq">Groq API</option><option value="byok">Gemini API</option><option value="mistral">Mistral API (text and screenshots)</option><option value="local">Local AI (on this computer)</option>
+                        <option value="groq">Groq API</option><option value="byok">Gemini API</option><option value="freeai">FreeAI (local or Groq speech)</option><option value="mistral">Mistral API (text and screenshots)</option><option value="local">Local AI (on this computer)</option>
                     </select><span class="form-hint">Uses your own account or local models.</span></div>
                 ${this._renderProfileSelector()}
             </div>
@@ -1514,10 +1580,10 @@ export class MainView extends LitElement {
                     this._usageGuard = event.target.checked;
                     void this._persistConfiguration('preference', 'usageGuard', this._usageGuard);
                 }} /> Limit cloud usage</label>
-                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests.
+                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests. FreeAI answers are capped at 1,024 tokens with this setting.
                 Account charges can still apply. Use Local AI with Offline for no API usage.</p>
                 <details><summary>View limits</summary><p class="form-hint">Gemini 4 Live, 3.8 Flash and 4 Hydrogen only.
-                Groq supports GPT-OSS, Qwen 3.8 and Whisper v3. Each model allows up to 10 requests per minute and 100 per day.
+                Groq supports GPT-OSS, Qwen 3.8 and Whisper v3. Each Groq model allows up to 10 requests per minute and 100 per day.
                 Up to 3 images per minute and 30 audio minutes per hour or 2 hours per day. Each clip counts for at least 10 seconds.
                 Counts reset on app exit. Token limits and activity in other apps may reduce availability.</p></details>
             </fieldset>` : ''}

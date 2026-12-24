@@ -16,17 +16,22 @@ function allowedGeminiModel(model) {
     return GEMINI_MODELS.has(model);
 }
 
-function groqVoiceError(config) {
-    if (!MODELS['groq-text'].includes(config.groqModel)) return 'Usage limits block the Groq answer model. Check your text selection before starting voice.';
+function groqVoiceError(config, transcriptionOnly = false) {
+    if (!transcriptionOnly && !MODELS['groq-text'].includes(config.groqModel)) return 'Usage limits block the Groq answer model. Check your text selection before starting voice.';
     if (!MODELS['groq-transcription'].includes(config.groqTranscriptionModel || 'whisper-large-v3-turbo')) {
         return 'Usage limits block the Groq transcription model. Check your speech selection before starting voice.';
     }
     return '';
 }
 
+const WINDOWS = [
+    [MINUTE, 'requests', 10, 'requests/min'], [DAY, 'requests', 100, 'requests/day'],
+    [MINUTE, 'image', 3, 'images/min'], [HOUR, 'audio', 1800, 'audio seconds/hour'], [DAY, 'audio', 7200, 'audio seconds/day'],
+];
+
 function createGroqBudget() {
     const byModel = new Map();
-    return function reserve(kind, model, seconds = 0, now = Date.now()) {
+    function reserve(kind, model, seconds = 0, now = Date.now()) {
         if (!MODELS[kind]?.includes(model)) return { error: 'Choose a supported Groq model in Home before using usage limits.' };
         if (kind === 'groq-transcription' && (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120)) {
             return { error: 'Could not verify the length of this audio clip.' };
@@ -36,10 +41,9 @@ function createGroqBudget() {
         const audio = kind === 'groq-transcription' ? Math.max(10, Math.ceil(seconds)) : 0;
         // Find the first time all rolling limits admit this request.
         let retryAt = 0;
-        for (const [period, field, cost, limit] of [
-            [MINUTE, 'requests', 1, 10], [DAY, 'requests', 1, 100],
-            [MINUTE, 'image', image, 3], [HOUR, 'audio', audio, 1800], [DAY, 'audio', audio, 7200],
-        ]) {
+        const costs = { requests: 1, image, audio };
+        for (const [period, field, limit] of WINDOWS) {
+            const cost = costs[field];
             if (!cost) continue;
             let total = cost;
             for (let i = rows.length - 1; i >= 0; i--) {
@@ -53,6 +57,21 @@ function createGroqBudget() {
         rows.push({ time: now, requests: 1, image, audio });
         byModel.set(model, rows);
         return { allowed: true };
+    }
+    reserve.snapshot = (now = Date.now()) => {
+        const result = [];
+        for (const [model, rows] of byModel) {
+            for (const [period, field, limit, label] of WINDOWS) {
+                const active = rows.filter(row => row[field] && row.time > now - period);
+                if (!active.length) continue;
+                const remaining = limit - active.reduce((sum, row) => sum + row[field], 0);
+                result.push({ model, label, remaining, limit, nextAt: active[0].time + period });
+            }
+        }
+        return result;
     };
+    return reserve;
 }
-module.exports = { createGroqBudget, groqVoiceError, allowedGeminiModel, GEMINI_LIMIT_ERROR };
+
+const runtimeGroqBudget = createGroqBudget();
+module.exports = { runtimeGroqBudget, createGroqBudget, groqVoiceError, allowedGeminiModel, GEMINI_LIMIT_ERROR };

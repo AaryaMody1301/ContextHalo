@@ -19,6 +19,8 @@ const POLICIES = {
     'groq-transcription': { totalMs: 30000, attemptMs: 14000, idleMs: 10000, attempts: 2 },
     'groq-image': { totalMs: 52000, attemptMs: 24000, idleMs: 12000, attempts: 2 },
     'groq-text': { totalMs: 60000, attemptMs: 28000, idleMs: 15000, attempts: 2 },
+    'freeai-image': { totalMs: 52000, attemptMs: 52000, idleMs: 25000, attempts: 1 },
+    'freeai-text': { totalMs: 60000, attemptMs: 60000, idleMs: 25000, attempts: 1 },
     // Mistral owns its single retry; transport only bounds and cancels its work.
     'mistral-image': { totalMs: 52000, attemptMs: 52000, idleMs: 12000, attempts: 1 },
     'mistral-text': { totalMs: 60000, attemptMs: 60000, idleMs: 15000, attempts: 1 },
@@ -243,7 +245,7 @@ function installWindowsProviderTransport(getActiveSessionId) {
     if (typeof global.fetch !== 'function') throw new Error('Global fetch is unavailable');
     originalFetch = global.fetch.bind(global);
     const send = process.platform === 'win32' ? boundedFetch : originalFetch;
-    global.fetch = createProviderFetch(send, getActiveSessionId);
+    global.fetch = createProviderFetch(send, getActiveSessionId, require('./usageGuard').runtimeGroqBudget);
     installed = true;
 }
 

@@ -83,14 +83,20 @@ test('fresh provider default is Groq; saved provider choices and encrypted keys 
     await storage.initializeCredentialStorage();
     await storage.setApiKey('gemini-fixture'); await storage.setGroqApiKey('groq-fixture');
     await storage.setMistralApiKey('mistral-fixture');
+    await storage.setFreeAiApiKey('freeai-fixture');
     const stored = JSON.parse(fs.readFileSync(path.join(storage.getConfigDir(), 'credentials.json'), 'utf8'));
     assert.equal(stored.format, 'windows-safe-storage-v1');
     assert.equal(stored.apiKey, undefined); assert.equal(stored.mistralApiKey, undefined);
     assert.equal(Buffer.from(stored.encrypted.mistralApiKey, 'base64').toString(), 'encrypted:mistral-fixture');
+    assert.equal(stored.freeaiApiKey, undefined);
+    assert.equal(Buffer.from(stored.encrypted.freeaiApiKey, 'base64').toString(), 'encrypted:freeai-fixture');
+    await storage.setFreeAiApiKey('');
+    assert.equal(storage.getFreeAiApiKey(), '');
+    assert.equal(storage.getMistralApiKey(), 'mistral-fixture');
     await storage.setMistralApiKey('');
     assert.equal(storage.getApiKey(), 'gemini-fixture'); assert.equal(storage.getGroqApiKey(), 'groq-fixture');
     assert.equal(storage.getMistralApiKey(), '');
-    for (const mode of ['byok', 'groq', 'local', 'mistral']) { storage.updatePreference('providerMode', mode); assert.equal(storage.getPreferences().providerMode, mode); }
+    for (const mode of ['byok', 'groq', 'local', 'mistral', 'freeai']) { storage.updatePreference('providerMode', mode); assert.equal(storage.getPreferences().providerMode, mode); }
     storage.updatePreference('providerMode', 'cloud'); assert.equal(storage.getPreferences().providerMode, 'byok');
 });
 

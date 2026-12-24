@@ -409,6 +409,10 @@ export class AssistantView extends LitElement {
         .response-toolbar .nav-btn { min-width:32px; min-height:30px; }
         .response-toolbar button { font-size:13px; }
         .response-toolbar .copy-btn { margin-left:0; }
+        .response-toolbar .attach-area {
+            color:var(--text-primary); border:1px solid var(--accent); font-weight:600;
+            background:color-mix(in srgb, var(--accent) 15%, var(--bg-surface)); border-radius:8px; min-height:32px;
+        }
         .response-toolbar .tools-open { margin-left:auto; }
         .response-toolbar .response-nav { gap:2px; }
         .input-bar { padding:4px 10px; display:flex; flex-wrap:nowrap; }
@@ -428,6 +432,7 @@ export class AssistantView extends LitElement {
         preview: { state: true },
         sources: { attribute: false }, lookup: { state: true }, attachment: { state: true },
         providerMode: { type: String },
+        freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
         currentResponseIndex: { type: Number },
@@ -482,7 +487,7 @@ export class AssistantView extends LitElement {
         const profileNames = this.getProfileNames();
         return this.responses.length > 0 && this.currentResponseIndex >= 0
             ? this.responses[this.currentResponseIndex]
-            : `## ${profileNames[this.selectedProfile] || 'Session'} workspace\n\nAsk a question below or choose Analyze Screen. Live audio responses appear here when capture and the provider are ready.`;
+            : `## ${profileNames[this.selectedProfile] || 'Session'} workspace\n\nAsk a question below or use Preview area to review a crop before sending. Live audio responses appear here when capture and the provider are ready.`;
     }
 
     renderMarkdown(content) {
@@ -675,7 +680,8 @@ export class AssistantView extends LitElement {
 
     renderSourcePicker() {
         const { message, hits, reference, text, startLine, endLine } = this.lookup;
-        const allowed = this.providerMode === 'local' || getContextState().cloudContext?.cloudKnowledgeEnabled === true;
+        const allowed = this.providerMode === 'local' || (getContextState().cloudContext?.cloudKnowledgeEnabled === true
+            && (this.providerMode !== 'freeai' || this.freeaiShareContext === true));
         return html`<div class="source-picker">
             <div class="preview-actions"><strong>Local library</strong>
                 <button class="copy-btn" @click=${() => { this.lookup = null; }}>Back to crop</button></div>
@@ -756,7 +762,7 @@ export class AssistantView extends LitElement {
     renderPreview() {
         if (!this.preview) return null;
         const { canvas, provider } = this.preview;
-        const destination = { byok: 'Gemini', groq: 'Groq', mistral: 'Mistral', local: 'Local AI' }[provider];
+        const destination = { byok: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: 'FreeAI', local: 'Local AI' }[provider];
         return html`<dialog class="preview-dialog" aria-labelledby="preview-title" @cancel=${this.closePreview}>
             <header>
                 <h2 id="preview-title">Ask about this area</h2>
@@ -778,7 +784,7 @@ export class AssistantView extends LitElement {
                 <textarea id="area-question" rows="3" maxlength="32000" placeholder="What should I check here?"
                     .value=${this.draft} @input=${event => { this.draft = event.target.value; this.lookup = this.attachment = null; this._publishDraft(); }}></textarea>
                 <p>${this.attachment ? `Include [S1] · ${this.attachment.title.slice(0, 45)} with this crop and question.`
-                    : 'Send only the crop and question. The image expires in 2 minutes.'} History saves text only.</p>
+                    : 'Send only the crop and question. The image expires in 2 minutes.'} History saves text only. Previewing keeps active audio running.</p>
                 <div class="preview-actions">
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
@@ -947,7 +953,7 @@ export class AssistantView extends LitElement {
                     </section>
                 ` : html`
                     <p class="context-source">Selected capture: ${captureState?.label || 'Display hosting ContextHalo'}</p>
-                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Analyze region'}</button></div>
+                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
                     <h3>Quick requests</h3><p>These do not replace the draft in your composer.</p>
                     <div class="secondary-controls" role="group" aria-label="Quick requests">${[['/say', 'What to say'], ['/shorter', 'Shorter'], ['/explain', 'Explain'], ['/recap', 'Recap'], ['/actions', 'Actions'], ['/decisions', 'Decisions'], ['/questions', 'Questions']].map(([command, label]) => html`
                         <button type="button" ?disabled=${this.sending || this.retryBlocked} @click=${() => this.runQuickCommand(command)}>${label}</button>`)}</div>
@@ -982,10 +988,10 @@ export class AssistantView extends LitElement {
             ` : ''}
                 <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
                     ?disabled=${this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
-                    @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Attach area'}</button>
+                    @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Analyze Screen</button>`}
+                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
                 <button class="copy-btn" @click=${this.copyResponse} ?disabled=${!this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 

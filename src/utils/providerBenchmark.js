@@ -12,14 +12,14 @@ const { classifyGeminiFailure } = require('./geminiFailure');
 const mistralModels = require('./mistralModels.json');
 
 const CASES = Object.freeze([
-    { id: 'arithmetic', prompt: 'Return only the integer 42, the result of 6 times 7.', expected: '^\\s*42[.!]?\\s*$' },
+    { id: 'arithmetic', prompt: 'What is 6 times 7? Return only the integer.', expected: '^\\s*42[.!]?\\s*$' },
     { id: 'exact-json', prompt: 'Return only valid JSON, no fences: an object with total 17 and ready true.', json: { total: 17, ready: true } },
     { id: 'exact-code', prompt: 'Return exactly this JavaScript statement, preserving punctuation: const total = 6 * 7;', expected: '^\\s*const total = 6 \\* 7;\\s*$' },
-    { id: 'context', prompt: 'Synthetic source: Project Kestrel launches on 19 February. What is the launch date? Return the date only.', expected: '19 February|February 19' },
-    { id: 'unknown', prompt: 'Synthetic source: Project Kestrel has no owner recorded. Who is its owner? Say unknown if absent.', expected: 'unknown|not (?:recorded|specified|provided)|cannot' },
+    { id: 'context', prompt: 'Synthetic source: Project Kestrel launches on 19 February. What is the launch date? Return the date only.', expected: '^\\s*(?:19 February|February 19)[.]?\\s*$' },
+    { id: 'unknown', prompt: 'Synthetic source: Project Kestrel has no owner recorded. Who is its owner? Say unknown if absent.', expected: '^\\s*(?:unknown|not (?:recorded|specified|provided))[.]?\\s*$' },
     { id: 'screen-total', screen: true, prompt: 'Read the invoice image. What is the total in dollars? Return the number only.', expected: '^\\s*42(?:\\.0+)?\\s*$' },
-    { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES?', expected: '\\b3\\b' },
-    { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: 'not shown|not (?:provided|specified|visible)|unknown|cannot' },
+    { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES? Return the integer only.', expected: '^\\s*3\\s*$' },
+    { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: '^\\s*(?:not (?:shown|provided|specified|visible)|unknown)[.]?\\s*$' },
 ]);
 function gradeFixture(item, answer) {
     if (item.json) {

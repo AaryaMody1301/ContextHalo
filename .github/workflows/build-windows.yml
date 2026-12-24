@@ -393,7 +393,7 @@ jobs:
       !cancelled() && github.repository == 'AaryaMody1301/ContextHalo' && github.ref == 'refs/heads/main' &&
       needs.source-check.result == 'success' &&
       ((github.event_name == 'push' && needs.build.result == 'success' && needs.capture-exclusion.result == 'success' &&
-      needs.build.outputs.artifact_id != '' && needs.build.outputs.version != '' && needs.build.outputs.version != '1.0.0') ||
+      needs.build.outputs.artifact_id != '' && needs.build.outputs.version != '' && startsWith(needs.build.outputs.version, '0.')) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -498,7 +498,7 @@ jobs:
           tag_name: ${{ needs.attest-release.outputs.release_tag }}
           name: ContextHalo Windows Portable ${{ needs.attest-release.outputs.release_tag }}
           target_commitish: ${{ needs.attest-release.outputs.release_commit }}
-          body_path: ${{ startsWith(needs.attest-release.outputs.release_tag, 'v1.0.0-portable.') && 'docs/RELEASE_1_0.md' || startsWith(needs.attest-release.outputs.release_tag, 'v0.9.0-portable.') && 'docs/PHASE_10_V0_9_RELEASE_NOTES.md' || '' }}
+          body_path: ${{ startsWith(needs.attest-release.outputs.release_tag, 'v1.0.1-portable.') && 'docs/RELEASE_1_0_1.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.0.0-portable.') && 'docs/RELEASE_1_0.md' || startsWith(needs.attest-release.outputs.release_tag, 'v0.9.0-portable.') && 'docs/PHASE_10_V0_9_RELEASE_NOTES.md' || '' }}
           generate_release_notes: true
           draft: true
           overwrite_files: false

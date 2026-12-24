@@ -20,7 +20,7 @@ const DEFAULT_CONFIG = {
     disableGroqThinking: true,
     mistralModel: MISTRAL_MODELS.find(model => model.recommended).id,
 };
-const DEFAULT_CREDENTIALS = { apiKey: '', groqApiKey: '', mistralApiKey: '' };
+const DEFAULT_CREDENTIALS = { apiKey: '', groqApiKey: '', mistralApiKey: '', freeaiApiKey: '' };
 let credentialCache = { ...DEFAULT_CREDENTIALS };
 let credentialStorageReady = false;
 let credentialStorageLocked = false;
@@ -28,6 +28,8 @@ let credentialWriteQueue = Promise.resolve();
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
     providerMode: 'groq',
+    freeaiSpeech: 'local',
+    freeaiShareContext: false,
     selectedProfile: 'interview',
     selectedLanguage: 'en-US',
     selectedScreenshotInterval: '5',
@@ -77,7 +79,7 @@ const LEGACY_WHISPER_MODELS = {
     'Xenova/whisper-base': 'base.en',
     'Xenova/whisper-small': 'small.en',
 };
-const VALID_PROVIDER_MODES = new Set(['byok', 'groq', 'local', 'mistral']);
+const VALID_PROVIDER_MODES = new Set(['byok', 'groq', 'local', 'mistral', 'freeai']);
 
 function getConfigDir() {
     if (os.platform() === 'win32') return path.join(os.homedir(), 'AppData', 'Roaming', 'ContextHalo');
@@ -141,6 +143,7 @@ function normalizeCredentials(credentials) {
     return {
         apiKey: String(credentials?.apiKey || '').trim(),
         groqApiKey: String(credentials?.groqApiKey || '').trim(),
+        freeaiApiKey: String(credentials?.freeaiApiKey || '').trim(),
         mistralApiKey: String(credentials?.mistralApiKey || '').trim(),
     };
 }
@@ -189,14 +192,15 @@ async function decodeStoredCredentialsAsync(raw, safeStorage) {
     if (!safeStorage) return null;
 
     try {
-        const [apiKey, groqApiKey, mistralApiKey] = await Promise.all([
+        const [apiKey, groqApiKey, mistralApiKey, freeaiApiKey] = await Promise.all([
             decryptCredentialAsync(raw.encrypted.apiKey, safeStorage),
             decryptCredentialAsync(raw.encrypted.groqApiKey, safeStorage),
             decryptCredentialAsync(raw.encrypted.mistralApiKey, safeStorage),
+            decryptCredentialAsync(raw.encrypted.freeaiApiKey, safeStorage),
         ]);
         return {
-            credentials: normalizeCredentials({ apiKey: apiKey.result, groqApiKey: groqApiKey.result, mistralApiKey: mistralApiKey.result }),
-            shouldReEncrypt: apiKey.shouldReEncrypt || groqApiKey.shouldReEncrypt || mistralApiKey.shouldReEncrypt,
+            credentials: normalizeCredentials({ apiKey: apiKey.result, groqApiKey: groqApiKey.result, mistralApiKey: mistralApiKey.result, freeaiApiKey: freeaiApiKey.result }),
+            shouldReEncrypt: apiKey.shouldReEncrypt || groqApiKey.shouldReEncrypt || mistralApiKey.shouldReEncrypt || freeaiApiKey.shouldReEncrypt,
         };
     } catch (error) {
         console.error('Could not decrypt Windows credentials:', error.message);
@@ -209,14 +213,15 @@ async function writeCredentialsFileAsync(credentials, safeStorageOverride) {
     const safeStorage = safeStorageOverride === undefined ? await getWindowsAsyncSafeStorage() : safeStorageOverride;
 
     if (safeStorage) {
-        const [apiKey, groqApiKey, mistralApiKey] = await Promise.all([
+        const [apiKey, groqApiKey, mistralApiKey, freeaiApiKey] = await Promise.all([
             encryptCredentialAsync(normalized.apiKey, safeStorage),
             encryptCredentialAsync(normalized.groqApiKey, safeStorage),
             encryptCredentialAsync(normalized.mistralApiKey, safeStorage),
+            encryptCredentialAsync(normalized.freeaiApiKey, safeStorage),
         ]);
         const saved = writeJsonFile(getCredentialsPath(), {
             format: CREDENTIAL_FORMAT,
-            encrypted: { apiKey, groqApiKey, mistralApiKey },
+            encrypted: { apiKey, groqApiKey, mistralApiKey, freeaiApiKey },
         });
         if (saved) {
             credentialCache = normalized;
@@ -355,6 +360,8 @@ function migratePreferences(rawPreferences = {}) {
     const source = rawPreferences && typeof rawPreferences === 'object' ? rawPreferences : {};
     const preferences = { ...DEFAULT_PREFERENCES, ...source };
 
+    if (!['local', 'groq'].includes(preferences.freeaiSpeech)) preferences.freeaiSpeech = 'local';
+    preferences.freeaiShareContext = preferences.freeaiShareContext === true;
     if (preferences.providerMode === 'cloud') preferences.providerMode = 'byok';
     if (!VALID_PROVIDER_MODES.has(preferences.providerMode)) preferences.providerMode = 'byok';
 
@@ -482,6 +489,8 @@ function getApiKey() { return credentialCache.apiKey || ''; }
 function setApiKey(apiKey) { return setCredentials({ apiKey }); }
 function getGroqApiKey() { return credentialCache.groqApiKey || ''; }
 function setGroqApiKey(groqApiKey) { return setCredentials({ groqApiKey }); }
+function getFreeAiApiKey() { return credentialCache.freeaiApiKey || ''; }
+function setFreeAiApiKey(freeaiApiKey) { return setCredentials({ freeaiApiKey }); }
 function getMistralApiKey() { return credentialCache.mistralApiKey || ''; }
 function setMistralApiKey(mistralApiKey) { return setCredentials({ mistralApiKey }); }
 function getPreferences(strict = false) { return migratePreferences(readJsonFile(getPreferencesPath(), {}, strict)); }
@@ -537,6 +546,15 @@ function getSessionPath(sessionId) {
     if (typeof sessionId !== 'string' || !/^\d{1,30}$/.test(sessionId)) throw new Error('Invalid session ID');
     return path.join(getHistoryDir(), `${sessionId}.json`);
 }
+// The live HUD sends a bounded rolling window. Preserve the prefix on disk
+// while replacing the overlapping suffix, so retries never append duplicates.
+function mergeWindow(previous, incoming, rolling) {
+    if (!rolling || !Array.isArray(previous)) return incoming;
+    if (!incoming.length) return previous;
+    const first = incoming[0].timestamp;
+    return previous.filter(item => item.timestamp < first).concat(incoming);
+}
+
 function saveSession(sessionId, data) {
     const existing = getSession(sessionId);
     sessionMetadata.delete(`${sessionId}.json`);
@@ -547,8 +565,8 @@ function saveSession(sessionId, data) {
         lastUpdated: Date.now(),
         profile: data.profile ?? existing?.profile ?? null,
         customPrompt: data.customPrompt ?? existing?.customPrompt ?? null,
-        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript) } : {}),
-        ...(Object.hasOwn(data, 'markers') ? { markers: require('./utils/sessionData').sanitizeMarkers(data.markers) } : {}),
+        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: mergeWindow(existing?.liveTranscript, require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript), data.rollingContext === true) } : {}),
+        ...(Object.hasOwn(data, 'markers') ? { markers: mergeWindow(existing?.markers, require('./utils/sessionData').sanitizeMarkers(data.markers), data.rollingContext === true) } : {}),
         ...(Object.hasOwn(data, 'sessionPack') ? { sessionPack: require('./utils/sessionData').sanitizeSessionPack(data.sessionPack) } : {}),
         conversationHistory: sanitizeConversationHistory(data.conversationHistory || existing?.conversationHistory || []),
         screenAnalysisHistory: sanitizeScreenAnalysisHistory(data.screenAnalysisHistory || existing?.screenAnalysisHistory || []),
@@ -735,6 +753,8 @@ module.exports = {
     setApiKey,
     getGroqApiKey,
     setGroqApiKey,
+    getFreeAiApiKey,
+    setFreeAiApiKey,
     getMistralApiKey,
     setMistralApiKey,
     getPreferences,
