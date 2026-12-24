@@ -1,5 +1,5 @@
 const { readSseJson } = require('./sse');
-const { parseRetryAfterMs } = require('./requestDeadline');
+const { deadlineSignal, parseRetryAfterMs, readBoundedJson } = require('./requestDeadline');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
 const { recordRequestUsage } = require('./sessionRequests');
 
@@ -15,6 +15,10 @@ class FreeAiError extends Error {
 
 // A cooldown covers the same route across text, voice and screen requests.
 let retryAt = 0;
+function freeAiRetryAt() {
+    return retryAt > Date.now() ? retryAt : 0;
+}
+
 function freeAiCooldown() {
     const retryAfterMs = retryAt - Date.now();
     if (retryAfterMs <= 0) return null;
@@ -22,12 +26,29 @@ function freeAiCooldown() {
         'rate-or-quota', { httpStatus: 429, retryAfterMs, retryAt });
 }
 
-function httpError(response, image) {
-    // Error bodies can include prompts or fragments of credentials.
-    void response.body?.cancel().catch(() => {});
+// FreeAI can fail before the stream starts or inside an HTTP 200 stream.
+// Only recognize fixed error codes. Never copy the body, message or parameter into IPC.
+const adviceByCode = new Map([
+    ['image_input_unsupported', ['invalid-configuration', 'This FreeAI route does not support image input. Type the visible details or choose a vision provider.']],
+    ['context_length_exceeded', ['request-too-large', 'FreeAI reached its context limit. Shorten the question or start a fresh session with fewer notes.']],
+    ['output_limit_exceeded', ['invalid-configuration', 'FreeAI rejected the output token limit. Select Instant or enable the usage guard for a smaller response.']],
+    ['model_not_free', ['model-unavailable', 'This FreeAI model is unavailable on the free route. Check free model availability.']],
+    ['model_access_denied', ['permission', 'Check FreeAI access for this key and model.']],
+    ['task_limit', ['rate-or-quota', 'FreeAI allows two active tasks per account. Wait for one to finish.']],
+]);
+
+function retryTiming(response, limited) {
+    const retryAfterMs = parseRetryAfterMs(response.headers) ?? (limited ? 30000 : null);
+    if (retryAfterMs === null) return { retryAfterMs, retryAt: null };
+    const now = Date.now();
+    const until = now + retryAfterMs;
+    if (!limited) return { retryAfterMs, retryAt: until };
+    retryAt = Math.max(retryAt, until);
+    return { retryAfterMs: retryAt - now, retryAt };
+}
+
+function providerError(response, image, code, timing) {
     const httpStatus = response.status;
-    const retryAfterMs = parseRetryAfterMs(response.headers) ?? (httpStatus === 429 ? 30000 : null);
-    if (httpStatus === 429) retryAt = Math.max(retryAt, Date.now() + retryAfterMs);
     const known = {
         400: ['invalid-configuration', image ? 'FreeAI could not process this image. Try a smaller region or check vision availability.' : 'FreeAI rejected the request. Try a shorter question.'],
         401: ['authentication', 'Check the saved FreeAI API key.'],
@@ -37,9 +58,33 @@ function httpError(response, image) {
         413: ['request-too-large', 'FreeAI request too large. Shorten the question or reduce the image area.'],
         429: ['rate-or-quota', 'FreeAI reached a temporary usage limit.'],
     };
-    const [category, advice] = known[httpStatus] || ['service-unavailable', 'FreeAI could not complete the request. Try again later.'];
-    const message = retryAfterMs === null ? advice : advice + ' Retry in ' + Math.ceil(retryAfterMs / 1000) + 's.';
-    return new FreeAiError(message, category, { httpStatus, retryAfterMs, retryAt: retryAfterMs === null ? null : Date.now() + retryAfterMs });
+    // A mismatched code cannot turn another HTTP failure into an account limit.
+    const specific = response.ok || (code === 'task_limit' ? httpStatus === 429 : httpStatus === 400);
+    const [category, advice] = (specific && adviceByCode.get(code)) || known[httpStatus]
+        || ['service-unavailable', 'FreeAI could not complete the request. Try again later.'];
+    const message = timing.retryAfterMs === null ? advice : advice + ' Retry in ' + Math.ceil(timing.retryAfterMs / 1000) + 's.';
+    return new FreeAiError(message, category, { httpStatus, ...timing });
+}
+
+async function httpError(response, image, signal) {
+    // Pause other lanes immediately, even if the 429 body stalls or the caller cancels.
+    const timing = retryTiming(response, response.status === 429);
+    let code;
+    if (response.body && [400, 429].includes(response.status)) {
+        const deadline = deadlineSignal(signal, 1000);
+        try {
+            const body = await readBoundedJson(response, deadline.signal, 8192, 'FreeAI error');
+            code = body?.error?.code;
+        } catch {
+            // Fall back to the HTTP status for malformed, slow or oversized errors.
+        } finally {
+            deadline.close();
+        }
+    } else {
+        void response.body?.cancel().catch(() => {});
+    }
+    signal?.throwIfAborted();
+    return providerError(response, image, code, timing);
 }
 
 function classifyFreeAiFailure(error, operation) {
@@ -61,11 +106,12 @@ async function streamFreeAi({ apiKey, messages, signal, image, onText, fetchImpl
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: FREEAI_MODEL, messages, stream: true, max_tokens: 1024 }),
     });
-    if (!response.ok) throw httpError(response, image);
+    if (!response.ok) throw await httpError(response, image, signal);
     let text = '';
     let model = FREEAI_MODEL;
     let finish;
-    for await (const event of readSseJson(response.body, signal)) {
+    const streamError = code => providerError(response, image, code, retryTiming(response, code === 'task_limit'));
+    for await (const event of readSseJson(response.body, signal, streamError)) {
         if (typeof event.model === 'string' && /^[a-zA-Z0-9./:_-]{1,150}$/.test(event.model)) model = event.model;
         const choice = event.choices?.[0];
         if (choice?.finish_reason != null) finish = choice.finish_reason;
@@ -83,4 +129,4 @@ async function streamFreeAi({ apiKey, messages, signal, image, onText, fetchImpl
     return { text: text.trim(), model };
 }
 
-module.exports = { FREEAI_MODEL, freeAiCooldown, streamFreeAi, classifyFreeAiFailure };
+module.exports = { FREEAI_MODEL, freeAiRetryAt, freeAiCooldown, streamFreeAi, classifyFreeAiFailure };

@@ -53,6 +53,17 @@ export class AssistantView extends LitElement {
             color: var(--text-primary);
         }
 
+        .response-container .unfinished {
+            position: sticky;
+            top: 0;
+            background: var(--bg-surface);
+            color: var(--text-primary);
+            font-size: 13px;
+            font-weight: 600;
+            padding: 4px 8px;
+            border-left: 3px solid var(--accent);
+        }
+
         .response-container * {
             user-select: text;
             cursor: text;
@@ -408,6 +419,7 @@ export class AssistantView extends LitElement {
         .response-toolbar { padding:4px 10px; min-height:38px; gap:8px; flex-wrap:wrap; }
         .response-toolbar .nav-btn { min-width:32px; min-height:30px; }
         .response-toolbar button { font-size:13px; }
+        .response-toolbar .copy-btn:disabled { opacity: 0.55; cursor: default; }
         .response-toolbar .copy-btn { margin-left:0; }
         .response-toolbar .attach-area {
             color:var(--text-primary); border:1px solid var(--accent); font-weight:600;
@@ -435,6 +447,8 @@ export class AssistantView extends LitElement {
         freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
+        incomplete: { type: Boolean },
+        receiving: { type: Boolean },
         currentResponseIndex: { type: Number },
         selectedProfile: { type: String },
         onSendText: { type: Function },
@@ -512,6 +526,7 @@ export class AssistantView extends LitElement {
     }
 
     async copyResponse() {
+        if (this.incomplete || !this.responses.length) return;
         try {
             await navigator.clipboard.writeText(String(this.getCurrentResponse()));
             this.copyStatus = 'Copied';
@@ -851,6 +866,7 @@ export class AssistantView extends LitElement {
         const references = this.shadowRoot.querySelector('.answer-sources');
         if (references) showReferences(references, this.sources, this.responses[this.currentResponseIndex]);
         if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
+            this.copyStatus = '';
             this.updateResponseContent();
         }
 
@@ -969,7 +985,9 @@ export class AssistantView extends LitElement {
         return html`
             ${this.renderSecondary()}
             ${this.renderPreview()}
-            <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}><div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
+            <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}>
+                ${this.incomplete ? html`<div role="status" class="unfinished">${this.receiving ? 'Receiving answer…' : 'Incomplete · Not saved to History'}</div>` : ''}
+                <div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
             <div class="response-toolbar">
             ${hasMultipleResponses ? html`
                 <div class="response-nav">
@@ -992,7 +1010,7 @@ export class AssistantView extends LitElement {
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
                     <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
-                <button class="copy-btn" @click=${this.copyResponse} ?disabled=${!this.responses.length}>${this.copyStatus || 'Copy response'}</button>
+                <button class="copy-btn" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 
             <div class="input-bar">

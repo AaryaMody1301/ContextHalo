@@ -288,3 +288,42 @@ test('FreeAI with guarded Groq speech sends audio only to Groq and the resulting
     assert.doesNotMatch(calls[1].init.body, /groq-test-key|audio\/wav/);
     assert.equal(f.api.getCurrentSessionData().history.length, 1);
 });
+
+test('FreeAI never reuploads an already submitted Groq clip when speech resumes mid-request', async t => {
+    const uploads = [];
+    const first = Promise.withResolvers();
+    const f = geminiFixture({ audio: true, preferences: { freeaiSpeech: 'groq' }, fetch: async (url, init) => {
+        if (!url.endsWith('/transcriptions')) return answer();
+        uploads.push(init);
+        return uploads.length === 1 ? first.promise : Response.json({ text: 'Second question' });
+    } });
+    t.after(() => f.close());
+    await f.start('freeai');
+    await audio(f, 2, true);
+    await audio(f, 1.7, false);
+    await settle();
+    await audio(f, 0.5, true);
+    first.resolve(Response.json({ text: 'Old question' }));
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(uploads.length, 2);
+    assert.ok(uploads[1].body.get('file').size < uploads[0].body.get('file').size);
+    assert.equal(f.api.getCurrentSessionData().history.at(-1).transcription, 'Second question');
+});
+
+test('FreeAI discards speech collected during a task limit even if silence ends after cooldown', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    let calls = 0;
+    const f = geminiFixture({ audio: true, preferences: { freeaiSpeech: 'groq' }, fetch: async () => {
+        calls++;
+        return Response.json({ error: { code: 'task_limit' } }, { status: 429 });
+    } });
+    t.after(() => f.close());
+    await f.start('freeai');
+    await f.call('send-text-message', 'Question');
+    await audio(f, 1, true);
+    t.mock.timers.tick(31000);
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(calls, 1);
+});

@@ -178,6 +178,16 @@ async function rendererBehaviorSmoke() {
         app.updateCurrentResponse('Typed final',{requestId:'text-smoke'});
         app.updateCurrentResponse('Screen final',{requestId:'screen-smoke'});
         verify(app.responses.includes('Typed final') && app.responses.includes('Screen final'),'Concurrent response cards stay isolated');
+        const interrupted = { requestId: 'freeai-partial', kind: 'text', incomplete: true };
+        app.addNewResponse('Unconfirmed text', interrupted);
+        app.currentResponseIndex = app.responses.length - 1;
+        await settle(app); await settle(assistant);
+        const copyButton = () => root.querySelector('.response-toolbar > .copy-btn:last-child');
+        verify(root.querySelector('.unfinished')?.textContent.includes('Incomplete') && copyButton()?.disabled,
+            'Unconfirmed streams label the current answer and disable Copy');
+        app.updateCurrentResponse('Confirmed answer', { ...interrupted, incomplete: false });
+        await settle(app); await settle(assistant);
+        verify(!root.querySelector('.unfinished') && !copyButton().disabled, 'A confirmed answer enables Copy');
         app.addNewResponse('<script>window.__unsafe=true</script><img src=x onerror="window.__unsafe=true"><svg onload="window.__unsafe=true"></svg><a href="javascript:alert(1)" onclick="alert(1)">unsafe</a>\n\n**Safe**',{requestId:'sanitize-smoke'});
         app.currentResponseIndex=app.responses.length-1;await settle(app);await settle(assistant);
         const response=root.querySelector('#responseContainer');

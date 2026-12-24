@@ -36,4 +36,32 @@ function parseRetryAfterMs(headers) {
     return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
 }
 
-module.exports = { abortable, deadlineSignal, parseRetryAfterMs };
+async function readBoundedJson(response, signal, maxBytes, label) {
+    const declared = Number(response.headers?.get('content-length'));
+    if (declared > maxBytes) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(label + ' is too large.');
+    }
+    if (!response.body) throw new Error(label + ' is empty.');
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+        while (true) {
+            const { value, done } = await abortable(() => reader.read(), signal);
+            if (done) break;
+            length += value.byteLength;
+            if (length > maxBytes) throw new Error(label + ' is too large.');
+            chunks.push(value);
+        }
+    } catch (error) {
+        void reader.cancel().catch(() => {});
+        throw error;
+    } finally {
+        reader.releaseLock();
+    }
+    return JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
+}
+
+module.exports = { readBoundedJson, abortable, deadlineSignal, parseRetryAfterMs };

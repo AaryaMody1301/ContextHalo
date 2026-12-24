@@ -108,6 +108,7 @@ export class ContextHaloApp extends LitElement {
         this.responses = [];
         this._responseIds = [];
         this._responseRequestIndex = new Map();
+        this._incompleteResponses = new Set();
         this.currentResponseIndex = -1;
 
         this._isClickThrough = false;
@@ -326,9 +327,17 @@ export class ContextHaloApp extends LitElement {
         }
     }
 
+    get requestRetryAt() {
+        if (this.providerMode !== 'freeai') return this.requestError?.retryAt || 0;
+        // One FreeAI cooldown covers both lanes and speech answers. A Groq
+        // transcription limit affects only speech input.
+        return Math.max(this._requestErrors.text?.retryAt || 0, this._requestErrors.screen?.retryAt || 0,
+            this.voiceError?.operation === 'text' ? this.voiceError.retryAt || 0 : 0);
+    }
+
     _scheduleRecoveryRefresh() {
         clearTimeout(this._recoveryTimer);
-        const retries = [this.providerError?.retryAt, this.requestError?.retryAt, this.voiceError?.retryAt].filter(value => value > Date.now());
+        const retries = [this.providerError?.retryAt, this.requestRetryAt, this.voiceError?.retryAt].filter(value => value > Date.now());
         if (retries.length) this._recoveryTimer = setTimeout(() => {
             if (this.voiceError?.retryAt && this.voiceError.retryAt <= Date.now()) this.voiceError = null;
             this._scheduleRecoveryRefresh();
@@ -390,6 +399,7 @@ export class ContextHaloApp extends LitElement {
     _finishRequest(owner, result) {
         if (!this._requestIsCurrent(owner)) return;
         owner.outcome = result?.success === true ? 'success' : result?.cancelled ? 'cancelled' : 'failed';
+        if (owner.outcome === 'success') this._incompleteResponses.delete(owner.requestId);
         owner.metrics = result?.metrics;
         owner.model = result?.model || result?.failure?.model;
         if (result?.success === true || result?.cancelled || result?.failure?.category === 'cancelled') {
@@ -408,7 +418,7 @@ export class ContextHaloApp extends LitElement {
     async retryRequest(withoutSearch = false) {
         const failure = this.requestError;
         const owner = failure && this._requestOwners[failure.operation];
-        if (!this._requestIsCurrent(owner) || failure.requestId !== owner.requestId || failure.retryAt > Date.now() || !this.sessionActive) return;
+        if (!this._requestIsCurrent(owner) || failure.requestId !== owner.requestId || this.requestRetryAt > Date.now() || !this.sessionActive) return;
         if (withoutSearch) {
             if (!failure.canDisableSearch || this._httpSearchRetry) return;
             this._httpSearchRetry = true;
@@ -449,6 +459,10 @@ export class ContextHaloApp extends LitElement {
             this._checkStart(epoch);
             return result;
         } finally { signal?.removeEventListener('abort', onAbort); }
+    }
+
+    get currentResponseIncomplete() {
+        return this._incompleteResponses.has(this._responseIds[this.currentResponseIndex]);
     }
 
     addNewResponse(response, metadata) {
@@ -643,6 +657,7 @@ export class ContextHaloApp extends LitElement {
             this._responseGrounding = []; this._responseSources = [];
             this.requestError = null;
             this._responseRequestIndex.clear();
+            this._incompleteResponses.clear();
             this.currentResponseIndex = -1;
             this.startTime = Date.now();
             this._sessionStarted = true;
@@ -918,8 +933,11 @@ export class ContextHaloApp extends LitElement {
                     <assistant-view
                         .sources=${this._responseSources[this.currentResponseIndex]}
                         .grounding=${this._responseGrounding[this.currentResponseIndex]}
-                        .retryBlocked=${this.requestError?.retryAt > Date.now()}
+                        .retryBlocked=${this.requestRetryAt > Date.now()}
                         .shortcut=${this.shortcut}
+                        .incomplete=${this.currentResponseIncomplete}
+                        .receiving=${this.currentResponseIncomplete && Object.values(this._requestOwners).some(owner =>
+                            owner.requestId === this._responseIds[this.currentResponseIndex] && !owner.outcome)}
                         .responses=${this.responses}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this._screenOnly ? 'assistant' : this.selectedProfile}
@@ -1098,6 +1116,9 @@ export class ContextHaloApp extends LitElement {
         if (this.providerState !== 'ready' || this.providerError) return this._providerStatus();
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
         if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen || this.captureState.stallWarning) return this._captureStatus();
+        if (this.providerMode === 'freeai' && this.requestRetryAt > Date.now()) {
+            return `FreeAI paused until ${new Date(this.requestRetryAt).toLocaleTimeString()}`;
+        }
         if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
         if (this.voiceError?.operation === 'text') return 'Voice answer needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
@@ -1183,6 +1204,7 @@ export class ContextHaloApp extends LitElement {
                 ${this.captureState.warning ? html`<p>${this.captureState.warning}</p>` : ''}
                 ${this.voiceError?.operation === 'text' ? html`<h3>Voice answer</h3>
                     <p role="status">${this.voiceError.message}</p>
+                    ${!this.requestError && this.requestRetryAt > Date.now() ? html`<p>Retry available after ${new Date(this.requestRetryAt).toLocaleTimeString()}.</p>` : ''}
                     <p>FreeAI handles spoken questions, typed answers and screenshots. Check FreeAI before repeating your question.</p>`
                     : this.voiceError ? html`<h3>Voice transcription</h3>
                     <p role="status">${this.voiceError.message}</p>
@@ -1194,12 +1216,12 @@ export class ContextHaloApp extends LitElement {
                 </div>` : ''}
                 ${this.requestError ? html`<h3>${this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
                     <div class="session-actions" role="group" aria-label="Request recovery">
-                        <button @click=${() => { this.closeSessionDetails(); this.retryRequest(); }} ?disabled=${this.requestError.retryAt > Date.now()}>Retry ${this.requestError.operation === 'screen' ? 'analysis' : 'message'}</button>
-                        ${this.requestError.canDisableSearch && this.searchState.httpEffective ? html`<button @click=${() => { this.closeSessionDetails(); this.retryRequest(true); }} ?disabled=${this.requestError.retryAt > Date.now()}>Retry request without Search</button>` : ''}
+                        <button @click=${() => { this.closeSessionDetails(); this.retryRequest(); }} ?disabled=${this.requestRetryAt > Date.now()}>Retry ${this.requestError.operation === 'screen' ? 'analysis' : 'message'}</button>
+                        ${this.requestError.canDisableSearch && this.searchState.httpEffective ? html`<button @click=${() => { this.closeSessionDetails(); this.retryRequest(true); }} ?disabled=${this.requestRetryAt > Date.now()}>Retry request without Search</button>` : ''}
                         <button @click=${() => this.openSessionSetting('provider')}>View provider settings</button>
                         ${this.providerMode === 'mistral' ? html`<button @click=${() => this.handleExternalLinkClick('https://admin.mistral.ai/plateforme/limits')}>Open Mistral limits</button>` : ''}
                     </div>
-                    ${this.requestError.retryAt > Date.now() ? html`<p>Retry available after ${new Date(this.requestError.retryAt).toLocaleTimeString()}.</p>` : ''}
+                    ${this.requestRetryAt > Date.now() ? html`<p>Retry available after ${new Date(this.requestRetryAt).toLocaleTimeString()}.</p>` : ''}
                     ${this.requestError.model ? html`<p>Model: ${this.requestError.model}</p>` : ''}
                     <p class="request-error-message" role="alert">${this.requestError.message}</p>
                     <details class="error-details"><summary>Request diagnostics</summary><p>${this.requestError.operation} · ${this.requestError.category}${this.requestError.httpStatus ? ` · HTTP ${this.requestError.httpStatus}` : ''}</p>

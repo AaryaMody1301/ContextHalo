@@ -55,6 +55,7 @@ function createGroqVadState() {
         chunks: [],
         bytes: 0,
         pending: false,
+        submitted: false,
         revision: 0,
         requestId: randomUUID(),
         tooLong: false,
@@ -168,6 +169,7 @@ function queueGroqUtterance(event, state) {
     state.pending = true;
 
     runSessionRequest('voice', async () => {
+            state.submitted = true;
             const transcript = await transcribeGroqUtterance(Buffer.concat(state.chunks), state.sampleRate);
             assertCurrentRequest();
             if (!transcript) return;
@@ -192,11 +194,18 @@ function queueGroqUtterance(event, state) {
 }
 
 function processGroqVadFrame(event, pcm, sampleRate) {
-    const state = groqVadState;
+    let state = groqVadState;
     const durationMs = pcm.length / (sampleRate * 2) * 1000;
     const rms = calculatePcmRms(pcm);
     const voice = rms >= GROQ_VAD.energyThreshold;
 
+    if (voice && groqTranscriptionOnly && state.pending && state.submitted) {
+        // Keep barge-in cancellation, but never include an already sent clip
+        // in a second Groq upload for FreeAI. Start a fresh utterance and ID.
+        resetGroqVad();
+        state = groqVadState;
+        state.sampleRate = sampleRate;
+    }
     if (!state.speaking) {
         state.preRoll.push(pcm);
         state.preRollMs += durationMs;
@@ -245,6 +254,12 @@ function processGroqVadFrame(event, pcm, sampleRate) {
 }
 
 function processGroqVadChunk(event, data, mimeType) {
+    const retryAt = groqTranscriptionOnly && require('./freeai').freeAiRetryAt();
+    if (retryAt) {
+        // Discard pre-roll too. Silence after the cooldown must not upload it.
+        if (!groqVadState.pending && (groqVadState.speaking || groqVadState.preRoll.length)) resetGroqVad();
+        return { success: true, ignored: true, retryAt };
+    }
     const wasCooling = groqVoiceCooldowns.has(groqVoiceScope);
     const cooling = voiceCooldown();
     if (cooling) {
