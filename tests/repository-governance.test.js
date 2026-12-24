@@ -177,7 +177,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     const expression = workflowCondition(workflow, 'attest-release');
     const allowed = ({ event = 'push', repository = 'AaryaMody1301/ContextHalo', ref = 'refs/heads/main',
         source = 'success', build = 'success', capture = 'success', artifact = '88', version = '0.9.0', publish = false, cancelled = false } = {}) => {
-        return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish },
+        return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish }, startsWith: (value, prefix) => value.startsWith(prefix),
             needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact, version } }, 'capture-exclusion': { result: capture } },
             cancelled: () => cancelled });
     };
@@ -185,6 +185,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.ok(workflowJob(workflow, 'build').includes('version: ${{ steps.release_metadata.outputs.version }}'));
     assert.equal(allowed({ version: '' }), false);
     assert.equal(allowed({ version: '1.0.0' }), false, 'a 1.0.0 main build awaits physical qualification');
+    assert.equal(allowed({ version: '1.0.1' }), false, 'patch releases require explicit promotion');
     assert.equal(allowed({ version: '1.0.0', event: 'workflow_dispatch', publish: true, build: 'skipped', artifact: '' }), true);
     for (const options of [{ event: 'pull_request' }, { repository: 'contributor/fork' }, { ref: 'refs/heads/feature' },
         { source: 'failure' }, { capture: 'failure' }, { capture: 'skipped' }, { capture: 'cancelled' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },

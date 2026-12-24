@@ -10,7 +10,7 @@ ContextHalo is an open-source, context-aware AI desktop assistant for Windows. I
 
 ## Features
 
-- Gemini Live, Groq, Mistral text/screenshots, and optional fully local AI
+- Gemini Live, Groq, FreeAI with local or Groq speech, Mistral text/screenshots, and optional fully local AI
 - Low-latency Windows system-audio loopback and microphone capture
 - Protected Windows Live HUD with always-on-top, click-through, taskbar hiding, and capture protection
 - Adjustable HUD background opacity with opaque text and controls
@@ -29,7 +29,7 @@ The app window stays out of the taskbar from launch, including Home, Settings, H
 
 ## Check an answer against the library
 
-For ordinary typed questions and screen requests, the app can provide matching excerpts from enabled documents. Local AI searches locally. Hosted providers receive excerpts only with cloud knowledge sharing enabled. A short follow-up may use the prior question or session goal. Search is lexical and can miss paraphrases.
+For ordinary typed questions and screen requests, the app can provide matching excerpts from enabled documents. Local AI searches locally. Hosted providers receive excerpts only with cloud knowledge sharing enabled. FreeAI also requires its own sharing switch. A short follow-up may use the prior question or session goal. Search is lexical and can miss paraphrases.
 
 Open **Cited [S1]** beneath the answer to check the passage and original line numbers. **Provided** means the model received that passage without citing its number. The numbers restart on every answer. An unfamiliar number triggers a warning. Check that the passage supports the claim. Only enabled, unchanged imported copies can reopen. Updating the original file outside the app does not update its imported copy.
 
@@ -39,17 +39,19 @@ Open **Cited [S1]** beneath the answer to check the passage and original line nu
 
 Enable **Limit cloud usage** under **API usage** on Home before starting a session. This optional setting blocks Mistral, Google Search and Gemini selections outside Gemini 4 Live, 3.8 Flash and 4 Hydrogen. It leaves selected models unchanged. Gemini usage is still metered by Google.
 
-For Groq, guarded requests allow the supported GPT-OSS models for text, Qwen 3.8 27B for text and images, and Whisper Large V3 or Turbo for transcription. Per model, the app allows up to 10 requests per minute, 100 per day, 3 images per minute and 30 minutes of audio per hour or 2 hours per day. Audio rounds up to whole seconds with a 10-second minimum. Attempts count even on failure. Automatic Groq transport retries are disabled. Rolling counts apply across sessions while enabled and reset when the app exits. Session details can show the last limits reported by Groq.
+For FreeAI, this setting caps each response at 1,024 tokens including reasoning. Without the guard, Instant uses 1,024, Balanced 2,048 and Detailed 4,096. The app imposes no Groq request counter on FreeAI. Even an account showing unlimited daily usage can encounter temporary throttling.
+
+For Groq, guarded requests allow the supported GPT-OSS models for text, Qwen 3.8 27B for text and images, and Whisper Large V3 or Turbo for transcription. Per model, the app allows up to 10 requests per minute, 100 per day, 3 images per minute and 30 minutes of audio per hour or 2 hours per day. Audio rounds up to whole seconds with a 10-second minimum. Attempts count even on failure. Automatic Groq transport retries are disabled. Rolling counts apply across sessions while enabled and reset when the app exits. Open **Session details** to see the remaining local allowance and next credit for each used limit. Groq’s own last reported limits appear separately.
 
 These controls cannot guarantee a free account or prevent all charges. For zero cloud requests during use, install local models and use Local AI with Offline enabled.
 
 ## Ask about a specific area
 
-In an active session with a display source, choose **Attach area**, draw a region and check the frozen preview. Type or edit your question. Drag over private details to cover them in black. For keyboard masking, focus the image, use the arrow keys and press Space at each corner. Hold Shift to move faster. **Reset masks** restores the crop. Escape discards it and keeps the draft.
+In an active session with a display source, choose **Preview area**, draw a region and check the frozen preview. Type or edit your question. Drag over private details to cover them in black. For keyboard masking, focus the image, use the arrow keys and press Space at each corner. Hold Shift to move faster. **Reset masks** restores the crop. Escape discards it and keeps the draft.
 
 **Send to** the displayed provider sends one masked crop and the question. Optionally use **Find source** to search enabled library documents locally, inspect the exact passage and attach one excerpt. Hosted requests require cloud knowledge sharing to be on. Editing the question clears the attachment. No other library excerpts, transcript, earlier turns, custom profile, session pack, clipboard or Google Search are included. History stores text and any local source reference without the image. Previewing does not pause an existing audio session. Use **Ask about my screen** from Home for audio off.
 
-Previews expire after two minutes and are cleared when capture changes. After a failed send, Retry requires a fresh selection. **Analyze Screen**, its shortcut and the Tools action **Analyze region** still send immediately with the usual session context. Verify the receiver's view separately before sharing sensitive content.
+Previews expire after two minutes and are cleared when capture changes. After a failed send, Retry requires a fresh selection. **Send screen now**, its shortcut and the Tools action **Send region now** still send immediately with the usual session context. Verify the receiver's view separately before sharing sensitive content.
 
 ## Before a meeting
 
@@ -63,7 +65,7 @@ Choose **Business Meeting** on Home. Under **Settings → Audio Input → Audio 
 
 - Windows 10 or Windows 11 x64
 - Node.js 22.16+ (Node.js 24 LTS recommended) and npm 10+ for development
-- A Gemini, Groq or Mistral API key, or Local AI models depending on the selected provider
+- A Gemini, Groq, FreeAI or Mistral API key, or Local AI models depending on the selected provider
 - Screen/audio permissions required by Windows
 
 ## Quick start
@@ -85,9 +87,9 @@ ContextHalo currently ships as a portable Windows executable. Packaged releases 
 
 The portable app does not silently download, replace, or execute an update. Replace the executable manually after verifying the release/checksum. Release builds embed the exact portable SemVer (for example, `0.8.0-portable.372` for tag `v0.8.0-portable.372`) and the source commit used to build them. A future installer-based auto-update channel requires a signed Windows distribution identity and separate validation before it can replace this portable/manual path.
 
-The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0.0 requires manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
+The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0 and later require manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
 
-To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Other versions retain automatic publication on successful main builds. See the [1.0 release notes](docs/RELEASE_1_0.md).
+To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.0.1 release notes](docs/RELEASE_1_0_1.md).
 
 Release artifacts receive GitHub artifact provenance attestations. With the GitHub CLI installed, a downloaded executable can be checked against this repository with:
 
@@ -144,6 +146,20 @@ Enable **Offline** in Home after selecting Local AI to use cached runners and mo
 
 Native servers bind to loopback. The language-model server requires a fresh session key held by the main process, and Whisper routes use a fresh unguessable session prefix. Neither is returned to the renderer or saved as a provider credential.
 
+### FreeAI
+
+Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
+
+- **Local Whisper** is the default. Audio stays on this PC. First use can download the verified Whisper runner and selected English model. This mode skips the local language model and vision projector. FreeAI still receives transcripts for answers.
+- **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
+- **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
+
+FreeAI handles questions and screenshots through `auto/coding:free`. It can route successive requests to different models. Image support, latency and answer quality can vary. A failed request does not switch to a paid route or another provider. A temporary rate limit pauses further requests for the indicated delay or 30 seconds if no delay is supplied.
+
+Text and speech prompts may include the last three exchanges and a recent screen answer. Follow-ups do not send the previous image again. The **Share custom instructions and session notes with FreeAI** switch is off by default. Turning it on permits the session title, goal, notes and custom instructions, plus library and clipboard context only when their separate switches are enabled. Reviewed crops still use only the question, masked image and any expressly attached source.
+
+FreeAI routes requests to upstream providers whose data policies vary. Avoid sensitive inputs and check the [API documentation](https://www.freeai.com/docs) and [privacy policy](https://www.freeai.com/privacy) before use.
+
 ### Mistral API
 
 Uses your explicitly selected pinned model for streamed text and JPEG screenshot answers: Ministral 3 8B (`ministral-8b-2512`, recommended for new installs), Ministral 3 14B (`ministral-14b-2512`), Ministral 3 3B (`ministral-3b-2512`), Mistral Small 4 (`mistral-small-2603`, reasoning off), or Mistral Large 4 (`mistral-large-4-0`, low reasoning, higher cost and an 8,192-token output budget). Existing installs retain Small 4 until you explicitly change it in Home. End the session before changing models; access failures never switch models automatically. Add a Studio API key and explicitly select Mistral. This mode captures the selected screen without microphone or system audio; saved audio preferences remain available for the other providers. Google Search is unavailable in this mode.
@@ -154,7 +170,7 @@ Use a Studio API key from a workspace with API access. On HTTP 402, Session deta
 
 Text and screen failures show their sanitized explanation directly in Session details, including the model, known HTTP status and retry availability.
 
-Gemini, Groq and Mistral screen requests include bounded recent question context from the current session when available. Speech context expires after two minutes. The selected image remains the primary evidence, and missing questions or unreadable details prompt clarification.
+Gemini, Groq, FreeAI and Mistral screen requests include bounded recent question context from the current session when available. Speech context expires after two minutes. The selected image remains the primary evidence, and missing questions or unreadable details prompt clarification.
 
 ### Request composition
 
