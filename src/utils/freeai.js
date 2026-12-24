@@ -3,7 +3,8 @@ const { deadlineSignal, parseRetryAfterMs, readBoundedJson } = require('./reques
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
 const { recordRequestUsage } = require('./sessionRequests');
 
-const FREEAI_MODEL = 'auto/coding:free';
+const { ROUTES, validModelId } = require('./freeaiRouting');
+const FREEAI_MODEL = ROUTES.coding;
 const ENDPOINT = 'https://www.freeai.com/api/v1/chat/completions';
 
 class FreeAiError extends Error {
@@ -29,7 +30,7 @@ function freeAiCooldown() {
 // FreeAI can fail before the stream starts or inside an HTTP 200 stream.
 // Only recognize fixed error codes. Never copy the body, message or parameter into IPC.
 const adviceByCode = new Map([
-    ['image_input_unsupported', ['invalid-configuration', 'This FreeAI route does not support image input. Type the visible details or choose a vision provider.']],
+    ['image_input_unsupported', ['invalid-configuration', 'This FreeAI route does not support image input. Type the visible details, use local text review in Preview area or choose a vision provider.']],
     ['context_length_exceeded', ['request-too-large', 'FreeAI reached its context limit. Shorten the question or start a fresh session with fewer notes.']],
     ['output_limit_exceeded', ['invalid-configuration', 'FreeAI rejected the output token limit. Select Instant or enable the usage guard for a smaller response.']],
     ['model_not_free', ['model-unavailable', 'This FreeAI model is unavailable on the free route. Check free model availability.']],
@@ -94,25 +95,37 @@ function classifyFreeAiFailure(error, operation) {
         category: timeout ? 'timeout' : cancelled ? 'cancelled' : 'request-failed',
         message: timeout ? 'FreeAI timed out. Try a shorter request.' : cancelled ? 'Request cancelled.' : 'FreeAI could not complete the request. Check your connection and retry.',
     };
-    return { operation, model: FREEAI_MODEL, ...details };
+    return { model: FREEAI_MODEL, ...details, operation };
 }
 
-async function streamFreeAi({ apiKey, messages, signal, image, onText, fetchImpl }) {
+async function streamFreeAi(options) {
+    const requestedModel = options.requestedModel ?? FREEAI_MODEL;
+    if (!validModelId(requestedModel)) throw new FreeAiError('Choose a valid FreeAI route.', 'invalid-configuration');
+    try {
+        return await requestFreeAi(options, requestedModel);
+    } catch (error) {
+        const failure = classifyFreeAiFailure(error, options.image ? 'screen' : 'text');
+        throw new FreeAiError(failure.message, failure.category, { ...failure, model: requestedModel });
+    }
+}
+
+async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImpl, onUsage }, requestedModel) {
     if (!apiKey) throw new FreeAiError('Save a FreeAI key before asking a question.', 'authentication');
     const cooling = freeAiCooldown();
     if (cooling) throw cooling;
     const response = await fetchImpl(ENDPOINT, {
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: FREEAI_MODEL, messages, stream: true, max_tokens: 1024 }),
+        body: JSON.stringify({ model: requestedModel, messages, stream: true, max_tokens: 1024 }),
     });
     if (!response.ok) throw await httpError(response, image, signal);
     let text = '';
-    let model = FREEAI_MODEL;
+    let reportedModel = null;
     let finish;
     const streamError = code => providerError(response, image, code, retryTiming(response, code === 'task_limit'));
     for await (const event of readSseJson(response.body, signal, streamError)) {
-        if (typeof event.model === 'string' && /^[a-zA-Z0-9./:_-]{1,150}$/.test(event.model)) model = event.model;
+        if (validModelId(event.model) && event.model !== apiKey) reportedModel = event.model;
+        if (event.usage) onUsage?.(event.usage);
         const choice = event.choices?.[0];
         if (choice?.finish_reason != null) finish = choice.finish_reason;
         if (event.usage) recordRequestUsage({ inputTokens: event.usage.prompt_tokens, outputTokens: event.usage.completion_tokens, totalTokens: event.usage.total_tokens });
@@ -120,13 +133,13 @@ async function streamFreeAi({ apiKey, messages, signal, image, onText, fetchImpl
         if (typeof delta !== 'string' || !delta) continue;
         text += delta;
         if (text.length > 65536) throw new FreeAiError('FreeAI exceeded the answer size limit.', 'request-failed');
-        onText(text, model);
+        onText(text, reportedModel);
     }
     signal?.throwIfAborted();
     try { assertChatCompletionOutcome(finish, 'freeai', true); }
     catch (error) { throw new FreeAiError(error.message, 'incomplete'); }
     if (!text.trim()) throw new FreeAiError('FreeAI returned an empty answer. Try a narrower question.', 'empty-response');
-    return { text: text.trim(), model };
+    return { text: text.trim(), model: reportedModel || requestedModel, requestedModel, reportedModel };
 }
 
-module.exports = { FREEAI_MODEL, freeAiRetryAt, freeAiCooldown, streamFreeAi, classifyFreeAiFailure };
+module.exports = { FreeAiError, FREEAI_MODEL, freeAiRetryAt, freeAiCooldown, streamFreeAi, classifyFreeAiFailure };

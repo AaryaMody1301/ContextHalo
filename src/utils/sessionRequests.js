@@ -14,6 +14,11 @@ function issueScreenPreview(provider) {
     return { ...pendingPreview };
 }
 
+function isScreenPreviewCurrent(id, provider) {
+    return active && pendingPreview !== null && pendingPreview.id === id
+        && pendingPreview.provider === provider && Date.now() < pendingPreview.expiresAt;
+}
+
 function consumeScreenPreview(id, provider) {
     if (!pendingPreview || id !== pendingPreview.id) return false;
     const ticket = pendingPreview;
@@ -182,7 +187,7 @@ function runSessionRequest(kind, work, options = {}) {
 
 module.exports = {
     recordKnowledgeSources, setReviewedExcerpt, reviewedScreenInstruction,
-    issueScreenPreview, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
+    issueScreenPreview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,
     markFirstResponse, recordRequestUsage, getRequestMetrics, markContextTrimmed, bindRequestCallback,

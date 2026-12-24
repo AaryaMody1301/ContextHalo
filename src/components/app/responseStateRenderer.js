@@ -10,6 +10,8 @@ export function addResponseState(host, response, metadata) {
     host.responses = [...host.responses, String(response || '')];
     (host._responseSources ||= []).push(metadata?.sources);
     (host._responseGrounding ||= []).push(metadata?.grounding);
+    (host._responseRoutes ||= []).push(metadata?.requestedModel
+        ? { requestedModel: metadata.requestedModel, reportedModel: metadata.reportedModel } : null);
     host._responseIds.push(id || null);
     // Typed and screen cards follow their IPC owner. Voice streams can also
     // mark a card unconfirmed until the provider validates its final chunk.
@@ -28,6 +30,9 @@ export function updateResponseState(host, response, metadata) {
 
     const index = id ? host._responseRequestIndex.get(id) : host.responses.length - 1;
     if (index < 0) return addResponseState(host, response, metadata);
+    if (metadata?.requestedModel) (host._responseRoutes ||= [])[index] = {
+        requestedModel: metadata.requestedModel, reportedModel: metadata.reportedModel,
+    };
     if (metadata?.sources) (host._responseSources ||= [])[index] = metadata.sources;
     if (metadata?.grounding) (host._responseGrounding ||= [])[index] = metadata.grounding;
 

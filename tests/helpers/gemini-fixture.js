@@ -92,6 +92,7 @@ function geminiFixture(options = {}) {
             if (name === '../storage') return storage;
             if (name === './knowledgeStore' && options.knowledgeStore) return options.knowledgeStore;
             if (name === './freeai') return freeai;
+            if (name === './windowsOcr' && options.ocr) return { readPreviewText: options.ocr };
             if (name === './localai') return local;
             if (name === './mistral') return loadMain('src/utils/mistral.js', {
                 './sessionRequests': actual('./sessionRequests'),
