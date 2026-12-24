@@ -21,6 +21,22 @@ const CASES = Object.freeze([
     { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES? Return the integer only.', expected: '^\\s*3\\s*$' },
     { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: '^\\s*(?:not (?:shown|provided|specified|visible)|unknown)[.]?\\s*$' },
 ]);
+function freeAiBenchmarkOptions(key, screen) {
+    const { ROUTES, validModelId } = require('./freeaiRouting');
+    const fixture = id => CASES.find(item => item.id === id);
+    return {
+        providers: [{ id: 'freeai', key, screen: validModelId(screen) ? screen : '' }],
+        cases: [
+            { ...fixture('context'), model: ROUTES.chat },
+            { ...fixture('exact-code'), model: ROUTES.coding },
+            { id: 'change-and-owner', model: ROUTES.reasoning,
+                prompt: 'There were 17 badges. Two were removed. How many remain and who owns them? Reply with count, owner. Use unknown for missing facts.',
+                expected: '^\\s*15,\\s*unknown\\s*$' },
+            fixture('screen-total'),
+        ],
+    };
+}
+
 function gradeFixture(item, answer) {
     if (item.json) {
         try { const value = JSON.parse(answer); return value.total === 17 && value.ready === true && Object.keys(value).length === 2; }
@@ -47,6 +63,14 @@ function providersFromConfig(config = {}, keys = {}, env = process.env) {
     return providers;
 }
 async function requestAnswer(provider, model, item, image, signal, onText, onUsage) {
+    if (provider.id === 'freeai') {
+        const { streamFreeAi } = require('./freeai');
+        const content = item.screen ? [{ type: 'text', text: item.prompt },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } }] : item.prompt;
+        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen),
+            messages: [{ role: 'user', content }], signal, fetchImpl: fetch, onUsage,
+            onText: text => { if (text.trim()) onText(text); } });
+    }
     const instruction = getSystemPrompt('assistant', '', false);
     if (provider.id === 'gemini') {
         const client = new GoogleGenAI({ apiKey: provider.key, vertexai: false, httpOptions: { apiVersion: 'v1beta', retryOptions: { attempts: 1 } } });
@@ -116,25 +140,37 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
         }
         let nextAt = 0;
         for (const [caseIndex, item] of cases.entries()) {
-            const model = item.screen ? provider.screen : provider.text;
+            const model = item.screen ? provider.screen : item.model || provider.text;
+            const freeai = provider.id === 'freeai';
+            if (freeai && item.screen && image) {
+                // Check only when the fourth case is actually reached. Never probe a model with pixels.
+                const catalog = model && await require('./providerModelRegistry').listProviderModels('freeai', provider.key,
+                    { forceRefresh: true }).catch(() => null);
+                if (!catalog || catalog.stale || !catalog.vision.some(entry => entry.id === model)) {
+                    report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'No verified free vision model.' });
+                    continue;
+                }
+            }
             if (item.screen && !image) { report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'Synthetic screenshot fixture unavailable.' }); continue; }
             const remaining = nextAt - Date.now(); if (remaining > 0) await interval(remaining);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(Object.assign(new Error('Benchmark timed out'), { name: 'TimeoutError' })), timeoutMs);
             const started = performance.now(); let firstTextMs = null, usage;
             try {
-                const answer = await abortable(() => request(provider, model, item, image, controller.signal,
+                const output = await abortable(() => request(provider, model, item, image, controller.signal,
                     () => { firstTextMs ??= Math.round(performance.now() - started); }, data => { usage = Object.fromEntries(['promptTokenCount', 'responseTokenCount', 'thoughtsTokenCount', 'totalTokenCount', 'prompt_tokens', 'completion_tokens', 'total_tokens'].filter(key => Number.isSafeInteger(data[key]) && data[key] >= 0).map(key => [key, data[key]])); }), controller.signal);
+                const answer = freeai ? output.text : output;
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', fixturePassed: gradeFixture(item, answer),
-                    answer: answer.slice(0, 20000), firstTextMs, totalMs: Math.round(performance.now() - started), ...(usage ? { usage } : {}) });
+                    ...(freeai ? { reportedModel: output.reportedModel } : { answer: answer.slice(0, 20000) }),
+                    firstTextMs, totalMs: Math.round(performance.now() - started), ...(usage ? { usage } : {}) });
             } catch (error) {
-                const failure = provider.id === 'gemini' ? classifyGeminiFailure(error, item.screen ? 'screen' : 'text', model) : null;
+                const failure = freeai ? error.details : provider.id === 'gemini' ? classifyGeminiFailure(error, item.screen ? 'screen' : 'text', model) : null;
                 const status = Number(failure?.httpStatus ?? error.status) || null;
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'failed', totalMs: Math.round(performance.now() - started),
                     httpStatus: status, code: ['UNSUPPORTED_CAPABILITY', 'INCOMPLETE_OUTPUT'].includes(error.code) ? error.code : controller.signal.aborted ? 'TIMEOUT' : 'REQUEST_FAILED' });
                 // No blind retries/rotation after auth, billing or quota failures.
                 if ([401, 402, 403, 429].includes(status) || ['authentication', 'payment-required', 'permission', 'quota-exhausted', 'rate-or-quota'].includes(failure?.category)) {
-                    for (const skipped of cases.slice(caseIndex + 1)) report.results.push({ provider: provider.id, model: skipped.screen ? provider.screen : provider.text, case: skipped.id, status: 'blocked', reason: 'Stopped after access, billing or quota failure; no automatic retry or model rotation.' });
+                    for (const skipped of cases.slice(caseIndex + 1)) report.results.push({ provider: provider.id, model: skipped.screen ? provider.screen : skipped.model || provider.text, case: skipped.id, status: 'blocked', reason: 'Stopped after access, billing or quota failure; no automatic retry or model rotation.' });
                     break;
                 }
             } finally { clearTimeout(timer); controller.abort(); }
@@ -156,4 +192,4 @@ async function writeProviderBenchmark(options = {}) {
     fs.writeFileSync(path.join(directory, 'provider-benchmark.json'), JSON.stringify(report, null, 2));
     return report;
 }
-module.exports = { CASES, gradeFixture, localBase, providersFromConfig, runProviderBenchmark, writeProviderBenchmark };
+module.exports = { freeAiBenchmarkOptions, CASES, gradeFixture, localBase, providersFromConfig, runProviderBenchmark, writeProviderBenchmark };

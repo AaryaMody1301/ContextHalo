@@ -106,3 +106,22 @@ for (const [name, getter] of [['preferences.json', 'getPreferences'], ['config.j
         assert.throws(() => f.storage[getter](true), { code: 'STORAGE_UNREADABLE' });
     });
 }
+
+test('FreeAI migrates existing profiles to Coding and rejects malformed routing and consent values', t => {
+    const f = fixture(t);
+    f.storage.initializeStorage();
+    assert.equal(f.storage.getPreferences().freeaiRoute, 'coding');
+    f.storage.updatePreference('freeaiRoute', 'smart');
+    f.storage.updatePreference('freeaiVisionModel', 'vendor/vision');
+    f.storage.updatePreference('freeaiReviewSpeech', true);
+    assert.equal(f.storage.getPreferences().freeaiVisionModel, 'vendor/vision');
+    assert.equal(f.storage.getPreferences().freeaiRoute, 'smart');
+    assert.equal(f.storage.getPreferences().freeaiReviewSpeech, true);
+    fs.writeFileSync(f.file('preferences.json'), JSON.stringify({
+        freeaiRoute: 'unknown', freeaiVisionModel: '../invalid', freeaiReviewSpeech: 'no',
+    }));
+    const settings = f.storage.getPreferences();
+    assert.equal(settings.freeaiRoute, 'coding');
+    assert.equal(settings.freeaiVisionModel, '');
+    assert.equal(settings.freeaiReviewSpeech, false);
+});

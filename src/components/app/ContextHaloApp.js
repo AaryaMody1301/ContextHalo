@@ -28,6 +28,7 @@ export class ContextHaloApp extends LitElement {
         statusText: { type: String },
         startTime: { type: Number },
         isRecording: { type: Boolean },
+        pendingSpeech: { state: true },
         sessionActive: { type: Boolean },
         isInitializing: { type: Boolean },
         lifecycleState: { state: true },
@@ -87,7 +88,7 @@ export class ContextHaloApp extends LitElement {
         this._requestOwners = {};
         this._requestErrors = {};
         this._detailMessage = null;
-        this._responseGrounding = []; this._responseSources = [];
+        this._responseGrounding = []; this._responseSources = []; this._responseRoutes = [];
         this._unsavedSession = false;
         this._needsRestart = false;
         this._sessionStarted = false;
@@ -176,6 +177,7 @@ export class ContextHaloApp extends LitElement {
 
         const ipcRenderer = window.electronAPI;
         const listen = (channel, handler) => { ipcRenderer.on(channel, handler); this._ipcSubscriptions.push([channel, handler]); };
+        listen('freeai-transcript-review', (_, data, metadata) => this.holdSpeech(data, metadata));
         listen('new-response', (_, response, metadata) => this.addNewResponse(response, metadata));
         listen('update-response', (_, response, metadata) => this.updateCurrentResponse(response, metadata));
         listen('update-status', (_, status) => this.setStatus(status));
@@ -465,6 +467,19 @@ export class ContextHaloApp extends LitElement {
         return this._incompleteResponses.has(this._responseIds[this.currentResponseIndex]);
     }
 
+    holdSpeech(data, metadata) {
+        if (!this.sessionActive || this.providerMode !== 'freeai' || !this._freeaiReviewSpeech
+            || metadata?.uiEpoch !== this._uiSessionEpoch || typeof data?.text !== 'string' || !data.text.trim()) return;
+        // Hold one editable utterance without replacing an edit or queuing private speech.
+        if (this.pendingSpeech) {
+            this.pendingSpeech.skipped++;
+            this.requestUpdate();
+            this.shadowRoot?.querySelector('assistant-view')?.requestUpdate();
+            return;
+        }
+        this.pendingSpeech = { text: data.text.slice(0, 32000), skipped: 0 };
+    }
+
     addNewResponse(response, metadata) {
         return addResponseState(this, response, metadata);
     }
@@ -523,6 +538,7 @@ export class ContextHaloApp extends LitElement {
         this.closeSessionDetails();
         this.shadowRoot?.querySelector('.phase4-overlay')?.close();
         this._uiSessionEpoch += 1;
+        this.pendingSpeech = null;
         this.capturePaused = false;
         this.voiceError = null;
         this._requestOwners = {};
@@ -626,6 +642,10 @@ export class ContextHaloApp extends LitElement {
             this.providerMode = prefs.providerMode || 'groq';
             if (!Object.hasOwn(PROVIDER_NAMES, this.providerMode)) throw new Error('Choose Gemini, Groq, FreeAI, Mistral or Local AI in provider settings.');
             this._freeaiSpeech = this.providerMode === 'freeai' && !this._screenOnly && prefs.audioMode !== 'off' ? prefs.freeaiSpeech || 'local' : null;
+            this._freeaiReviewSpeech = prefs.freeaiReviewSpeech === true;
+            this._freeaiRoute = prefs.freeaiRoute || 'coding';
+            this._freeaiVision = prefs.freeaiVisionModel || '';
+            this.pendingSpeech = null;
             this._freeaiShareContext = prefs.freeaiShareContext === true;
             if (this.providerMode !== 'local') {
                 const credentials = await this._awaitStart(contextHalo.storage.getCredentialStatus(), epoch);
@@ -654,7 +674,7 @@ export class ContextHaloApp extends LitElement {
             this._setLifecycle('capture-ready', this._captureStatus());
             this.responses = [];
             this._responseIds = [];
-            this._responseGrounding = []; this._responseSources = [];
+            this._responseGrounding = []; this._responseSources = []; this._responseRoutes = [];
             this.requestError = null;
             this._responseRequestIndex.clear();
             this._incompleteResponses.clear();
@@ -944,6 +964,11 @@ export class ContextHaloApp extends LitElement {
                         .onSendText=${msg => this.handleSendText(msg)}
                         .onCancelText=${() => this.handleCancelText()}
                         .providerMode=${this.providerMode}
+                        .answerRoute=${this._responseRoutes?.[this.currentResponseIndex]}
+                        .freeaiRoute=${this._freeaiRoute}
+                        .freeaiVision=${this._freeaiVision}
+                        .pendingSpeech=${this.pendingSpeech}
+                        .onDismissSpeech=${held => { if (held === this.pendingSpeech) this.pendingSpeech = null; }}
                         .freeaiShareContext=${this._freeaiShareContext}
                         .onAnalyzeScreen=${options => this.handleAnalyzeScreen(options)}
                         .onEndSession=${() => this.confirmEndSession()}

@@ -327,3 +327,15 @@ test('FreeAI discards speech collected during a task limit even if silence ends 
     await settle();
     assert.equal(calls, 1);
 });
+
+test('FreeAI review stops at Groq transcription and holds the question for approval', async t => {
+    const { fixture: f, uploads, chats } = voiceFixture({ preferences: { freeaiSpeech: 'groq', freeaiReviewSpeech: true } });
+    t.after(() => f.close());
+    await f.start('freeai', { uiEpoch: 7 });
+    await audio(f, 1, true);
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(uploads.length, 1);
+    assert.equal(chats.length, 0);
+    assert.equal(f.events.find(([name]) => name === 'freeai-transcript-review')?.[1].text, 'What is six plus six?');
+});

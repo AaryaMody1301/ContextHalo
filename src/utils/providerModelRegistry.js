@@ -3,7 +3,8 @@ const { GEMINI_SCREEN_MODEL_IDS, GEMINI_LIVE_SELECTABLE_IDS, GEMINI_LIVE_MAPPED_
     geminiModelPolicy, geminiCapabilityLabel } = require('./geminiModelPolicy');
 const { groqModelPolicy, groqCapabilityLabel } = require('./groqModelPolicy');
 
-const { abortable } = require('./requestDeadline');
+const { freeAiVisionCatalog } = require('./freeaiRouting');
+const { abortable, readBoundedJson } = require('./requestDeadline');
 
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
@@ -168,6 +169,7 @@ async function fetchJson(url, options = {}) {
             void response.body?.cancel().catch(() => {});
             throw Object.assign(new Error(`Provider model list returned HTTP ${response.status}`), { status: response.status });
         }
+        if (url === 'https://www.freeai.com/api/v1/models') return await readBoundedJson(response, signal, 2 * 1024 * 1024, 'FreeAI catalog');
         const text = await abortable(() => response.text(), signal);
         return text ? JSON.parse(text) : {};
     } finally {
@@ -212,6 +214,13 @@ async function fetchGroqCatalog(apiKey, signal) {
     return buildGroqCatalog(Array.isArray(body.data) ? body.data : []);
 }
 
+async function fetchFreeAiCatalog(apiKey, signal) {
+    const body = await fetchJson('https://www.freeai.com/api/v1/models', {
+        signal, redirect: 'error', headers: { Accept: 'application/json', Authorization: 'Bearer ' + apiKey },
+    });
+    return freeAiVisionCatalog(body);
+}
+
 function discardCatalog(entry) {
     clearTimeout(entry.expiration);
     entry.expiration = null;
@@ -233,7 +242,7 @@ function clearProviderModelCache(provider) {
 function startRefresh(entry, provider, apiKey) {
     const controller = new AbortController();
     const { signal } = controller;
-    const fetchCatalog = provider === 'gemini' ? fetchGeminiCatalog : fetchGroqCatalog;
+    const fetchCatalog = provider === 'gemini' ? fetchGeminiCatalog : provider === 'freeai' ? fetchFreeAiCatalog : fetchGroqCatalog;
     const refresh = { controller, waiters: 0 };
     entry.refresh = refresh;
     refresh.promise = fetchCatalog(apiKey, signal).then(catalog => {
@@ -246,7 +255,7 @@ function startRefresh(entry, provider, apiKey) {
         return { ...catalog, fetchedAt: entry.fetchedAt, source: 'api', stale: false };
     }).catch(error => {
         signal.throwIfAborted();
-        if ([401, 403].includes(error.status) || !entry.catalog || Date.now() - entry.fetchedAt >= STALE_TTL_MS) {
+        if (provider === 'freeai' || [401, 403].includes(error.status) || !entry.catalog || Date.now() - entry.fetchedAt >= STALE_TTL_MS) {
             discardCatalog(entry);
             throw error;
         }
@@ -266,11 +275,11 @@ function startRefresh(entry, provider, apiKey) {
 async function listProviderModels(provider, apiKey, options = {}) {
     options.signal?.throwIfAborted();
     const normalizedProvider = String(provider || '').toLowerCase();
-    if (!['gemini', 'groq'].includes(normalizedProvider)) throw new Error('Unsupported provider');
+    if (!['gemini', 'groq', 'freeai'].includes(normalizedProvider)) throw new Error('Unsupported provider');
     const key = String(apiKey || '').trim();
     if (!key) {
         clearProviderModelCache(normalizedProvider);
-        const name = normalizedProvider === 'gemini' ? 'Gemini' : 'Groq';
+        const name = normalizedProvider === 'gemini' ? 'Gemini' : normalizedProvider === 'freeai' ? 'FreeAI' : 'Groq';
         throw new Error(`${name} API key is not configured`);
     }
 
@@ -288,6 +297,10 @@ async function listProviderModels(provider, apiKey, options = {}) {
         return { ...entry.catalog, fetchedAt: entry.fetchedAt, source: 'cache', stale: false };
     }
 
+    // FreeAI never discovers models on launch, session start or screenshot.
+    if (normalizedProvider === 'freeai' && (options.cacheOnly || options.forceRefresh !== true)) {
+        return { provider: 'freeai', vision: [], source: 'none', stale: true };
+    }
     const refresh = entry.refresh || startRefresh(entry, normalizedProvider, key);
     refresh.waiters += 1;
     try {

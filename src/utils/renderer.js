@@ -639,6 +639,18 @@ async function previewRegion(provider, signal) {
     const canvas = await captureScreenFrame({ stream, signal: combined, check, region, diagnostic: {} });
     check();
     const preview = { canvas, provider, signal: combined, discard: () => lifetime.abort() };
+    if (provider === 'freeai') preview.readText = async () => {
+        check();
+        const data = await encodeScreenImage({ canvas, signal: combined, check, imageQuality: 'high', diagnostic: {} });
+        const cancel = () => { void ipcRenderer.invoke('cancel-preview-text', ticket.id).catch(() => {}); };
+        combined.addEventListener('abort', cancel, { once: true });
+        try {
+            const result = await ipcRenderer.invoke('read-preview-text', { data, previewId: ticket.id });
+            check();
+            if (!result?.success) throw new Error(result?.error || 'Local text recognition failed.');
+            return result.text;
+        } finally { combined.removeEventListener('abort', cancel); }
+    };
     const timer = setTimeout(preview.discard, Math.max(0, ticket.expiresAt - Date.now()));
     const entry = { preview, ticket, discard: preview.discard };
     activePreview = entry;
@@ -683,7 +695,8 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
         try {
             check();
             if (!prompt || prompt.length > 32000) throw new Error('Enter a question up to 32,000 characters.');
-            data = await encodeScreenImage({ canvas, signal, check, imageQuality, diagnostic });
+            if (options.reviewedText === undefined) data = await encodeScreenImage({ canvas, signal, check, imageQuality, diagnostic });
+            else if (!reviewed || options.preview.provider !== 'freeai') throw new Error('Review the text in a fresh FreeAI preview.');
             if (reviewed && options.preview.signal.aborted) throw captureAbortError();
         } finally {
             if (reviewed) options.preview.discard();
@@ -691,7 +704,8 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
         check();
         diagnostic.stage = 'request';
         try {
-            const result = await waitForCapture(ipcRenderer.invoke('send-image-content', { data, prompt, request: options.request,
+            const result = await waitForCapture(ipcRenderer.invoke('send-image-content', {
+                ...(data === undefined ? { reviewedText: options.reviewedText } : { data }), prompt, request: options.request,
                 ...(reviewed ? { previewId, source: options.source } : {}) }),
                 signal, SCREEN_RENDERER_TIMEOUT_MS, 'Screen analysis timed out while waiting for the selected provider. Retry Send screen now.');
             check();

@@ -5,6 +5,8 @@ const { randomUUID } = require('node:crypto');
 const { sanitizeConversationHistory, sanitizeScreenAnalysisHistory, sanitizeSessionProviderHistory } = require('./utils/providerHistoryPolicy');
 const MISTRAL_MODELS = require('./utils/mistralModels.json');
 
+const { validFreeAiSetting } = require('./utils/freeaiRouting');
+
 const CONFIG_VERSION = 10;
 const CREDENTIAL_FORMAT = 'windows-safe-storage-v1';
 const DEFAULT_CONFIG = {
@@ -29,6 +31,9 @@ const DEFAULT_PREFERENCES = {
     customPrompt: '',
     providerMode: 'groq',
     freeaiSpeech: 'local',
+    freeaiRoute: 'coding',
+    freeaiVisionModel: '',
+    freeaiReviewSpeech: false,
     freeaiShareContext: false,
     selectedProfile: 'interview',
     selectedLanguage: 'en-US',
@@ -362,6 +367,9 @@ function migratePreferences(rawPreferences = {}) {
 
     if (!['local', 'groq'].includes(preferences.freeaiSpeech)) preferences.freeaiSpeech = 'local';
     preferences.freeaiShareContext = preferences.freeaiShareContext === true;
+    for (const key of ['freeaiRoute', 'freeaiVisionModel', 'freeaiReviewSpeech']) {
+        if (!validFreeAiSetting(key, preferences[key])) preferences[key] = DEFAULT_PREFERENCES[key];
+    }
     if (preferences.providerMode === 'cloud') preferences.providerMode = 'byok';
     if (!VALID_PROVIDER_MODES.has(preferences.providerMode)) preferences.providerMode = 'byok';
 

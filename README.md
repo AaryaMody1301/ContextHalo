@@ -89,7 +89,7 @@ The portable app does not silently download, replace, or execute an update. Repl
 
 The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0 and later require manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
 
-To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.0.2 release notes](docs/RELEASE_1_0_2.md).
+To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.1 release notes](docs/RELEASE_1_1.md).
 
 Release artifacts receive GitHub artifact provenance attestations. With the GitHub CLI installed, a downloaded executable can be checked against this repository with:
 
@@ -150,11 +150,19 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
-- **Local Whisper** is the default. Audio stays on this PC. First use can download the verified Whisper runner and selected English model. This mode skips the local language model and vision projector. FreeAI still receives transcripts for answers.
+- **Local Whisper** is the default. Audio stays on this PC. First use can download the verified Whisper runner and selected English model. This mode skips the local language model and vision projector. FreeAI receives transcripts for answers unless you hold them for review.
 - **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
 - **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
 
-FreeAI handles questions and screenshots through `auto/coding:free`. It can route successive requests to different models. Image support, latency and answer quality can vary. A failed request does not switch to a paid route or another provider. If an image is unsupported, type the visible details or explicitly choose a different provider. For a context limit, shorten the question or start a fresh session with fewer notes.
+**Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local English programming cues and short follow-ups to choose Coding or Chat. Type `/reason` followed by a question for Reasoning. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
+
+**Check vision models** explicitly requests the authenticated [catalog](https://www.freeai.com/openapi.json). Select a free model with advertised vision support before using screenshots in Smart, Chat or Reasoning. Coding retains its original screen route when no model is selected. Recheck selected models after restarting the app, changing keys or six hours. A failed request never silently changes provider or resends the image.
+
+**Preview area → Read text on this PC** runs Windows OCR on the masked crop. Review and edit the text, then send only the text and question to FreeAI. No image, source attachment, previous turns or session notes accompany that request. Requires Windows PowerShell and an installed Windows OCR language. Extraction errors keep the image local.
+
+Enable **Review speech** to edit or discard each transcript before sending. The first pending phrase stays in the HUD and later phrases are skipped until you clear it. Groq still receives audio first if selected. Submitted speech follows the text routing and context settings.
+
+For a separate opt-in compatibility check, launch the EXE with `--provider-benchmark --freeai-only`. This uses the saved FreeAI key and up to four synthetic inferences, one each for Chat, Coding, Reasoning and a selected vision model. The image case makes one additional catalog lookup if configured. Access or quota failures stop the run. Reports in the app’s benchmarks directory include timing, fixture correctness, available token counts and model IDs. They omit FreeAI answer bodies. Never run a live benchmark without account approval.
 
 FreeAI [documents a limit of two active tasks](https://www.freeai.com/docs/errors) across the account. ContextHalo serializes voice and text, with one separate screen request. A task limit or HTTP 429 pauses FreeAI requests until the indicated time, or for 30 seconds if there is no delay. Speech captured during the pause is discarded. Repeat your question when the pause ends. A Groq transcription limit alone leaves text and screenshots available.
 

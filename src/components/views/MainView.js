@@ -76,6 +76,7 @@ export class MainView extends LitElement {
 
         /* ── Form controls ── */
 
+        fieldset.form-group { min-width:0; padding:0; margin:0; border:0; }
         .form-group {
             display: flex;
             flex-direction: column;
@@ -701,6 +702,12 @@ export class MainView extends LitElement {
         _geminiKey: { state: true },
         _groqKey: { state: true },
         _freeaiKey: { state: true },
+        _freeaiRoute: { state: true },
+        _freeaiVisionModel: { state: true },
+        _freeaiReviewSpeech: { state: true },
+        _freeaiVision: { state: true },
+        _checkingVision: { state: true },
+        _visionError: { state: true },
         _freeaiSpeech: { state: true },
         _freeaiShareContext: { state: true },
         _mistralKey: { state: true },
@@ -751,6 +758,10 @@ export class MainView extends LitElement {
         this._geminiKey = '';
         this._groqKey = '';
         this._freeaiKey = '';
+        this._freeaiRoute = 'coding';
+        this._freeaiVisionModel = '';
+        this._freeaiReviewSpeech = false;
+        this._freeaiVision = null;
         this._freeaiSpeech = 'local';
         this._freeaiShareContext = false;
         this._mistralKey = '';
@@ -798,6 +809,9 @@ export class MainView extends LitElement {
             }
 
             this._savedKeys = { gemini: credentialStatus.gemini === true, groq: credentialStatus.groq === true, mistral: credentialStatus.mistral === true, freeai: credentialStatus.freeai === true };
+            this._freeaiRoute = prefs.freeaiRoute || 'coding';
+            this._freeaiVisionModel = prefs.freeaiVisionModel || '';
+            this._freeaiReviewSpeech = prefs.freeaiReviewSpeech === true;
             this._freeaiSpeech = prefs.freeaiSpeech === 'groq' ? 'groq' : 'local';
             this._freeaiShareContext = prefs.freeaiShareContext === true;
             this._geminiLiveModel = config.geminiLiveModel || GEMINI_DEFAULTS.live;
@@ -843,6 +857,7 @@ export class MainView extends LitElement {
         document.removeEventListener('keydown', this.boundKeydownHandler);
         this.shadowRoot.querySelector('.help-dialog')?.close();
         for (const timer of Object.values(this._catalogTimers)) clearTimeout(timer);
+        this._catalogEpochs.freeai++;
         this._catalogEpochs.gemini++;
         this._catalogEpochs.groq++;
     }
@@ -918,6 +933,11 @@ export class MainView extends LitElement {
         this[keyField] = value;
         this._keyError = false;
         this._catalogEpochs[provider]++;
+        if (provider === 'freeai') {
+            this._checkingVision = false;
+            this._freeaiVision = null;
+            this._visionError = '';
+        }
         if (gemini || provider === 'groq') this[gemini ? '_geminiCatalogLoading' : '_groqCatalogLoading'] = false;
         clearTimeout(this._catalogTimers[provider]);
         // Serialize key writes; Start awaits the latest write. No key is logged.
@@ -1380,9 +1400,61 @@ export class MainView extends LitElement {
             <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._mode === 'local' && this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>`;
     }
 
+    async _checkFreeAiVision() {
+        if (this._checkingVision || this.isInitializing || this.sessionActive) return;
+        const epoch = ++this._catalogEpochs.freeai;
+        this._checkingVision = true;
+        this._visionError = '';
+        this._freeaiVision = null;
+        try {
+            await this._keySavePromise;
+            if (!this.isConnected || this._mode !== 'freeai' || epoch !== this._catalogEpochs.freeai) return;
+            if (!this._savedKeys.freeai || this._keyError || this._keyDraftDirty) {
+                this._visionError = 'Save your FreeAI key before checking models.';
+                return;
+            }
+            const result = await window.electronAPI.invoke('provider-models:list', 'freeai', true);
+            if (!this.isConnected || epoch !== this._catalogEpochs.freeai) return;
+            if (!result?.success || !Array.isArray(result.data?.vision)) throw new Error();
+            this._freeaiVision = result.data.vision.map(entry => entry.id);
+        } catch {
+            if (epoch === this._catalogEpochs.freeai) this._visionError = 'Could not check models. Check the key or try again later.';
+        } finally {
+            if (epoch === this._catalogEpochs.freeai) this._checkingVision = false;
+        }
+    }
+
     _renderFreeAiSettings() {
+        const route = this._freeaiRoute || 'coding';
+        const vision = this._freeaiVisionModel || '';
+        const choices = this._freeaiVision || [];
         const groq = this._freeaiSpeech === 'groq';
-        return html`<div class="form-group">
+        return html`<fieldset class="form-group" ?disabled=${this.sessionActive || this.isInitializing}>
+            <label class="form-label" for="freeai-route">Answer routing</label>
+            <select id="freeai-route" .value=${route} @change=${event => {
+                this._freeaiRoute = event.target.value;
+                void this._persistConfiguration('preference', 'freeaiRoute', this._freeaiRoute);
+            }}>
+                <option value="coding" ?selected=${route === 'coding'}>Coding · auto/coding:free</option>
+                <option value="smart" ?selected=${route === 'smart'}>Smart · choose by question</option>
+                <option value="chat" ?selected=${route === 'chat'}>Chat · auto/chat:free</option>
+                <option value="reasoning" ?selected=${route === 'reasoning'}>Reasoning · auto/reasoning:free</option>
+            </select>
+            ${route === 'smart' ? html`<p class="form-hint">Smart uses Chat for conversation and Coding for programming. Type /reason before a question for deeper analysis.</p>` : ''}
+            <label class="form-label" for="freeai-vision">Screenshot model</label>
+            <select id="freeai-vision" .value=${vision} @change=${event => {
+                this._freeaiVisionModel = event.target.value;
+                void this._persistConfiguration('preference', 'freeaiVisionModel', this._freeaiVisionModel);
+            }}>
+                <option value="" ?selected=${!vision}>${route === 'coding' ? 'Coding · image support varies' : 'Local text review only'}</option>
+                ${vision && !choices.includes(vision) ? html`<option .value=${vision} selected disabled>${vision} · unverified</option>` : ''}
+                ${choices.map(id => html`<option .value=${id} ?selected=${vision === id}>${id}</option>`)}
+            </select>
+            <button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.sessionActive || this.isInitializing}
+                @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : 'Check vision models'}</button>
+            <p class="form-hint" role="status">${this._visionError || (this._freeaiVision
+                ? `${choices.length} free vision models found. ${vision && !choices.includes(vision) ? 'Saved choice unavailable. Choose another model.' : ''}`
+                : 'Check before using a selected model. Results last up to 6 hours in this app run. No screenshot is sent by this check.')}</p>
             <label class="form-label" for="freeai-speech">Transcribe audio with</label>
             <select id="freeai-speech" .value=${this._freeaiSpeech} @change=${event => {
                 this._freeaiSpeech = event.target.value;
@@ -1395,14 +1467,18 @@ export class MainView extends LitElement {
             ${groq ? html`<p class="form-hint">Groq receives speech clips using ${this._groqTranscriptionModel}. Its own usage limits apply.
                 ${this._savedKeys.groq ? 'Groq key saved.' : 'Select Groq API above to save its key, then return to FreeAI.'}</p>`
                 : html`<p class="form-hint">Audio stays on this PC. First use may download a verified Whisper runner and model.</p>${this._renderWhisperPicker()}`}
-            <p class="form-hint">FreeAI routes transcripts, questions, recent turns and requested screenshots through auto/coding:free.
-                The model and image support can vary. Upstream providers may use requests for training. Avoid sensitive material.</p>
+            <label><input id="freeai-review" type="checkbox" .checked=${this._freeaiReviewSpeech} @change=${event => {
+                this._freeaiReviewSpeech = event.target.checked;
+                void this._persistConfiguration('preference', 'freeaiReviewSpeech', this._freeaiReviewSpeech);
+            }} /> Review speech before sending text to FreeAI</label>
+            <p class="form-hint">FreeAI receives ${this._freeaiReviewSpeech ? 'approved transcripts' : 'transcripts'}, questions, recent turns and requested screenshots.
+                Upstream providers may use requests for training. Avoid sensitive material.</p>
             <label><input type="checkbox" .checked=${this._freeaiShareContext} @change=${event => {
                 this._freeaiShareContext = event.target.checked;
                 void this._persistConfiguration('preference', 'freeaiShareContext', this._freeaiShareContext);
             }} /> Share custom instructions and session notes with FreeAI</label>
             <p class="form-hint">Also allows library excerpts and clipboard text when enabled under Cloud context sharing.</p>
-        </div>`;
+        </fieldset>`;
     }
 
     _renderHostedProvider(provider) {
@@ -1440,7 +1516,7 @@ export class MainView extends LitElement {
             <details class="config-section provider-setup" .open=${this._setupOpen} @toggle=${event => { this._setupOpen = event.target.open; }}>
                 <summary class="config-summary"><span class="config-summary-text">
                     <span class="config-summary-title">${label}</span>
-                    <span class="config-summary-description">${freeai ? 'auto/coding:free · answers and screen analysis' : gemini ? 'Live audio, typed answers and screen analysis' : mistral ? 'Typed answers and screen analysis; audio off' : 'Transcription, reasoning and vision'}</span>
+                    <span class="config-summary-description">${freeai ? 'Answer routing, screen analysis and speech' : gemini ? 'Live audio, typed answers and screen analysis' : mistral ? 'Typed answers and screen analysis; audio off' : 'Transcription, reasoning and vision'}</span>
                 </span>${this._renderConfigChevron()}</summary>
                 <div class="config-content">
                     <div class="form-group">

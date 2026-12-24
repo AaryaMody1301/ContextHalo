@@ -53,6 +53,10 @@ export class AssistantView extends LitElement {
             color: var(--text-primary);
         }
 
+        .route-note { color:var(--text-secondary); font-size:12px; overflow-wrap:anywhere; margin-bottom:6px; }
+        .speech-review { padding:8px 14px; border-bottom:1px solid var(--border); max-height:42vh; overflow:auto; }
+        .speech-review textarea { width:100%; resize:vertical; box-sizing:border-box; background:var(--bg-elevated);
+            border:1px solid var(--border-strong); border-radius:6px; color:inherit; font:inherit; padding:6px; }
         .response-container .unfinished {
             position: sticky;
             top: 0;
@@ -380,7 +384,7 @@ export class AssistantView extends LitElement {
         .crop-stage canvas:focus-visible { outline:3px solid #60ddce; outline-offset:-3px; }
         .mask-guide { position:absolute; outline:2px solid white; box-shadow:0 0 0 3px black; background:rgb(0 0 0 / .7); pointer-events:none; }
         .preview-actions { display:flex; align-items:center; gap:10px; justify-content:space-between; }
-        .question-pane { overflow:auto; }
+        .question-pane { overflow:auto; overflow-wrap:anywhere; }
         .question-pane label { font-weight:600; }
         .question-pane textarea { flex:1; box-sizing:border-box; min-height:52px; resize:none; user-select:text; padding:10px;
             background:var(--bg-elevated); border:1px solid var(--border-strong); border-radius:8px; color:inherit; font:14px/1.4 var(--font); }
@@ -442,7 +446,13 @@ export class AssistantView extends LitElement {
     static properties = {
         regionSelecting: { state: true },
         preview: { state: true },
+        ocr: { state: true },
         sources: { attribute: false }, lookup: { state: true }, attachment: { state: true },
+        answerRoute: { attribute: false },
+        pendingSpeech: { attribute: false },
+        onDismissSpeech: { type: Function },
+        freeaiRoute: { type: String },
+        freeaiVision: { type: String },
         providerMode: { type: String },
         freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
@@ -612,6 +622,37 @@ export class AssistantView extends LitElement {
         if (this.handleScrollDown) ipcRenderer.removeListener('scroll-response-down', this.handleScrollDown);
     }
 
+    async sendReviewedSpeech() {
+        const held = this.pendingSpeech;
+        if (!held?.text.trim() || this.sending || this.retryBlocked) return;
+        this.sending = true;
+        this.sendError = '';
+        try {
+            // Speech is plain text. Never execute a transcribed UI command.
+            const result = await this.onSendText(held.text.trim());
+            if (result?.success) this.onDismissSpeech(held);
+            else this.sendError = result?.error || 'Speech could not be sent.';
+        } catch {
+            this.sendError = 'Speech could not be sent.';
+        } finally { this.sending = false; }
+    }
+
+    renderSpeechReview() {
+        const held = this.pendingSpeech;
+        if (!held || this.providerMode !== 'freeai') return '';
+        return html`<section class="speech-review" aria-label="Review speech">
+            <label for="held-speech">Review for FreeAI · ${this.freeaiRoute} · recent turns${this.freeaiShareContext ? ' and shared context' : ''}</label>
+            <textarea id="held-speech" rows="2" maxlength="32000" .value=${held.text} ?disabled=${this.sending}
+                @input=${event => { held.text = event.target.value; this.requestUpdate(); }}></textarea>
+            <div class="preview-actions">
+                <span class="route-note">Later speech is skipped until cleared${held.skipped ? ` (${held.skipped} skipped)` : ''}.</span>
+                <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.onDismissSpeech(held)}>Discard</button>
+                <button class="preview-submit" ?disabled=${this.sending || this.retryBlocked || !held.text.trim()}
+                    @click=${this.sendReviewedSpeech}>Send to FreeAI</button>
+            </div>
+        </section>`;
+    }
+
     async handleSendText(options = {}) {
         if (this.sending || this.retryBlocked) return { success: false, error: 'A message is already in progress' };
         const input = this.shadowRoot.querySelector('#textInput');
@@ -741,10 +782,23 @@ export class AssistantView extends LitElement {
         }
     }
 
+    async readPreviewText() {
+        const preview = this.preview;
+        if (!preview || this.ocr || this.attachment || this.lookup || preview.provider !== 'freeai') return;
+        this.ocr = { reading: true, text: '' };
+        try {
+            const text = await preview.readText();
+            if (preview === this.preview && !preview.signal.aborted) this.ocr = { text };
+        } catch (error) {
+            if (preview === this.preview && !preview.signal.aborted) this.ocr = { text: '', error: error.message };
+        }
+    }
+
     closePreview() {
         const preview = this.preview;
         if (!preview) return;
         this.preview = null;
+        this.ocr = null;
         this.lookup = this.attachment = null;
         this._resetMasks = null;
         this.shadowRoot.querySelector('.preview-dialog')?.close();
@@ -755,6 +809,8 @@ export class AssistantView extends LitElement {
         const preview = this.preview;
         const question = this.draft.trim();
         const source = this.attachment;
+        const reviewedText = this.ocr?.text.trim();
+        if (this.ocr && (!reviewedText || source || this.ocr.reading)) return;
         if (this.lookup || !preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
         if (preview.provider !== this.providerMode || preview.signal.aborted) {
             this.closePreview();
@@ -762,11 +818,12 @@ export class AssistantView extends LitElement {
             return;
         }
         this.preview = null;
+        this.ocr = null;
         this.lookup = this.attachment = null;
         this._resetMasks = null;
         this.shadowRoot.querySelector('.preview-dialog')?.close();
         try {
-            const result = await this.handleScreenAnswer({ preview, question, source });
+            const result = await this.handleScreenAnswer({ preview, question, source, reviewedText });
             if (result?.success && this.draft.trim() === question && this.isConnected) {
                 this.draft = '';
                 this._publishDraft();
@@ -782,12 +839,19 @@ export class AssistantView extends LitElement {
             <header>
                 <h2 id="preview-title">Ask about this area</h2>
                 <span>${canvas.width} × ${canvas.height} px</span>
-                ${this.attachment ? html`<button class="copy-btn" @click=${() => { this.attachment = null; }}>Remove source</button>`
+                ${this.ocr ? html`<button class="copy-btn" ?disabled=${this.ocr.reading} @click=${() => { this.ocr = null; }}>Back to image</button>`
+                    : this.attachment ? html`<button class="copy-btn" @click=${() => { this.attachment = null; }}>Remove source</button>`
                     : html`<button class="copy-btn" ?disabled=${!this.draft.trim() || Boolean(this.lookup)}
                         @click=${this.findSource}>Find source</button>`}
             </header>
             ${this.lookup ? this.renderSourcePicker() : ''}
-            <div class="crop-pane" ?hidden=${Boolean(this.lookup)}>
+            ${this.ocr ? html`<div class="question-pane">
+                <label for="ocr-text">Review recognized text</label>
+                <textarea id="ocr-text" maxlength="12000" .value=${this.ocr.text} ?disabled=${this.ocr.reading}
+                    @input=${event => { this.ocr = { text: event.target.value }; }}></textarea>
+                <p role="status">${this.ocr.reading ? 'Reading on this PC…' : this.ocr.error || 'Check for mistakes and remove sensitive details.'}</p>
+            </div>` : ''}
+            <div class="crop-pane" ?hidden=${Boolean(this.lookup || this.ocr)}>
                 <div class="crop-stage">${canvas}<span class="mask-guide" hidden></span></div>
                 <div class="preview-actions">
                     <p>Drag to mask, or use arrows and Space.</p>
@@ -795,15 +859,20 @@ export class AssistantView extends LitElement {
                 </div>
             </div>
             <div class="question-pane">
-                <label for="area-question">Question for ${destination}</label>
+                <label for="area-question">Question for ${destination}${provider === 'freeai' ? ' · ' + (this.ocr
+                    ? this.freeaiRoute : this.freeaiVision || (this.freeaiRoute === 'coding' ? 'Coding' : 'no vision model')) : ''}</label>
+                ${provider === 'freeai' && !this.ocr && !this.attachment && !this.lookup
+                    ? html`<button class="copy-btn" @click=${this.readPreviewText}>Read text on this PC</button>` : ''}
                 <textarea id="area-question" rows="3" maxlength="32000" placeholder="What should I check here?"
                     .value=${this.draft} @input=${event => { this.draft = event.target.value; this.lookup = this.attachment = null; this._publishDraft(); }}></textarea>
-                <p>${this.attachment ? `Include [S1] · ${this.attachment.title.slice(0, 45)} with this crop and question.`
+                <p>${this.ocr ? 'Send only the edited text and question. The image stays on this PC.'
+                    : this.attachment ? `Include [S1] · ${this.attachment.title.slice(0, 45)} with this crop and question.`
                     : 'Send only the crop and question. The image expires in 2 minutes.'} History saves text only. Previewing keeps active audio running.</p>
                 <div class="preview-actions">
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
-                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked}>Send to ${destination}</button>
+                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked
+                            || (this.ocr ? !this.ocr.text.trim() : provider === 'freeai' && this.freeaiRoute !== 'coding' && !this.freeaiVision)}>${this.ocr ? 'Send text to ' : 'Send to '}${destination}</button>
                 </div>
             </div>
         </dialog>`;
@@ -819,7 +888,7 @@ export class AssistantView extends LitElement {
         try {
             if (!this.onAnalyzeScreen && typeof contextHalo.captureManualScreenshot !== 'function') throw new Error('Screen capture is not ready.');
             const captureOptions = { signal: controller.signal, region: options.region };
-            if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question, source: options.source });
+            if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question, source: options.source, reviewedText: options.reviewedText });
             const result = this.onAnalyzeScreen ? await this.onAnalyzeScreen(captureOptions) : await contextHalo.captureManualScreenshot(null, captureOptions);
             if (result?.cancelled) {
                 this.analysisError = 'Screen analysis cancelled. Your draft is unchanged.';
@@ -985,7 +1054,9 @@ export class AssistantView extends LitElement {
         return html`
             ${this.renderSecondary()}
             ${this.renderPreview()}
+            ${this.renderSpeechReview()}
             <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}>
+                ${this.answerRoute ? html`<div class="route-note">Requested ${this.answerRoute.requestedModel} · Reported ${this.answerRoute.reportedModel || 'undisclosed'}</div>` : ''}
                 ${this.incomplete ? html`<div role="status" class="unfinished">${this.receiving ? 'Receiving answer…' : 'Incomplete · Not saved to History'}</div>` : ''}
                 <div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
             <div class="response-toolbar">

@@ -166,7 +166,10 @@ function createProviderFetch(send, getActiveSessionId = () => null, reserve = cr
 
         const sessionId = getActiveSessionId();
         const response = await send(input, requestInit, kind, guarded || init.contextHaloSingleAttempt === true);
-        observeTranscriptResponse(response, transcription, sessionId, getActiveSessionId);
+        const settings = kind === 'local-whisper' ? storage.getPreferences() : preferences;
+        if (!(settings?.providerMode === 'freeai' && settings.freeaiReviewSpeech === true)) {
+            observeTranscriptResponse(response, transcription, sessionId, getActiveSessionId);
+        }
         return response;
     };
 }

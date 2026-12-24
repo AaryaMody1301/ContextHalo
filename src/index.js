@@ -132,7 +132,11 @@ app.whenReady().then(async () => {
         const worker = require('electron').utilityProcess.fork(path.join(__dirname, 'utils/providerBenchmarkWorker.js'));
         let finished = false;
         const guard = setTimeout(() => { worker.kill(); app.exit(1); }, 30 * 60 * 1000);
-        const payload = { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
+        const payload = process.argv.includes('--freeai-only') ? {
+            freeaiOnly: true, image, directory,
+            key: fixtureOnly ? '' : storage.getFreeAiApiKey(),
+            screen: fixtureOnly ? '' : storage.getPreferences(true).freeaiVisionModel,
+        } : { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
             localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
         worker.on('message', message => {
             if (message.type === 'ready') {
@@ -249,7 +253,9 @@ function setupStorageIpcHandlers() {
     });
     handle('storage:set-freeai-api-key', async key => {
         if (!validateString(key, 10000) || /[^\x21-\x7e]/.test(key)) throw new Error('Invalid FreeAI API key');
+        if (isProviderBusy()) throw new Error('Change the FreeAI key between sessions.');
         saved(await storage.setFreeAiApiKey(key));
+        clearProviderModelCache('freeai');
         return { success: true };
     });
     handle('storage:set-mistral-api-key', async mistralApiKey => {
@@ -260,11 +266,9 @@ function setupStorageIpcHandlers() {
     handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences(true) }));
     handle('storage:update-preference', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid preference key');
-        if (['freeaiSpeech', 'freeaiShareContext'].includes(key)) {
-            if (isProviderBusy()) throw new Error('Change FreeAI sharing settings between sessions.');
-            if (key === 'freeaiSpeech' ? !['local', 'groq'].includes(value) : typeof value !== 'boolean') {
-                throw new Error('Invalid FreeAI setting.');
-            }
+        if (key.startsWith('freeai')) {
+            if (isProviderBusy()) throw new Error('Change FreeAI settings between sessions.');
+            if (!require('./utils/freeaiRouting').validFreeAiSetting(key, value)) throw new Error('Invalid FreeAI setting.');
         }
         if (key === 'usageGuard' && (typeof value !== 'boolean' || isProviderBusy())) {
             throw new Error('Change usage limits between sessions.');
@@ -314,13 +318,16 @@ function setupStorageIpcHandlers() {
 
 function setupGeneralIpcHandlers() {
     ipcMain.handle('provider-models:list', async (event, provider, forceRefresh = false) => {
-        if (!isTrustedEvent(event) || !['gemini', 'groq'].includes(provider)) {
+        if (!isTrustedEvent(event) || !['gemini', 'groq', 'freeai'].includes(provider)) {
             return { success: false, error: 'Invalid provider model request' };
         }
         if (dataDeletion.isErasing()) return { success: false, error: 'Local data deletion is in progress.' };
         if (isOfflineMode()) return { success: false, error: OFFLINE_MESSAGE, code: 'OFFLINE_MODE' };
         try {
-            const apiKey = provider === 'gemini' ? storage.getApiKey() : storage.getGroqApiKey();
+            if (provider === 'freeai' && (isProviderBusy() || typeof forceRefresh !== 'boolean')) {
+                return { success: false, error: 'Choose FreeAI models between sessions.' };
+            }
+            const apiKey = provider === 'gemini' ? storage.getApiKey() : provider === 'freeai' ? storage.getFreeAiApiKey() : storage.getGroqApiKey();
             const data = await listProviderModels(provider, apiKey, { forceRefresh: forceRefresh === true });
             return { success: true, data };
         } catch (error) {

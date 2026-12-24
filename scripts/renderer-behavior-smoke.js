@@ -185,8 +185,11 @@ async function rendererBehaviorSmoke() {
         const copyButton = () => root.querySelector('.response-toolbar > .copy-btn:last-child');
         verify(root.querySelector('.unfinished')?.textContent.includes('Incomplete') && copyButton()?.disabled,
             'Unconfirmed streams label the current answer and disable Copy');
-        app.updateCurrentResponse('Confirmed answer', { ...interrupted, incomplete: false });
+        app.updateCurrentResponse('Confirmed answer', { ...interrupted, incomplete: false,
+            requestedModel: 'auto/chat:free', reportedModel: 'fixture/model' });
         await settle(app); await settle(assistant);
+        verify(root.querySelector('.route-note')?.textContent.includes('Requested auto/chat:free · Reported fixture/model'),
+            'Answer identifies the requested route and reported model separately');
         verify(!root.querySelector('.unfinished') && !copyButton().disabled, 'A confirmed answer enables Copy');
         app.addNewResponse('<script>window.__unsafe=true</script><img src=x onerror="window.__unsafe=true"><svg onload="window.__unsafe=true"></svg><a href="javascript:alert(1)" onclick="alert(1)">unsafe</a>\n\n**Safe**',{requestId:'sanitize-smoke'});
         app.currentResponseIndex=app.responses.length-1;await settle(app);await settle(assistant);
@@ -251,6 +254,18 @@ async function rendererBehaviorSmoke() {
         verify((await api.storage.getPreferences()).providerMode === 'freeai' && speech?.value === 'local'
             && home.shadowRoot.querySelector('#whisper-model') && home.shadowRoot.querySelector('#provider-api-key')?.type === 'password'
             && !home._freeaiShareContext, 'FreeAI defaults to local Whisper and private session notes');
+        const routing = home.shadowRoot.querySelector('#freeai-route');
+        const review = home.shadowRoot.querySelector('#freeai-review');
+        verify(routing?.value === 'coding' && !review?.checked, 'FreeAI preserves Coding and the existing speech default');
+        routing.value = 'smart'; routing.dispatchEvent(new Event('change', { bubbles: true }));
+        review.click();
+        await home._configurationWrites; await settle(home);
+        const smart = await api.storage.getPreferences();
+        verify(smart.freeaiRoute === 'smart' && smart.freeaiReviewSpeech && home.shadowRoot.textContent.includes('/reason')
+            && home.shadowRoot.querySelector('#freeai-vision').options.length === 1, 'Smart and transcript review persist without fetching models');
+        routing.value = 'coding'; routing.dispatchEvent(new Event('change', { bubbles: true }));
+        review.click();
+        await home._configurationWrites; await settle(home);
         speech.value = 'groq'; speech.dispatchEvent(new Event('change', { bubbles: true }));
         await home._configurationWrites; await settle(home);
         verify((await api.storage.getPreferences()).freeaiSpeech === 'groq' && !home.shadowRoot.querySelector('#whisper-model'),

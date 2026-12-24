@@ -422,3 +422,24 @@ test('failed screen requests expose a bounded local error category without provi
     assert.equal(diagnostic.httpStatus, 503);
     assert.doesNotMatch(JSON.stringify(diagnostic), /sensitive/);
 });
+
+test('FreeAI text review encodes the crop once for local recognition and sends no JPEG on confirmation', async t => {
+    const f = rendererFixture({ audioMode: 'off', invoke(channel) {
+        if (channel === 'context-capture:select-region') return { success: true,
+            region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+            ticket: { id: 'fresh', provider: 'freeai', expiresAt: Date.now() + 120000 } };
+        if (channel === 'read-preview-text') return { success: true, text: '42 private' };
+    } });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    const preview = await f.api.previewRegion('freeai');
+    assert.equal(await preview.readText(), '42 private');
+    assert.ok(!f.calls.some(([channel]) => channel === 'send-image-content'));
+    await f.api.captureManualScreenshot(null, { preview, question: 'Total?', reviewedText: '42' });
+    const submitted = f.calls.find(([channel]) => channel === 'send-image-content')[1];
+    assert.equal(submitted.previewId, 'fresh');
+    assert.equal(submitted.reviewedText, '42');
+    assert.ok(!Object.hasOwn(submitted, 'data'));
+    assert.equal(f.calls.filter(([channel]) => channel === 'canvas-encoded').length, 1);
+    assert.equal(preview.canvas.width, 0);
+});
