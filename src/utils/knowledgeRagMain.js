@@ -56,20 +56,26 @@ function retrieveContext(query, options = {}, preferences = storage.getPreferenc
     if (!terms.size) return '';
     // Keep distinctive identifiers and names even when the rest is a paraphrase.
     const names = new Set(tokenize((effectiveQuery.match(/\b(?:[A-Z][\w-]+|[\w-]*\d[\w-]*)\b/g) || []).join(' ')));
-    const results = retrieveChunks(getEnabledDocuments(), effectiveQuery, budget).filter(item => {
-        const words = new Set(tokenize(item.text));
-        const title = new Set(tokenize(item.title));
+    // Require an explicit entity when supplied. A project name in the title
+    // alone cannot answer a question about one of its attributes.
+    const entities = tokenize((effectiveQuery.match(/(?<=\s)[A-Z][a-z][\w-]*/g) || []).join(' ')).filter(term => terms.has(term));
+    const relevant = (document, chunk) => {
+        const words = new Set(chunk.tokens || tokenize(chunk.text));
+        const title = new Set(tokenize(document.title));
+        if (entities.length && !entities.some(term => title.has(term) || words.has(term))) return false;
         let matches = 0;
         for (const term of terms) {
-            if (title.has(term)) return true;
+            if (entities.length && entities.includes(term) && terms.size > entities.length) continue;
+            if (terms.size === 1 && title.has(term)) return true;
             if (!words.has(term) && !(term.length >= 4 && words.has(term + 's'))) continue;
             matches++;
-            if (terms.size === 1 || names.has(term) || term.length >= 7 || matches >= 2 || /[^\x00-\x7F]/.test(term)) return true;
+            if (entities.length || terms.size === 1 || names.has(term) || term.length >= 7 || matches >= 2 || /[^\x00-\x7F]/.test(term)) return true;
         }
         return false;
-    });
-    const formatted = formatRetrievedContext(results, KNOWLEDGE_MARKER);
-    if (formatted) recordKnowledgeSources(results.map(({ documentId, chunkId, title, text }) => ({
+    };
+    const selected = retrieveChunks(getEnabledDocuments(), effectiveQuery, { ...budget, relevant });
+    const formatted = formatRetrievedContext(selected, KNOWLEDGE_MARKER);
+    if (formatted) recordKnowledgeSources(selected.map(({ documentId, chunkId, title, text }) => ({
         documentId, chunkId, title, version: sourceVersion(documentId, chunkId, title, text),
     })));
     return formatted;

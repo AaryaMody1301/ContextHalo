@@ -171,6 +171,9 @@ export class MainView extends LitElement {
             gap: 2px;
         }
 
+        input[type=checkbox] { width: auto; flex: none; margin: 0 6px 0 0; vertical-align: middle; }
+        label[for=local-offline], .usage-guard label { display: flex; align-items: center; gap: 4px; }
+
         .form-label {
             font-size: var(--font-size-xs);
             font-weight: var(--font-weight-medium);

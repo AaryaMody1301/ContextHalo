@@ -207,6 +207,7 @@ function collectSnippets(candidates, options) {
     for (const item of candidates) {
         const key = `${item.document.id}:${item.chunk.id || item.chunk.index}`;
         if (seen.has(key)) continue;
+        if (options.relevant && !options.relevant(item.document, item.chunk)) continue;
         const text = normalizeText(item.chunk.text, results.length ? 5000 : Math.min(maxChars, 5000));
         if (!text) continue;
         if (chars + text.length > maxChars) break;

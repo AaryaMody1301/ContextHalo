@@ -64,8 +64,15 @@ function sanitizeSessionProviderHistory(session, now = Date.now()) {
     const conversationHistory = sanitizeConversationHistory(session.conversationHistory, now);
     const screenAnalysisHistory = sanitizeScreenAnalysisHistory(session.screenAnalysisHistory, now);
     const next = { ...session, conversationHistory, screenAnalysisHistory };
-    const changed = JSON.stringify(conversationHistory) !== JSON.stringify(session.conversationHistory || [])
-        || JSON.stringify(screenAnalysisHistory) !== JSON.stringify(session.screenAnalysisHistory || []);
+    // Sanitization only removes entries or changes top-level fields. Avoid
+    // serializing every answer twice on every session read.
+    function differs(clean, stored = []) {
+        return !Array.isArray(stored) || clean.length !== stored.length || clean.some((item, i) =>
+            Object.keys(item).length !== Object.keys(stored[i]).length
+            || Object.keys(item).some(key => item[key] !== stored[i][key]));
+    }
+    const changed = differs(conversationHistory, session.conversationHistory)
+        || differs(screenAnalysisHistory, session.screenAnalysisHistory);
     return { session: next, changed };
 }
 

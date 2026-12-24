@@ -121,10 +121,15 @@ function recordRequestUsage(usage) {
     }
 }
 
+function markContextTrimmed() {
+    const request = context.getStore();
+    if (request) request.contextTrimmed = true;
+}
+
 function getRequestMetrics() {
     const request = context.getStore();
     if (!request) return undefined;
-    return { totalMs: Math.round(performance.now() - request.startedAt),
+    return { ...(request.contextTrimmed ? { contextTrimmed: true } : {}), totalMs: Math.round(performance.now() - request.startedAt),
         firstTextMs: request.firstResponseAt === undefined ? null : Math.round(request.firstResponseAt - request.startedAt),
         usage: { ...request.usage } };
 }
@@ -178,5 +183,5 @@ module.exports = {
     issueScreenPreview, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,
-    markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback,
+    markFirstResponse, recordRequestUsage, getRequestMetrics, markContextTrimmed, bindRequestCallback,
 };

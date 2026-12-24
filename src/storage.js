@@ -537,6 +537,15 @@ function getSessionPath(sessionId) {
     if (typeof sessionId !== 'string' || !/^\d{1,30}$/.test(sessionId)) throw new Error('Invalid session ID');
     return path.join(getHistoryDir(), `${sessionId}.json`);
 }
+// The live HUD sends a bounded rolling window. Preserve the prefix on disk
+// while replacing the overlapping suffix, so retries never append duplicates.
+function mergeWindow(previous, incoming, rolling) {
+    if (!rolling || !Array.isArray(previous)) return incoming;
+    if (!incoming.length) return previous;
+    const first = incoming[0].timestamp;
+    return previous.filter(item => item.timestamp < first).concat(incoming);
+}
+
 function saveSession(sessionId, data) {
     const existing = getSession(sessionId);
     sessionMetadata.delete(`${sessionId}.json`);
@@ -547,8 +556,8 @@ function saveSession(sessionId, data) {
         lastUpdated: Date.now(),
         profile: data.profile ?? existing?.profile ?? null,
         customPrompt: data.customPrompt ?? existing?.customPrompt ?? null,
-        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript) } : {}),
-        ...(Object.hasOwn(data, 'markers') ? { markers: require('./utils/sessionData').sanitizeMarkers(data.markers) } : {}),
+        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: mergeWindow(existing?.liveTranscript, require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript), data.rollingContext === true) } : {}),
+        ...(Object.hasOwn(data, 'markers') ? { markers: mergeWindow(existing?.markers, require('./utils/sessionData').sanitizeMarkers(data.markers), data.rollingContext === true) } : {}),
         ...(Object.hasOwn(data, 'sessionPack') ? { sessionPack: require('./utils/sessionData').sanitizeSessionPack(data.sessionPack) } : {}),
         conversationHistory: sanitizeConversationHistory(data.conversationHistory || existing?.conversationHistory || []),
         screenAnalysisHistory: sanitizeScreenAnalysisHistory(data.screenAnalysisHistory || existing?.screenAnalysisHistory || []),

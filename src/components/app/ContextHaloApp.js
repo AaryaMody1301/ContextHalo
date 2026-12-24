@@ -271,7 +271,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerState === 'reconnecting') return `${provider} reconnecting`;
         if (this.providerError || this.providerState === 'failed') return `${provider} needs attention`;
         if (this.providerState !== 'ready') return `${provider} ${this.providerState || 'unavailable'}`;
-        if (this.providerMode === 'byok') return 'Gemini Live connected';
+        if (this.providerMode === 'byok') return this._screenOnly || this.captureState.audioMode === 'off' ? 'Gemini ready' : 'Gemini Live connected';
         return this.providerMode === 'local' ? 'Local AI ready' : `${provider} session active`;
     }
 
@@ -611,7 +611,7 @@ export class ContextHaloApp extends LitElement {
             }
             this.providerState = 'connecting';
             this._setLifecycle('connecting', this.providerMode === 'local' ? 'Preparing local AI and speech models...'
-                : this.providerMode === 'byok' ? 'Connecting to Gemini Live...'
+                : this.providerMode === 'byok' && !this._screenOnly && prefs.audioMode !== 'off' ? 'Connecting to Gemini Live...'
                     : `Preparing the ${PROVIDER_NAMES[this.providerMode]} session...`);
             const requestOptions = { ...options, uiEpoch: epoch };
             const profile = this._screenOnly ? 'assistant' : this.selectedProfile;
@@ -1089,7 +1089,7 @@ export class ContextHaloApp extends LitElement {
         if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
             ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
-        return `${this._providerStatus()} · ${this.providerMode === 'mistral' ? 'audio off'
+        return `${this._providerStatus()} · ${this.providerMode === 'mistral' || this.captureState.audioMode === 'off' || this._screenOnly ? 'audio off'
             : this.captureState.audioReady ? 'audio active' : 'audio stopped'}`;
     }
 
@@ -1194,6 +1194,7 @@ export class ContextHaloApp extends LitElement {
                     if (!metrics || owner.uiEpoch !== this._uiSessionEpoch) return '';
                     return html`<h3>${operation === 'text' ? 'Latest message' : 'Latest screen analysis'}</h3>
                         <p>${owner.model || 'Selected model'} · ${owner.outcome}. First text: ${metrics.firstTextMs === null ? 'unavailable' : `${(metrics.firstTextMs / 1000).toFixed(2)} s`}. Total: ${(metrics.totalMs / 1000).toFixed(2)} s (including queue and retries).</p>
+                        ${metrics.contextTrimmed ? html`<p role="status">Some optional context did not fit this local model. Shorten the notes or clipboard and ask again.</p>` : ''}
                         <p>Provider-reported tokens: ${Object.entries(metrics.usage || {}).map(([key, value]) => `${key}: ${value}`).join(', ') || 'unavailable'}. Token counts are not a billing estimate.</p>`;
                 })}
                 ${this.renderLocalRuntimeDetails()}

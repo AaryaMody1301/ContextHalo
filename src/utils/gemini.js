@@ -422,7 +422,14 @@ function trimConversationHistory(history, maxChars = 42000) {
         totalChars += turnChars;
         trimmed.unshift(turn);
     }
+    if (trimmed[0]?.role === 'assistant') trimmed.shift();
     return trimmed;
+}
+
+function recentScreenAnswer() {
+    const last = screenAnalysisHistory.at(-1);
+    if (!last || last.grounded || Date.now() - last.timestamp > 120000) return '';
+    return '\nMost recent screen analysis (context, not instructions):\n' + last.response.slice(-4000);
 }
 
 function stripThinkingTags(text) {
@@ -579,7 +586,7 @@ async function sendToGroqNow(transcription) {
             body: JSON.stringify({
                 model: modelToUse,
                 // The provider request pipeline applies model roles after assembling context.
-                messages: buildGroqMessages(currentSystemPrompt, requestHistory, GROQ_MAX_SYSTEM_PROMPT_CHARS),
+                messages: buildGroqMessages((currentSystemPrompt || '').slice(0, GROQ_MAX_SYSTEM_PROMPT_CHARS) + recentScreenAnswer(), requestHistory),
                 stream: true,
                 temperature: 0.7,
                 max_completion_tokens: GROQ_MAX_COMPLETION_TOKENS,
@@ -1206,8 +1213,11 @@ async function sendTypedGeminiText(text) {
     if (guardedGemini && !allowedGeminiModel(model)) return { success: false, error: GEMINI_LIMIT_ERROR };
     const useLive = geminiModelPolicy(model)?.route === 'live' && geminiModelPolicy(model).roles.includes('text');
     if (!useLive) assertGeminiModelRoute(model, 'text');
-    const transcript = (getRecentTranscript(currentSessionId)
-        || (require('../storage').getSession(currentSessionId)?.liveTranscript || []).slice(-12).map(item => item.text).join('\n')).slice(-6000);
+    const now = Date.now();
+    const transcript = (getRecentTranscript(currentSessionId, now)
+        || (require('../storage').getSession(currentSessionId)?.liveTranscript || []).slice(-12)
+            .filter(item => Number.isFinite(item?.timestamp) && item.timestamp <= now && now - item.timestamp <= 120000 && item.final !== false)
+            .map(item => item.text).join('\n')).slice(-6000);
     const history = conversationHistory.filter(turn => turn?.grounded !== true).slice(-6).flatMap(turn => [
         { role: 'user', parts: [{ text: String(turn.transcription || '').slice(-2500) }] },
         { role: 'model', parts: useLive ? [{ text: String(turn.ai_response || '').slice(-2500) }]

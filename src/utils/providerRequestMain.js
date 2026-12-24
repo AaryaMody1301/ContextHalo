@@ -1,5 +1,5 @@
 const storage = require('../storage');
-const { isReviewedScreen, recordKnowledgeSources } = require('./sessionRequests');
+const { isReviewedScreen, recordKnowledgeSources, markContextTrimmed } = require('./sessionRequests');
 const { createGroqBudget } = require('./usageGuard');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
@@ -54,6 +54,26 @@ function classifyProviderRequest(input, init) {
     return inspectProviderRequest(input, init).kind;
 }
 
+function addLocalRules(messages) {
+    const system = messages.find(message => message?.role === 'system');
+    if (typeof system?.content !== 'string') return;
+    system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
+        + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
+}
+
+// Recompose whole optional sections. Never parse prompt text for delimiters or
+// send partial source excerpts whose saved version would no longer match.
+function localFallbacks(kind, messages, preferences) {
+    if (isReviewedScreen()) return [];
+    const pack = { ...preferences.sessionPack, clipboardText: '' };
+    const notes = appendPackToMessages(messages, 'local', { sessionPack: pack });
+    return [notes, messages].map(input => {
+        const { messages: compact } = tuneChatRequestBody({ messages: input }, preferences.responseMode);
+        if (kind === 'local-text') addLocalRules(compact);
+        return compact.find(message => message.role === 'system')?.content || '';
+    });
+}
+
 function composeChatRequest(kind, init, body, preferences) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return init;
 
@@ -69,14 +89,7 @@ function composeChatRequest(kind, init, body, preferences) {
         messages = appendPackToMessages(messages, scope, preferences);
     }
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
-
-    if (kind === 'local-text' && Array.isArray(request.messages)) {
-        const system = request.messages.find(message => message?.role === 'system');
-        if (typeof system?.content === 'string') {
-            system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
-                + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
-        }
-    }
+    if (kind === 'local-text') addLocalRules(request.messages);
 
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
@@ -122,9 +135,12 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
                 }
                 if (!Array.isArray(result?.tokens)) throw Object.assign(new Error('The local tokenizer returned an invalid response.'), { code: 'LOCAL_TOKENIZER' });
                 return result.tokens.length;
-            });
+            }, localFallbacks(kind, body.messages, preferences));
             const instruction = JSON.parse(requestInit.body).messages.find(message => message.role === 'system')?.content;
-            if (!isReviewedScreen() && fitted.messages.find(message => message.role === 'system')?.content !== instruction) recordKnowledgeSources([]);
+            if (!isReviewedScreen() && fitted.messages.find(message => message.role === 'system')?.content !== instruction) {
+                recordKnowledgeSources([]);
+                markContextTrimmed?.();
+            }
             requestInit = { ...requestInit, body: JSON.stringify(fitted) };
         }
         const transcription = kind === 'groq-transcription' ? 'groq' : kind === 'local-whisper' ? 'local' : null;

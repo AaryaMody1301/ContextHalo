@@ -136,11 +136,15 @@ function readDocumentEntry(id, includeDocument = false) {
         if (!document) return null;
 
         const metadata = unchanged ? cached.metadata : metadataFromDocument(document);
-        const retainDocument = includeDocument && cachedDocumentBytes + stat.size <= MAX_CACHED_DOCUMENT_BYTES;
+        // Account for retained JSON, not whitespace in pretty-printed files.
+        // Reject oversized files before doing any extra serialization.
+        const weight = includeDocument && stat.size <= MAX_CACHED_DOCUMENT_BYTES
+            ? Buffer.byteLength(JSON.stringify(document)) : Infinity;
+        const retainDocument = cachedDocumentBytes + weight <= MAX_CACHED_DOCUMENT_BYTES;
         if (retainDocument) {
             for (const chunk of document.chunks) if (Array.isArray(chunk.tokens)) Object.freeze(chunk.tokens);
         }
-        const bytes = retainDocument ? stat.size : 0;
+        const bytes = retainDocument ? weight : 0;
         const entry = { version, metadata, document: retainDocument ? document : null, bytes };
         cachedDocumentBytes += bytes;
         documentEntries.set(id, entry);

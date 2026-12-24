@@ -31,7 +31,7 @@ function geminiFixture(options = {}) {
         getApiKey: options.getApiKey || (() => 'test-key-not-a-real-credential'), getGroqApiKey: () => 'groq-test-key',
         getMistralApiKey: options.getMistralApiKey || (() => 'mistral-test-key'),
         incrementLimitCount() {}, incrementCharUsage() {},
-        getSession: () => ({ liveTranscript: [{ text: 'We discussed data pipelines' }] }),
+        getSession: () => ({ liveTranscript: options.savedTranscript || [{ text: 'We discussed data pipelines', timestamp: Date.now() }] }),
     };
     const readySession = { close() {}, sendRealtimeInput: data => realtime.push(data), sendClientContent: data => clientContent.push(data) };
     class AI {
