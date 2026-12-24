@@ -231,8 +231,9 @@ function setupStorageIpcHandlers() {
         saved(storage.updateConfig(key, value)); return { success: true };
     });
 
+    handle('usage:groq-limits', () => ({ success: true, data: require('./utils/usageGuard').runtimeGroqBudget.snapshot() }));
     handle('storage:credential-status', () => ({ success: true, data: {
-        gemini: Boolean(storage.getApiKey()), groq: Boolean(storage.getGroqApiKey()), mistral: Boolean(storage.getMistralApiKey()),
+        gemini: Boolean(storage.getApiKey()), groq: Boolean(storage.getGroqApiKey()), mistral: Boolean(storage.getMistralApiKey()), freeai: Boolean(storage.getFreeAiApiKey()),
     } }));
     handle('storage:set-api-key', async apiKey => {
         if (!validateString(apiKey, 10000)) throw new Error('Invalid API key');
@@ -246,6 +247,11 @@ function setupStorageIpcHandlers() {
         clearProviderModelCache('groq');
         return { success: true };
     });
+    handle('storage:set-freeai-api-key', async key => {
+        if (!validateString(key, 10000) || /[^\x21-\x7e]/.test(key)) throw new Error('Invalid FreeAI API key');
+        saved(await storage.setFreeAiApiKey(key));
+        return { success: true };
+    });
     handle('storage:set-mistral-api-key', async mistralApiKey => {
         if (!validateString(mistralApiKey, 10000)) throw new Error('Invalid Mistral API key');
         saved(await storage.setMistralApiKey(mistralApiKey)); return { success: true };
@@ -254,6 +260,12 @@ function setupStorageIpcHandlers() {
     handle('storage:get-preferences', () => ({ success: true, data: storage.getPreferences(true) }));
     handle('storage:update-preference', (key, value) => {
         if (!validateString(key, 100)) throw new Error('Invalid preference key');
+        if (['freeaiSpeech', 'freeaiShareContext'].includes(key)) {
+            if (isProviderBusy()) throw new Error('Change FreeAI sharing settings between sessions.');
+            if (key === 'freeaiSpeech' ? !['local', 'groq'].includes(value) : typeof value !== 'boolean') {
+                throw new Error('Invalid FreeAI setting.');
+            }
+        }
         if (key === 'usageGuard' && (typeof value !== 'boolean' || isProviderBusy())) {
             throw new Error('Change usage limits between sessions.');
         }

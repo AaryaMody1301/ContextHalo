@@ -22,6 +22,7 @@ function matchProviderEndpoint(input) {
         if (pathname === '/openai/v1/chat/completions') return 'groq-chat';
         if (pathname === '/openai/v1/audio/transcriptions') return 'groq-transcription';
     }
+    if (origin === 'https://www.freeai.com' && pathname === '/api/v1/chat/completions') return 'freeai-chat';
     if (origin === 'https://api.mistral.ai' && pathname === '/v1/chat/completions') return 'mistral-chat';
     if (origin === 'https://generativelanguage.googleapis.com'
         && /^\/v1(?:beta|alpha)?\/models\/[^/]+:(?:generateContent|streamGenerateContent)$/.test(pathname)) return 'gemini-http';
@@ -80,7 +81,8 @@ function composeChatRequest(kind, init, body, preferences) {
     const scope = kind.startsWith('local-') ? 'local' : 'cloud';
     let messages = body.messages;
     const reviewed = isReviewedScreen();
-    if (!reviewed) {
+    const freeai = kind.startsWith('freeai-');
+    if (!reviewed && (!freeai || preferences.freeaiShareContext === true)) {
         try {
             messages = augmentMessages(messages, scope, preferences);
         } catch {
@@ -91,6 +93,11 @@ function composeChatRequest(kind, init, body, preferences) {
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
     if (kind === 'local-text') addLocalRules(request.messages);
 
+    if (freeai) {
+        // Leave room for reasoning on the free route. Groq counters only apply to Groq calls.
+        request.max_tokens = preferences.usageGuard === true || preferences.responseMode === 'instant' ? 1024
+            : preferences.responseMode === 'detailed' ? 4096 : 2048;
+    }
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);
@@ -109,12 +116,12 @@ function composeChatRequest(kind, init, body, preferences) {
     };
 }
 
-function createProviderFetch(send, getActiveSessionId = () => null) {
-    const reserve = createGroqBudget();
+function createProviderFetch(send, getActiveSessionId = () => null, reserve = createGroqBudget()) {
     return async (input, init = {}) => {
         const { kind, body } = inspectProviderRequest(input, init);
         const groq = kind?.startsWith('groq-') === true;
-        const preferences = groq || body ? storage.getPreferences(groq) || {} : {};
+        const strict = groq || kind?.startsWith('freeai-') === true;
+        const preferences = strict || body ? storage.getPreferences(strict) || {} : {};
         let requestInit = composeChatRequest(kind, init, body, preferences);
         if (kind?.startsWith('local-') && init.contextHaloContextTokens && body?.messages) {
             const contextTokens = init.contextHaloContextTokens || 8192;
@@ -158,7 +165,7 @@ function createProviderFetch(send, getActiveSessionId = () => null) {
         if (!transcription) return send(input, requestInit, kind, guarded);
 
         const sessionId = getActiveSessionId();
-        const response = await send(input, requestInit, kind, guarded);
+        const response = await send(input, requestInit, kind, guarded || init.contextHaloSingleAttempt === true);
         observeTranscriptResponse(response, transcription, sessionId, getActiveSessionId);
         return response;
     };

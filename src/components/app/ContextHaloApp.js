@@ -14,7 +14,7 @@ import { AICustomizeView } from '../views/AICustomizeView.js';
 import { FeedbackView } from '../views/FeedbackView.js';
 import '../WindowResizeHandles.js';
 
-const PROVIDER_NAMES = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral' };
+const PROVIDER_NAMES = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral', freeai: 'FreeAI' };
 
 export class ContextHaloApp extends LitElement {
     static styles = contextHaloAppStyles;
@@ -272,6 +272,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerError || this.providerState === 'failed') return `${provider} needs attention`;
         if (this.providerState !== 'ready') return `${provider} ${this.providerState || 'unavailable'}`;
         if (this.providerMode === 'byok') return this._screenOnly || this.captureState.audioMode === 'off' ? 'Gemini ready' : 'Gemini Live connected';
+        if (this.providerMode === 'freeai' && this._freeaiSpeech) return 'FreeAI · ' + (this._freeaiSpeech === 'groq' ? 'Groq speech' : 'local Whisper');
         return this.providerMode === 'local' ? 'Local AI ready' : `${provider} session active`;
     }
 
@@ -335,8 +336,14 @@ export class ContextHaloApp extends LitElement {
         this.requestUpdate();
     }
 
+    _usesGroqSpeech() {
+        return this.providerMode === 'freeai' && this._freeaiSpeech === 'groq';
+    }
+
     setVoiceState(data) {
-        if (data?.provider !== 'groq' || this.providerMode !== 'groq' || data.uiEpoch !== this._uiSessionEpoch
+        const matching = data?.provider === 'freeai' ? this.providerMode === 'freeai' && this._freeaiSpeech
+            : data?.provider === 'groq' && (this.providerMode === 'groq' || this._usesGroqSpeech());
+        if (!matching || data.uiEpoch !== this._uiSessionEpoch
             || (!this.sessionActive && !this.isInitializing) || !['paused', 'ready'].includes(data.state)) return;
         this.voiceError = data.state === 'paused' ? data.error || null : null;
         this._scheduleRecoveryRefresh();
@@ -600,14 +607,18 @@ export class ContextHaloApp extends LitElement {
             await this._awaitStart(Promise.resolve(saveSessionPack()), epoch);
             const prefs = await this._awaitStart(contextHalo.storage.getPreferences(), epoch);
             this._groqQuota = null;
+            this._guardLimits = [];
             this._usageGuard = prefs.usageGuard === true;
             this.providerMode = prefs.providerMode || 'groq';
-            if (!['byok', 'groq', 'local', 'mistral'].includes(this.providerMode)) throw new Error('Choose Gemini, Groq, Mistral or Local AI in provider settings.');
+            if (!Object.hasOwn(PROVIDER_NAMES, this.providerMode)) throw new Error('Choose Gemini, Groq, FreeAI, Mistral or Local AI in provider settings.');
+            this._freeaiSpeech = this.providerMode === 'freeai' && !this._screenOnly && prefs.audioMode !== 'off' ? prefs.freeaiSpeech || 'local' : null;
+            this._freeaiShareContext = prefs.freeaiShareContext === true;
             if (this.providerMode !== 'local') {
                 const credentials = await this._awaitStart(contextHalo.storage.getCredentialStatus(), epoch);
                 const provider = this.providerMode === 'byok' ? 'gemini' : this.providerMode;
                 const hasKey = credentials?.[provider] === true;
-                if (!hasKey) throw new Error(`No ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral' }[provider]} API key configured. Open provider settings.`);
+                if (this._usesGroqSpeech() && !credentials?.groq) throw new Error('Save a Groq API key for speech or select local Whisper.');
+                if (!hasKey) throw new Error(`No ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: 'FreeAI' }[provider]} API key configured. Open provider settings.`);
             }
             this.providerState = 'connecting';
             this._setLifecycle('connecting', this.providerMode === 'local' ? 'Preparing local AI and speech models...'
@@ -915,6 +926,7 @@ export class ContextHaloApp extends LitElement {
                         .onSendText=${msg => this.handleSendText(msg)}
                         .onCancelText=${() => this.handleCancelText()}
                         .providerMode=${this.providerMode}
+                        .freeaiShareContext=${this._freeaiShareContext}
                         .onAnalyzeScreen=${options => this.handleAnalyzeScreen(options)}
                         .onEndSession=${() => this.confirmEndSession()}
                         .onHideWindow=${() => this.handleHideToggle()}
@@ -1087,6 +1099,7 @@ export class ContextHaloApp extends LitElement {
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
         if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen || this.captureState.stallWarning) return this._captureStatus();
         if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
+        if (this.voiceError?.operation === 'text') return 'Voice answer needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
             ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
         return `${this._providerStatus()} · ${this.providerMode === 'mistral' || this.captureState.audioMode === 'off' || this._screenOnly ? 'audio off'
@@ -1099,6 +1112,13 @@ export class ContextHaloApp extends LitElement {
         await this.updateComplete;
         const dialog = this.shadowRoot.querySelector('.session-details');
         if (dialog && !dialog.open) dialog.showModal();
+        if (this._usageGuard && (this.providerMode === 'groq' || this._usesGroqSpeech())) {
+            const epoch = this._uiSessionEpoch;
+            const result = await window.electronAPI.invoke('usage:groq-limits').catch(() => null);
+            if (epoch !== this._uiSessionEpoch) return;
+            this._guardLimits = result?.success ? result.data : [];
+            this.requestUpdate();
+        }
     }
 
     closeSessionDetails() { this.shadowRoot.querySelector('.session-details')?.close(); }
@@ -1150,13 +1170,21 @@ export class ContextHaloApp extends LitElement {
                     Microphone · ${contextHalo.inputDiagnostics().microphone} &nbsp; Speakers · ${contextHalo.inputDiagnostics().speakers}
                 </p>` : ''}
                 ${this._usageGuard && this.providerMode !== 'local' ? html`<p>Cloud usage limits enabled</p>` : ''}
+                ${this._usageGuard && this._guardLimits?.length ? html`<details><summary>Groq limits on this PC</summary>
+                    <p>Remaining at open. Counts reset on exit. Provider billing and quotas are separate.</p>
+                    ${this._guardLimits.map(row => html`<p>${row.model} · ${row.remaining} of ${row.limit} ${row.label} remaining.
+                        Next credit ${new Date(row.nextAt).toLocaleString()}.</p>`)}
+                </details>` : ''}
                 ${this.providerMode === 'groq' && this._groqQuota && (this._groqQuota.remainingRequests || this._groqQuota.remainingTokens) ? html`
                     <p>Groq last reported for ${this._groqQuota.model} · ${this._groqQuota.remainingRequests ?? 'Unknown'} requests and
                     ${this._groqQuota.remainingTokens ?? 'unknown'} tokens remaining.
                     ${this._groqQuota.resetTokens ? 'Token reset in ' + this._groqQuota.resetTokens + ' at time of response.' : ''}</p>` : ''}
                 ${this.captureState.stallWarning ? html`<p>${this.captureState.stallWarning}</p>` : ''}
                 ${this.captureState.warning ? html`<p>${this.captureState.warning}</p>` : ''}
-                ${this.voiceError ? html`<h3>Voice transcription</h3>
+                ${this.voiceError?.operation === 'text' ? html`<h3>Voice answer</h3>
+                    <p role="status">${this.voiceError.message}</p>
+                    <p>FreeAI handles spoken questions, typed answers and screenshots. Check FreeAI before repeating your question.</p>`
+                    : this.voiceError ? html`<h3>Voice transcription</h3>
                     <p role="status">${this.voiceError.message}</p>
                     <p>${this.voiceError.retryAt > Date.now() ? `Voice resumes after ${new Date(this.voiceError.retryAt).toLocaleTimeString()}. Repeat your question then.` : 'Repeat your question or review the speech provider settings.'} Typed questions and screenshots remain available.</p>` : ''}
                 ${this.sessionActive ? html`<div class="session-actions" role="group" aria-label="Capture recovery">

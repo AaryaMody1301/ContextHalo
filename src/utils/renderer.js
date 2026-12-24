@@ -332,7 +332,7 @@ function arrayBufferToBase64(buffer) {
 
 async function initializeGemini(profile = 'interview', language = 'en-US', options = {}) {
     const prefs = await storage.getPreferences();
-    const provider = ['groq', 'mistral'].includes(prefs.providerMode) ? prefs.providerMode : 'byok';
+    const provider = ['groq', 'mistral', 'freeai'].includes(prefs.providerMode) ? prefs.providerMode : 'byok';
 
     if (options.uiEpoch !== undefined && options.uiEpoch !== contextHaloApp._uiSessionEpoch) return false;
     const result = await ipcRenderer.invoke(
@@ -347,7 +347,7 @@ async function initializeGemini(profile = 'interview', language = 'en-US', optio
     contextHaloApp.setProviderState({ state: result?.success ? 'ready' : 'failed', provider, error: result?.failure, search: result?.search, uiEpoch: options.uiEpoch });
 
     if (result?.success) {
-        contextHaloApp.setStatus(result.provider === 'groq' ? 'Groq ready' : result.provider === 'mistral' ? 'Mistral ready for text and screenshots'
+        contextHaloApp.setStatus(result.provider === 'freeai' ? 'FreeAI ready' : result.provider === 'groq' ? 'Groq ready' : result.provider === 'mistral' ? 'Mistral ready for text and screenshots'
             : result.audioReady === false ? 'Gemini ready for text and screenshots' : 'Gemini Live connected');
         return true;
     }
@@ -693,7 +693,7 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
         try {
             const result = await waitForCapture(ipcRenderer.invoke('send-image-content', { data, prompt, request: options.request,
                 ...(reviewed ? { previewId, source: options.source } : {}) }),
-                signal, SCREEN_RENDERER_TIMEOUT_MS, 'Screen analysis timed out while waiting for the selected provider. Retry Analyze Screen.');
+                signal, SCREEN_RENDERER_TIMEOUT_MS, 'Screen analysis timed out while waiting for the selected provider. Retry Send screen now.');
             check();
             diagnostic.outcome = result?.success === true ? 'success' : result?.cancelled ? 'cancelled' : 'failed';
             if (typeof result?.failure?.category === 'string' && result.failure.category.startsWith('local-')) diagnostic.category = result.failure.category;
@@ -759,14 +759,14 @@ async function captureScreenFrame({ stream, signal, check, region, diagnostic })
         if (!canvasLooksBlank(canvas)) break;
         canvas = null;
     }
-    if (!canvas) throw new Error('Screen capture returned blank frames. Reopen the target window or restart capture, then try Analyze Screen again.');
+    if (!canvas) throw new Error('Screen capture returned blank frames. Reopen the target window or restart capture, then try Send screen now again.');
     return canvas;
 }
 
 async function encodeScreenImage({ canvas, signal, check, imageQuality, diagnostic }) {
     diagnostic.stage = 'encode';
     const quality = { high: 0.95, medium: 0.86, low: 0.72 }[imageQuality || currentImageQuality] || 0.86;
-    const blob = await waitForCapture(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)), signal, 5000, 'Screen image encoding timed out. Retry Analyze Screen.');
+    const blob = await waitForCapture(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality)), signal, 5000, 'Screen image encoding timed out. Retry Send screen now.');
     check();
     if (!blob) throw new Error('Could not encode the screen image');
     if (blob.size > 15000000) throw new Error('The image is too large. Choose a smaller area.');

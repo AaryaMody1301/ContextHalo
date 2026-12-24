@@ -788,6 +788,7 @@ test('Markdown export limits fields and redacts credentials, links to images and
     assert.match(selected, /Visible answer/);
     assert.doesNotMatch(selected, /private|example|https|\[S1\]/);
     assert.equal(redactReview(selected), selected);
+    assert.equal(redactReview('fai_' + 'example-fixture'), '[redacted credential]');
     assert.doesNotMatch(redactReview('Bearer ABCDEFGHIJK\ndata:image/jpeg;base64,abcdef'), /ABC|data:/);
 });
 

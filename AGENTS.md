@@ -1,6 +1,6 @@
 # ContextHalo Repository Guidelines
 
-ContextHalo is a Windows 10/11 x64 Electron desktop AI assistant. The supported application modes are Gemini API, Groq API, Mistral API (text and screenshots), and Local AI. macOS and Linux behavior is not a release target unless shared code directly affects Windows.
+ContextHalo is a Windows 10/11 x64 Electron desktop AI assistant. The supported application modes are Gemini API, Groq API, FreeAI, Mistral API (text and screenshots), and Local AI. macOS and Linux behavior is not a release target unless shared code directly affects Windows.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ The GitHub Actions Windows workflow also launches the real Electron renderer wit
 ## Code style
 
 - JavaScript uses four-space indentation, semicolons, and single quotes where practical.
-- Keep provider logic explicit: Gemini, Groq, Mistral, and Local AI should not silently depend on one another.
+- Keep provider logic explicit: Gemini, Groq, FreeAI, Mistral, and Local AI should not silently depend on one another.
 - Validate and sanitize every value crossing the renderer/main IPC boundary.
 - Keep network requests bounded with cancellation/timeouts; stale provider work must not outlive a session or Analyze Screen request.
 - Keep Windows loopback/microphone audio work off the UI hot path.
@@ -53,6 +53,7 @@ The supported target is Windows x64. Preserve these properties when changing win
 - Gemini Live handles real-time audio. Gemini 4 Live, Gemini 3.8 Live and its Extended Thinking variant also handle typed and screen requests on fresh, request-owned connections with ordered content and output-audio transcription; they must not interrupt voice.
 - Gemini screen analysis follows the selected text model by default, including Live. New installs use Gemini 4 Live; preserve existing explicit selections. Keep typed, screen and voice selections independent, bound every screen request and preserve explicit model/provider selection after failures. Live screen output is a speech transcript, not guaranteed exact code or formatting.
 - Groq uses Whisper for transcription, GPT-OSS for text reasoning, and Qwen vision for screenshots.
+- FreeAI uses `auto/coding:free` for answers and screens. Default to local Whisper and permit Groq speech only by explicit selection. Never send raw audio to FreeAI. Keep its optional context permission separate.
 - Mistral uses an explicitly selected, pinned Ministral 3, Mistral Small 4 or Mistral Large 4 model for text and screenshots; audio stays disabled. Large 4 requires low/medium/high reasoning, never none. Never silently switch models after an access or quota failure.
 - Local AI uses checksum-verified native whisper.cpp and llama.cpp runners plus GGUF models.
 

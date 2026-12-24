@@ -197,7 +197,7 @@ function wrapWindowsIpcHandler(channel, handler) {
 
     if (channel === 'send-text-message') {
         return async (event, ...args) => {
-            if (providerMode === 'groq' || providerMode === 'mistral') {
+            if (providerMode === 'groq' || providerMode === 'freeai' || providerMode === 'mistral') {
                 return runWithProviderScope('Provider text request', 65000, () => handler(event, ...args));
             }
             if (providerMode === 'local') {

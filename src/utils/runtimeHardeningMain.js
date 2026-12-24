@@ -9,6 +9,7 @@ const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 let runtimeProviderMode = 'byok';
 let runtimeUiEpoch;
 let screenOnlySession = false;
+let groqTranscriptionOnly = false;
 let groqVoiceScope = '';
 const groqVoiceCooldowns = new Map();
 let originalIpcHandle = null;
@@ -104,11 +105,16 @@ function pcmToWavBuffer(pcm, sampleRate = 24000) {
 }
 
 async function transcribeGroqUtterance(pcm, sampleRate) {
+    if (groqTranscriptionOnly) {
+        const { freeAiCooldown, classifyFreeAiFailure } = require('./freeai');
+        const cooling = freeAiCooldown();
+        if (cooling) throw Object.assign(cooling, { failure: classifyFreeAiFailure(cooling, 'text') });
+    }
     const apiKey = storage.getGroqApiKey();
     if (!apiKey) throw new Error('No Groq API key configured');
     const config = storage.getConfig(true);
     const preferences = storage.getPreferences(true);
-    const error = preferences.usageGuard === true && groqVoiceError(config);
+    const error = preferences.usageGuard === true && groqVoiceError(config, groqTranscriptionOnly);
     if (error) throw new Error(error);
     const model = config.groqTranscriptionModel || 'whisper-large-v3-turbo';
     const scope = voiceScope(apiKey, model);
@@ -133,6 +139,8 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${apiKey}` },
                 body: form,
+                redirect: 'error',
+                contextHaloSingleAttempt: groqTranscriptionOnly,
                 contextHaloAudioSeconds: pcm.length / (2 * sampleRate),
                 signal: getRequestSignal(),
             });
@@ -175,7 +183,7 @@ function queueGroqUtterance(event, state) {
             if (renderer) {
                 if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
                 if (error.failure) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
-                renderer.send('update-status', 'Groq voice error: ' + error.message);
+                renderer.send('update-status', (groqTranscriptionOnly ? 'Voice error: ' : 'Groq voice error: ') + error.message);
             }
         })
         .finally(() => {
@@ -264,7 +272,7 @@ function shouldForwardAudioChannel(channel) {
     const mode = storage.getPreferences().audioMode || 'speaker_only';
     if (mode === 'off') return false;
 
-    if (runtimeProviderMode === 'groq') {
+    if (runtimeProviderMode === 'groq' || groqTranscriptionOnly) {
         if (mode === 'mic_only') return channel === 'send-mic-audio-content';
         return channel === 'send-audio-content';
     }
@@ -282,6 +290,7 @@ function wrapIpcHandler(channel, handler) {
             resetGroqVad();
             const result = await handler(event, ...args);
             runtimeProviderMode = 'byok';
+            groqTranscriptionOnly = false;
             return result;
         };
     }
@@ -290,7 +299,7 @@ function wrapIpcHandler(channel, handler) {
         return async (event, payload, ...rest) => {
             if (runtimeProviderMode === 'mistral') return { success: false, error: 'Mistral supports text and screenshots only.' };
             if (!shouldForwardAudioChannel(channel)) return { success: true, ignored: true };
-            if (runtimeProviderMode === 'groq') {
+            if (runtimeProviderMode === 'groq' || groqTranscriptionOnly) {
                 return processGroqVadChunk(event, payload?.data || '', payload?.mimeType || 'audio/pcm;rate=24000');
             }
             return handler(event, payload, ...rest);
@@ -300,13 +309,14 @@ function wrapIpcHandler(channel, handler) {
     return handler;
 }
 
-function prepareRuntimeProvider(mode, uiEpoch, screenOnly = false) {
+function prepareRuntimeProvider(mode, uiEpoch, screenOnly = false, speech = null) {
+    groqTranscriptionOnly = mode === 'freeai' && speech === 'groq';
     screenOnlySession = screenOnly;
     runtimeProviderMode = mode;
     runtimeUiEpoch = uiEpoch;
-    if (mode === 'groq') groqVoiceScope = voiceScope(storage.getGroqApiKey(), storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo');
+    if (mode === 'groq' || groqTranscriptionOnly) groqVoiceScope = voiceScope(storage.getGroqApiKey(), storage.getConfig().groqTranscriptionModel || 'whisper-large-v3-turbo');
     resetGroqVad();
-    if (mode === 'groq' && !screenOnly) publishVoiceState(voiceCooldown());
+    if ((mode === 'groq' || groqTranscriptionOnly) && !screenOnly) publishVoiceState(voiceCooldown());
 }
 
 function installIpcHandlerHardening() {

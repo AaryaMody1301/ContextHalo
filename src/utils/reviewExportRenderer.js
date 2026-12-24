@@ -9,7 +9,7 @@ export function redactReview(text) {
         .replace(/\bbasic[ \t]+([a-z\d+/]+={0,2})/gi, (match, value) => {
             try { return atob(value).includes(':') ? '[redacted credential]' : match; } catch { return match; }
         })
-        .replace(/\b(?:bearer[ \t]+|sk-|gsk_|AIza|gh[pousr]_|github_pat_|monid_live_)[a-z\d_./+=-]{8,}/gi, '[redacted credential]')
+        .replace(/\b(?:bearer[ \t]+|sk-|gsk_|fai_|AIza|gh[pousr]_|github_pat_|monid_live_)[a-z\d_./+=-]{8,}/gi, '[redacted credential]')
         // Start once per word, even on a long unbroken log or base64 fragment.
         .replace(/(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[redacted email]')
         .replace(/\[S\d+\]/g, '')

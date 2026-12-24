@@ -23,12 +23,14 @@ function geminiFixture(options = {}) {
     const { ipc: mainIpc, webContents } = mainPageFixture({ id: 1, mainFrame: frame, send: (...args) => events.push(args) });
     const electron = { nativeImage: require('./screen-image').nativeImage, BrowserWindow: { getAllWindows: () => [...(options.extraWindows || []), { isDestroyed: () => false, webContents }] },
         ipcMain: { handle: (key, fn) => handlers.set(key, fn) } };
+    const freeai = loadMain('src/utils/freeai.js', { './sessionRequests': actual('./sessionRequests') });
     const preferences = { googleSearchEnabled: options.search === true, responseMode: 'balanced', ...options.preferences };
     const config = { geminiLiveModel: 'gemini-3.8-live', groqModel: 'test-chat', ...options.config };
     const storage = {
         getConfig: () => config, getPreferences: () => preferences,
         getAvailableModel: () => options.model || 'selected-http-model',
-        getApiKey: options.getApiKey || (() => 'test-key-not-a-real-credential'), getGroqApiKey: () => 'groq-test-key',
+        getApiKey: options.getApiKey || (() => 'test-key-not-a-real-credential'), getGroqApiKey: options.getGroqApiKey || (() => 'groq-test-key'),
+        getFreeAiApiKey: options.getFreeAiApiKey || (() => 'freeai-test-key'),
         getMistralApiKey: options.getMistralApiKey || (() => 'mistral-test-key'),
         incrementLimitCount() {}, incrementCharUsage() {},
         getSession: () => ({ liveTranscript: options.savedTranscript || [{ text: 'We discussed data pipelines', timestamp: Date.now() }] }),
@@ -88,6 +90,7 @@ function geminiFixture(options = {}) {
             if (name === '@google/genai') return options.sdk || { GoogleGenAI: AI, Modality: { AUDIO: 'AUDIO' } };
             if (name === '../storage') return storage;
             if (name === './knowledgeStore' && options.knowledgeStore) return options.knowledgeStore;
+            if (name === './freeai') return freeai;
             if (name === './localai') return local;
             if (name === './mistral') return loadMain('src/utils/mistral.js', {
                 './sessionRequests': actual('./sessionRequests'),
@@ -131,7 +134,7 @@ function geminiFixture(options = {}) {
     const { createProviderFetch } = loadMain('src/utils/providerRequestMain.js', requestMocks);
     scope.fetch = createProviderFetch(scope.fetch, () => api?.getActiveSessionId());
     const audioRuntime = options.audio ? loadMain('src/utils/runtimeHardeningMain.js', {
-        electron, '../storage': storage, './sessionRequests': actual('./sessionRequests'), './mainWindowIpc': mainIpc,
+        electron, '../storage': storage, './freeai': freeai, './sessionRequests': actual('./sessionRequests'), './mainWindowIpc': mainIpc,
     }, { fetch: (...args) => scope.fetch(...args) }) : null;
     if (audioRuntime) audioRuntime.installIpcHandlerHardening();
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), scope, { filename });

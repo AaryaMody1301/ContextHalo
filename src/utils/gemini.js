@@ -4,7 +4,8 @@ const { GoogleGenAI, Modality } = require('@google/genai');
 const { mainRenderer, trustedSessionSender } = require('./mainWindowIpc');
 const { ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
-const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
+const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, getFreeAiApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
+const { FREEAI_MODEL, streamFreeAi, classifyFreeAiFailure } = require('./freeai');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
 const { listProviderModels } = require('./providerModelRegistry');
@@ -1252,6 +1253,42 @@ async function sendTypedGeminiText(text) {
     return { success: true, text: answer, model, grounding };
 }
 
+async function sendToFreeAi(text, image) {
+    const history = image ? [] : conversationHistory.slice(-3).flatMap(turn => [
+        { role: 'user', content: turn.transcription.slice(-1500) },
+        { role: 'assistant', content: turn.ai_response.slice(-2500) },
+    ]);
+    const messages = [
+        { role: 'system', content: image ? screenSystemInstruction() : currentSystemPrompt + recentScreenAnswer() },
+        ...history,
+        { role: 'user', content: image ? [
+            { type: 'text', text: screenRequestPrompt(text) },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } },
+        ] : text },
+    ];
+    let first = true;
+    const result = await streamFreeAi({
+        apiKey: getFreeAiApiKey(), messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
+        onText: (partial, model) => {
+            assertCurrentRequest();
+            sendToRenderer(first ? 'new-response' : 'update-response', partial, { ...getRequestMetadata(), model });
+            first = false;
+        },
+    });
+    assertCurrentRequest();
+    if (image) saveScreenAnalysis(text, result.text, result.model);
+    else saveConversationTurn(text, result.text);
+    return { success: true, ...result };
+}
+
+async function answerWhisperTranscript(text) {
+    assertCurrentRequest();
+    try { reportUserRequestResult(await sendToFreeAi(text), 'text'); }
+    catch (error) {
+        if (requestIsCurrent()) reportUserRequestResult(userRequestFailure(error, 'text'), 'text');
+    }
+}
+
 async function sendToMistral(text, image) {
     const model = currentMistralModel;
     if (image && (!/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length % 4
@@ -1299,6 +1336,7 @@ function validateUserRequestContext(value) {
 function userRequestFailure(error, operation) {
     const cancelled = error?.name === 'AbortError' && !/timed? out|timeout/i.test(error.message || '');
     const failure = currentProviderMode === 'byok' ? classifyGeminiFailure(error, operation, operation === 'screen' ? selectedGeminiScreenModel() : getAvailableModel())
+        : currentProviderMode === 'freeai' ? classifyFreeAiFailure(error, operation)
         : currentProviderMode === 'mistral' ? classifyMistralFailure(error, operation, currentMistralModel)
         : { operation, category: cancelled ? 'cancelled' : 'request-failed',
             message: cancelled ? 'Request cancelled.' : `${currentProviderMode === 'local' ? 'Local AI' : 'Groq'} could not complete this request. Check provider settings and retry; your draft is retained.` };
@@ -1315,10 +1353,20 @@ function reportUserRequestResult(result, operation) {
         result = { ...result, success: false, error: failure.message, failure };
         if (failure.category !== 'cancelled') sendToRenderer('provider-request-error', failure);
     }
-    return { ...result, request: getRequestMetadata(), metrics: getRequestMetrics() };
+    const request = getRequestMetadata();
+    if (currentProviderMode === 'freeai' && request?.kind === 'voice' && !result?.cancelled) {
+        sendToRenderer('voice-state', { provider: 'freeai', uiEpoch: providerUiEpoch,
+            state: result.success ? 'ready' : 'paused', error: result.failure || null });
+    }
+    return { ...result, request, metrics: getRequestMetrics() };
+}
+
+function usesLocalWhisper() {
+    return currentProviderMode === 'local' || (currentProviderMode === 'freeai' && sessionParams?.speech === 'local');
 }
 
 async function closeActiveProviderSession(geminiSessionRef) {
+    const stopLocal = usesLocalWhisper();
     liveGeneration += 1;
     liveController.abort(Object.assign(new Error('Session ended'), { name: 'AbortError' }));
     isInitializingSession = false;
@@ -1333,13 +1381,13 @@ async function closeActiveProviderSession(geminiSessionRef) {
     closeSessionRequests();
     require('./contextCaptureMain').cancelRegionSelection();
     try {
-        if (currentProviderMode === 'local') {
+        if (stopLocal) {
             getLocalAi().closeLocalSession();
             currentProviderMode = 'byok';
             return { success: true };
         }
 
-        if (currentProviderMode === 'groq' || currentProviderMode === 'mistral') {
+        if (currentProviderMode === 'groq' || currentProviderMode === 'mistral' || currentProviderMode === 'freeai') {
             groqConversationHistory = [];
             mistralConversationHistory = [];
             currentProviderMode = 'byok';
@@ -1382,7 +1430,7 @@ function isProviderBusy() {
 }
 
 function isLocalProviderBusy() {
-    return currentProviderMode === 'local' && isProviderBusy();
+    return usesLocalWhisper() && isProviderBusy();
 }
 
 function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
@@ -1419,11 +1467,11 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
                 liveSetupCompatibility = false;
                 resetSessionRequests();
                 const local = channel === 'initialize-local';
-                const mode = local ? 'local' : ['groq', 'mistral'].includes(args[3]) ? args[3] : 'byok';
+                const mode = local ? 'local' : ['groq', 'mistral', 'freeai'].includes(args[3]) ? args[3] : 'byok';
                 const options = args[local ? 5 : 4];
                 screenOnlySession = options?.screenOnly === true;
                 require('./windowsRuntimeMain').prepareWindowsProvider(mode, options?.uiEpoch, screenOnlySession);
-                require('./runtimeHardeningMain').prepareRuntimeProvider(mode, options?.uiEpoch, screenOnlySession);
+                require('./runtimeHardeningMain').prepareRuntimeProvider(mode, options?.uiEpoch, screenOnlySession || mode === 'freeai');
             }
             const generation = liveGeneration;
             try {
@@ -1457,7 +1505,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     });
 
     register('initialize-gemini', async (event, customPrompt, profile = 'interview', language = 'en-US', provider = 'byok', options = {}) => {
-        if (!['byok', 'groq', 'mistral'].includes(provider)) return { success: false, error: 'Invalid provider selection' };
+        if (!['byok', 'groq', 'mistral', 'freeai'].includes(provider)) return { success: false, error: 'Invalid provider selection' };
         if (!options || typeof options !== 'object' || Array.isArray(options) || (options.searchEnabled !== undefined && typeof options.searchEnabled !== 'boolean')
             || (options.uiEpoch !== undefined && (!Number.isSafeInteger(options.uiEpoch) || options.uiEpoch < 0))) return { success: false, error: 'Invalid session options' };
         if (typeof customPrompt !== 'string' || customPrompt.length > 32000 || typeof profile !== 'string'
@@ -1484,6 +1532,38 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
                     return { success: false, error: 'Usage limits block Google Search. Disable Search in Settings before connecting.' };
                 }
             }
+        }
+
+        if (selectedProvider === 'freeai') {
+            if (!getFreeAiApiKey()) return { success: false, error: 'Save a FreeAI API key first.' };
+            const voice = !screenOnlySession && preferences.audioMode !== 'off';
+            const speech = voice ? preferences.freeaiSpeech || 'local' : null;
+            if (speech === 'groq') {
+                if (!hasGroqKey()) return { success: false, error: 'Save a Groq key for speech or select local Whisper.' };
+                const error = preferences.usageGuard === true && groqVoiceError(getConfig(true), true);
+                if (error) return { success: false, error };
+            } else if (voice && speech !== 'local') return { success: false, error: 'Select a FreeAI speech option.' };
+
+            currentProviderMode = 'freeai';
+            geminiSessionRef.current = null;
+            const prompt = preferences.freeaiShareContext === true ? customPrompt : '';
+            currentSystemPrompt = getSystemPrompt(profile, prompt, false);
+            sessionParams = { language, profile, customPrompt: prompt, provider: 'freeai', model: FREEAI_MODEL, speech };
+            if (speech === 'local') {
+                const generation = liveGeneration;
+                const ready = await getLocalAi().initializeLocalSession(null, preferences.whisperModel || 'tiny.en', profile, '', language,
+                    { onTranscript: answerWhisperTranscript });
+                if (generation !== liveGeneration) return { success: false, error: 'Session start cancelled' };
+                if (!ready) {
+                    const failure = getLocalAi().getLocalInitializationFailure?.();
+                    return { success: false, failure, error: failure?.message || 'Local Whisper setup cancelled. Try a screen-only session.' };
+                }
+            }
+            initializeNewSession(profile, prompt);
+            require('./runtimeHardeningMain').prepareRuntimeProvider('freeai', providerUiEpoch, !voice, speech);
+            sendToRenderer('update-status', voice ? 'FreeAI ready with ' + (speech === 'groq' ? 'Groq speech' : 'local Whisper') : 'FreeAI ready for text and screenshots');
+            publishProviderState('ready');
+            return { success: true, provider: 'freeai', audioReady: voice, speech, search: { ...searchState } };
         }
 
         if (selectedProvider === 'mistral') {
@@ -1577,7 +1657,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (currentProviderMode === 'local') {
+        if (usesLocalWhisper()) {
             try {
                 const pcmBuffer = Buffer.from(data, 'base64');
                 getLocalAi().processLocalAudio(resamplePcm16Mono(pcmBuffer, parsePcmSampleRate(mimeType), 24000));
@@ -1610,7 +1690,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (currentProviderMode === 'local') {
+        if (usesLocalWhisper()) {
             try {
                 const pcmBuffer = Buffer.from(data, 'base64');
                 getLocalAi().processLocalAudio(resamplePcm16Mono(pcmBuffer, parsePcmSampleRate(mimeType), 24000));
@@ -1635,7 +1715,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     });
 
     register('audio-stream-end', async () => {
-        if (currentProviderMode === 'local') {
+        if (usesLocalWhisper()) {
             getLocalAi().resetLocalAudio();
             return { success: true };
         }
@@ -1675,7 +1755,8 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (!reviewedScreen && payload.source !== undefined) return { success: false, error: 'Attach a fresh area before choosing a source.' };
         return runSessionRequest('screen', async () => {
             if (payload.source !== undefined) {
-                if (currentProviderMode !== 'local' && getPreferences().cloudKnowledgeEnabled !== true) {
+                if (currentProviderMode !== 'local' && (getPreferences().cloudKnowledgeEnabled !== true
+                    || (currentProviderMode === 'freeai' && getPreferences(true).freeaiShareContext !== true))) {
                     return { success: false, error: 'Cloud knowledge sharing is off. Remove the excerpt or review your settings.' };
                 }
                 const { documentId, chunkId, version } = payload.source || {};
@@ -1690,6 +1771,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             let result;
             try {
                 if (currentProviderMode === 'local') result = await getLocalAi().sendLocalImage(data, prompt);
+                else if (currentProviderMode === 'freeai') result = await sendToFreeAi(prompt, data);
                 else if (currentProviderMode === 'mistral') result = await sendToMistral(prompt, data);
                 else result = currentProviderMode === 'groq' ? await sendImageToGroq(data, prompt) : await sendImageToGemini(data, prompt);
             } catch (error) { result = userRequestFailure(error, 'screen'); }
@@ -1710,6 +1792,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             try {
                 result = currentProviderMode === 'local' ? await getLocalAi().sendLocalText(cleanText)
                     : currentProviderMode === 'groq' ? await sendToGroq(cleanText)
+                    : currentProviderMode === 'freeai' ? await sendToFreeAi(cleanText)
                     : currentProviderMode === 'mistral' ? await sendToMistral(cleanText) : await sendTypedGeminiText(cleanText);
             } catch (error) { result = userRequestFailure(error, 'text'); }
             return reportUserRequestResult(result, 'text');

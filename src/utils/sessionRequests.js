@@ -9,7 +9,7 @@ let pendingPreview = null;
 // The trusted selector issues at most one ticket for the current session.
 // Neither the pixels nor the question are needed to authorize a preview.
 function issueScreenPreview(provider) {
-    if (!active || !['byok', 'groq', 'mistral', 'local'].includes(provider)) throw new Error('Start a session before attaching an area.');
+    if (!active || !['byok', 'groq', 'mistral', 'freeai', 'local'].includes(provider)) throw new Error('Start a session before attaching an area.');
     pendingPreview = { id: randomUUID(), provider, expiresAt: Date.now() + 120000 };
     return { ...pendingPreview };
 }
