@@ -106,3 +106,16 @@ test('rolling transcript and marker saves retain earlier entries after reopen an
     assert.equal(saved.markers[0].transcript, '0');
     assert.equal(saved.liveTranscript.at(-1).text, '1099');
 });
+
+test('Home shows whether saved notes will be shared without exposing their contents', () => {
+    const { componentClass } = require('./helpers/component-fixture');
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
+        getContextState: () => ({ sessionPack: { notes: 'private statement' } }),
+    });
+    const view = Object.assign(Object.create(Target.prototype), { _mode: 'freeai', _audioMode: 'off', _freeaiKey: '', _savedKeys: { freeai: true },
+        _freeaiShareContext: false, downloadProgress: {}, _renderStartButton: () => '' });
+    assert.match(view._renderLaunch(), /Notes stay on this PC/);
+    view._freeaiShareContext = true;
+    assert.match(view._renderLaunch(), /Notes shared with FreeAI/);
+    assert.doesNotMatch(view._renderLaunch(), /private statement/);
+});

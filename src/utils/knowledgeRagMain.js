@@ -42,6 +42,9 @@ function retrieveContext(query, options = {}, preferences = storage.getPreferenc
             question = context.join('\n').trim();
         }
     }
+    // Appended screen context can contain unrelated proper names. Rank an
+    // explicit screen question on its own, keeping the full provider prompt.
+    question = question.split('\nRecent conversation context:\n', 1)[0].trim();
     const pack = getProviderSessionPack(scope, preferences);
     const seed = normalizeText([pack.goal, pack.notes, pack.clipboardText].filter(Boolean).join('\n'), 10_000);
     // A pronoun-only follow-up has no entity. Avoid matching a stray

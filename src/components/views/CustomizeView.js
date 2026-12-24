@@ -312,7 +312,7 @@ export class CustomizeView extends LitElement {
             { key: 'moveRight', name: 'Move Window Right', description: 'Move the app window right' },
             { key: 'toggleVisibility', name: 'Toggle Visibility', description: 'Show or hide the app window' },
             { key: 'toggleClickThrough', name: 'Toggle Click-through', description: 'Enable or disable click-through mode' },
-            { key: 'nextStep', name: 'Ask Next Step', description: 'Take screenshot and ask for next step' },
+            { key: 'nextStep', name: 'Send screen now', description: 'Starts a session on Home. In a session it sends the selected screen without preview.' },
             { key: 'previousResponse', name: 'Previous Response', description: 'Move to previous AI response' },
             { key: 'nextResponse', name: 'Next Response', description: 'Move to next AI response' },
             { key: 'scrollUp', name: 'Scroll Response Up', description: 'Scroll response content upward' },
@@ -583,7 +583,7 @@ export class CustomizeView extends LitElement {
                     </div>
                     <div class="form-group">
                         <span class="form-label">Screen capture</span>
-                        <div class="form-hint">On demand only. Use Analyze Screen or the capture shortcut; no automatic image requests are sent.</div>
+                        <div class="form-hint">On demand only. Use Preview area to review a crop or Send screen now for immediate analysis.</div>
                     </div>
                 </div>
             </section>
