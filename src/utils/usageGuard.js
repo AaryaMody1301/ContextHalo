@@ -16,6 +16,10 @@ function allowedGeminiModel(model) {
     return GEMINI_MODELS.has(model);
 }
 
+function allowedGroqModel(kind, model) {
+    return MODELS[kind]?.includes(model) === true;
+}
+
 function groqVoiceError(config, transcriptionOnly = false) {
     if (!transcriptionOnly && !MODELS['groq-text'].includes(config.groqModel)) return 'Usage limits block the Groq answer model. Check your text selection before starting voice.';
     if (!MODELS['groq-transcription'].includes(config.groqTranscriptionModel || 'whisper-large-v3-turbo')) {
@@ -32,7 +36,7 @@ const WINDOWS = [
 function createGroqBudget() {
     const byModel = new Map();
     function reserve(kind, model, seconds = 0, now = Date.now()) {
-        if (!MODELS[kind]?.includes(model)) return { error: 'Choose a supported Groq model in Home before using usage limits.' };
+        if (!allowedGroqModel(kind, model)) return { error: 'Choose a supported Groq model in Home before using usage limits.' };
         if (kind === 'groq-transcription' && (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120)) {
             return { error: 'Could not verify the length of this audio clip.' };
         }
@@ -74,4 +78,4 @@ function createGroqBudget() {
 }
 
 const runtimeGroqBudget = createGroqBudget();
-module.exports = { runtimeGroqBudget, createGroqBudget, groqVoiceError, allowedGeminiModel, GEMINI_LIMIT_ERROR };
+module.exports = { allowedGroqModel, runtimeGroqBudget, createGroqBudget, groqVoiceError, allowedGeminiModel, GEMINI_LIMIT_ERROR };

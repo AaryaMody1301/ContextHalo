@@ -1,6 +1,7 @@
 const { mainRenderer, trustedSessionSender, validAudioFrame } = require('./mainWindowIpc');
 const { ipcMain } = require('electron');
 const storage = require('../storage');
+const { groqModelPolicy } = require('./groqModelPolicy');
 const { groqVoiceError } = require('./usageGuard');
 const { createHash, randomUUID } = require('node:crypto');
 const { runSessionRequest, speechReviewPending, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
@@ -10,6 +11,7 @@ let runtimeProviderMode = 'byok';
 let runtimeUiEpoch;
 let screenOnlySession = false;
 let groqTranscriptionOnly = false;
+let instantVoice = false;
 let groqVoiceScope = '';
 const groqVoiceCooldowns = new Map();
 let originalIpcHandle = null;
@@ -118,6 +120,8 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
     const error = preferences.usageGuard === true && groqVoiceError(config, groqTranscriptionOnly);
     if (error) throw new Error(error);
     const model = config.groqTranscriptionModel || 'whisper-large-v3-turbo';
+    const policy = groqModelPolicy(model);
+    if (policy && !policy.roles.includes('transcription')) throw new Error('Choose a Groq Whisper model on Home. No audio was sent.');
     const scope = voiceScope(apiKey, model);
     assertCurrentRequest();
     groqVoiceScope = scope;
@@ -243,7 +247,7 @@ function processGroqVadFrame(event, pcm, sampleRate) {
         }
     }
 
-    if (state.silenceMs >= GROQ_VAD.silenceMs) {
+    if (state.silenceMs >= (instantVoice ? 1000 : GROQ_VAD.silenceMs)) {
         if (state.tooLong) {
             resetGroqVad();
             const renderer = mainRenderer();
@@ -327,6 +331,7 @@ function wrapIpcHandler(channel, handler) {
 
 function prepareRuntimeProvider(mode, uiEpoch, screenOnly = false, speech = null) {
     groqTranscriptionOnly = mode === 'freeai' && speech === 'groq';
+    instantVoice = !screenOnly && (mode === 'groq' || groqTranscriptionOnly) && storage.getPreferences().responseMode === 'instant';
     screenOnlySession = screenOnly;
     runtimeProviderMode = mode;
     runtimeUiEpoch = uiEpoch;

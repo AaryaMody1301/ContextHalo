@@ -266,3 +266,24 @@ test('overlapping streams flush by owner and cancellation discards the pending s
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, ['t1', 's1', 's2']);
 });
+
+test('Gemini Instant voice uses a shorter silence window without changing balanced capture', async () => {
+    for (const [responseMode, ms] of [['instant', 1000], ['balanced', 1600], ['detailed', 1600]]) {
+        const f = geminiFixture({ preferences: { responseMode } });
+        try {
+            await f.start('byok');
+            assert.equal(f.connections[0].config.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, ms);
+        } finally { await f.close(); }
+    }
+});
+
+test('a known wrong Groq role never sends a question or screenshot even with the guard off', async t => {
+    let calls = 0;
+    const f = geminiFixture({ config: { groqModel: 'whisper-large-v3', groqImageModel: 'openai/gpt-oss-120b' },
+        fetch: async () => { calls++; return stream(); } });
+    t.after(() => f.close());
+    await f.start('groq', { screenOnly: true });
+    assert.equal((await f.call('send-text-message', 'Question')).success, false);
+    assert.equal((await f.call('send-image-content', { data: jpeg, prompt: 'Read' })).success, false);
+    assert.equal(calls, 0);
+});

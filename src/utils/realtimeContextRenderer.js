@@ -1,7 +1,7 @@
 const ipcRenderer = window.electronAPI;
 
 const RESPONSE_MODES = [
-    { id: 'instant', label: 'Instant', description: 'Fast, 1-3 useful bullets' },
+    { id: 'instant', label: 'Instant', description: 'Fast answers, shorter speech pauses' },
     { id: 'balanced', label: 'Balanced', description: 'Concise but complete' },
     { id: 'detailed', label: 'Detailed', description: 'More reasoning and detail' },
 ];

@@ -350,3 +350,29 @@ test('FreeAI review stops at Groq transcription and holds the question for appro
     assert.equal(uploads.length, 2);
     assert.equal(chats.length, 0);
 });
+
+test('Instant voice submits after one second of silence and preserves shorter thinking pauses', async t => {
+    const { fixture: f, uploads, chats } = voiceFixture({ preferences: { responseMode: 'instant' } });
+    t.after(() => f.close());
+    await f.start('groq');
+    await audio(f, 1, true);
+    await audio(f, 0.8, false);
+    await settle();
+    assert.equal(uploads.length, 0);
+    await audio(f, 0.5, true);
+    await audio(f, 1.02, false);
+    await settle();
+    assert.equal(uploads.length, 1);
+    assert.equal(chats.length, 1);
+});
+
+test('a saved answer-only Groq model never receives an audio upload', async t => {
+    const { fixture: f, uploads, chats } = voiceFixture({ config: { groqTranscriptionModel: 'openai/gpt-oss-120b' } });
+    t.after(() => f.close());
+    await f.start('groq');
+    await audio(f, 1, true);
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(uploads.length, 0);
+    assert.equal(chats.length, 0);
+});

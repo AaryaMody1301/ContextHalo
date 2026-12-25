@@ -13,6 +13,11 @@ This maintenance update keeps your provider, routing and speech choices.
 - Home shows when a vision check expires. During a session, **Recheck selected vision model** refreshes the current choice without uploading an image or switching models. Start a new screen request when ready.
 - Smaller advertised model output limits take precedence over response length settings. FreeAI gives more specific guidance for capacity errors and timeouts.
 
+## Model selection and speed
+
+- Home filters account catalogs by task and usage settings. Unsupported saved choices remain visible for correction. Groq blocks known incompatible models before sending text, images or speech.
+- Start in **Instant** for a one-second end-of-speech pause with Gemini Live or Groq transcription. Balanced and Detailed keep 1.6 seconds to accommodate longer pauses. These are speech detection settings. Model and network latency come afterward.
+
 ## Performance and history
 
 - Gemini, Groq, Mistral, FreeAI and Local AI show the first text immediately and batch subsequent updates for each request. Concurrent screen and text answers stay separate. Audio and screenshot encoding use the browser's native encoder where available.

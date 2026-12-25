@@ -1,3 +1,4 @@
+const { groqModelPolicy } = require('./groqModelPolicy');
 const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
@@ -564,6 +565,8 @@ async function sendToGroqNow(transcription) {
 
     const config = getConfig();
     const modelToUse = config.groqModel;
+    const policy = groqModelPolicy(modelToUse);
+    if (policy && !policy.roles.includes('chat')) return { success: false, error: 'Choose a Groq text model on Home. No question was sent.' };
 
     logTransportEvent('groq.text.request', {
         model: modelToUse,
@@ -679,6 +682,8 @@ async function sendImageToGroq(base64Data, prompt) {
     const groqApiKey = getGroqApiKey();
     const config = getConfig();
     const model = config.groqImageModel;
+    const policy = groqModelPolicy(model);
+    if (policy && !policy.roles.includes('vision')) return { success: false, error: 'Choose a Groq vision model on Home. No image was sent.' };
 
     logTransportEvent('groq.image.request', {
         model,
@@ -954,7 +959,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                             config: { responseModalities: [Modality.AUDIO], inputAudioTranscription: languageCodes.length ? { languageCodes } : {}, outputAudioTranscription: {},
                                 realtimeInputConfig: { automaticActivityDetection: {
                                     disabled: false, endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                                    prefixPaddingMs: 300, silenceDurationMs: 1600,
+                                    prefixPaddingMs: 300, silenceDurationMs: getPreferences().responseMode === 'instant' ? 1000 : 1600,
                                 } },
                                 ...(extendedThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
                                 ...connectConfig,

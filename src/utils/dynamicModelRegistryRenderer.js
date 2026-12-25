@@ -31,6 +31,7 @@ function renderModelPicker(view, options) {
         allowAdvanced = true,
         stale = false,
         currentModel,
+        catalogLoaded = false,
     } = options;
 
     const preferredModels = uniqueModels(preferred);
@@ -41,17 +42,22 @@ function renderModelPicker(view, options) {
     const currentKnown = catalogModels.some(model => model.id === value);
     const selected = catalogModels.find(model => model.id === value) || (currentModel?.id === value ? currentModel : null);
     const selectedStatus = selected?.capabilityLabel || (selected?.preview ? 'Preview' : '');
-    const retained = hasCatalog && !currentKnown && Boolean(value);
+    const retained = (hasCatalog || catalogLoaded) && !currentKnown && Boolean(value);
+    const inputLimit = selected?.inputTokenLimit || selected?.contextWindow;
+    const outputLimit = selected?.outputTokenLimit || selected?.maxCompletionTokens;
     const status = [
+        catalogLoaded && !hasCatalog && 'No compatible models found for this task. Check access and usage limits, then refresh.',
+        inputLimit && `Context limit ${inputLimit.toLocaleString()} tokens.`,
+        outputLimit && `Output limit ${outputLimit.toLocaleString()} tokens.`,
         selectedStatus && `Selected model: ${selectedStatus}.`,
-        retained && (selected ? 'This saved model is outside the compatible choices for this feature.'
+        retained && (selected ? 'This saved model is outside the compatible choices. Check the task and usage limits.'
             : 'Saved model ID. Refresh available models to check access.'),
         stale && 'Cached catalog. Refresh to check current access.',
     ].filter(Boolean).join(' ');
     const fieldId = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const statusId = `${fieldId}-status`;
 
-    if (!hasCatalog) {
+    if (!hasCatalog && !catalogLoaded) {
         return html`
             <div class="form-group">
                 <label class="form-label" for=${fieldId}>${label}</label>
@@ -68,7 +74,7 @@ function renderModelPicker(view, options) {
     return html`
         <div class="form-group">
             <label class="form-label" for=${fieldId}>${label}</label>
-            <select ?disabled=${view.sessionActive || view.isInitializing} id=${fieldId} aria-describedby=${status ? statusId : ''} @change=${event => onSave.call(view, event.target.value)}>
+            <select ?disabled=${!hasCatalog || view.sessionActive || view.isInitializing} id=${fieldId} aria-describedby=${status ? statusId : ''} @change=${event => onSave.call(view, event.target.value)}>
                 ${preferredModels.length ? html`
                     <optgroup label="Compatible / recommended">
                         ${preferredModels.map(model => html`
@@ -87,7 +93,7 @@ function renderModelPicker(view, options) {
                         `)}
                     </optgroup>
                 ` : ''}
-                ${retained ? html`<option value=${value} .selected=${true}>${value} (saved model)</option>` : ''}
+                ${retained ? html`<option disabled value=${value} .selected=${true}>${value} (saved model)</option>` : ''}
             </select>
             ${status ? html`<div id=${statusId} class="form-hint" role="status">${status}</div>` : ''}
             ${helper ? html`<div class="form-hint">${helper}</div>` : ''}

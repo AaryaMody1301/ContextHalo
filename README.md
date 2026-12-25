@@ -124,7 +124,7 @@ The current compatible general Live models are `gemini-4-live` (fast/default mod
 
 Each typed or screen request uses a fresh connection independently of voice, with ordered user/model history or a single image/question turn. Typed questions retain recent transcript, conversation, session-pack, knowledge and screen-analysis context. The visible answer is an output-audio transcript; optional HTTP text models remain available for exact code, equations or formatting. Live request counts may be unlimited, but token limits still apply. Voice, text and screens using the same model share project/model quotas; separate connections do not multiply allowance. Paid output audio is billable even when silent. Select **Audio Off (Text and Screenshots)** in Settings to avoid microphone/system audio and the voice connection. [Rate limits](https://aistudio.google.com/docs/rate-limits#gemini-4-live)
 
-Live speech detection waits through 1.6 seconds of silence to tolerate pauses. Interrupted partial replies are excluded from completed conversation History. [Google’s speech detection guidance](https://aistudio.google.com/docs/live-api/capabilities#vad-quality-best-practices)
+Gemini Live waits for 1.6 seconds of silence in Balanced or Detailed mode. Start in Instant mode for a 1-second pause. Interrupted partial replies are excluded from completed conversation History. [Google’s speech detection guidance](https://aistudio.google.com/docs/live-api/capabilities#vad-quality-best-practices)
 
 Optional HTTP models include Gemini 3.8 Flash and Gemini 4 Hydrogen for typed questions and screenshots. Carbon and Neon require paid access. Saved Argon selections are retained with a warning: Google redirects Argon to Carbon from 15 December 2026. Eligible projects can also select the legacy `gemini-2.5-flash-lite`. The model picker uses the catalog returned for your key. [Gemini models](https://aistudio.google.com/docs/models) · [Gemini pricing](https://aistudio.google.com/docs/pricing)
 
@@ -134,7 +134,7 @@ Uses Whisper for transcription, GPT-OSS for text reasoning, and Qwen vision for 
 
 The default text, vision, and transcription models are `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, and `whisper-large-v3-turbo`. Muse Spark Open also accepts screenshots for accounts with preview access. Rate limits depend on the account and model. [Groq models](https://console.groq.com/docs/models) · [Muse Spark Open](https://console.groq.com/docs/model/meta-models/muse-spark-open) · [Groq rate limits](https://console.groq.com/docs/rate-limits)
 
-Groq waits through 1.6 seconds of silence before transcribing. Speech that resumes during a pending reply cancels that work and retains the full question for the next attempt. Audio is bounded to two minutes per question. Longer input asks for a shorter question. Transcription uses Whisper’s segment metadata to suppress low-confidence non-speech. [Groq transcription metadata](https://console.groq.com/docs/speech-to-text)
+Groq waits for 1.6 seconds of silence before transcribing, or 1 second when started in Instant mode. Speech that resumes during a pending reply cancels that work and retains the full question for the next attempt. Audio is bounded to two minutes per question. Longer input asks for a shorter question. Transcription uses Whisper’s segment metadata to suppress low-confidence non-speech. [Groq transcription metadata](https://console.groq.com/docs/speech-to-text)
 
 ### Local AI
 
@@ -148,7 +148,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.1 maintenance notes](docs/RELEASE_1_1_1.md)
+[1.1.1 maintenance notes](docs/RELEASE_1_1_1.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
