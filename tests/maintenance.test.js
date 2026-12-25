@@ -203,3 +203,66 @@ test('ending the session cancels a running vision recheck and ignores a late cat
     await assert.rejects(pending, { name: 'AbortError' });
     await assert.rejects(f.api.recheckFreeAiVision());
 });
+
+for (const provider of ['byok', 'groq', 'mistral', 'local']) {
+    test(provider + ' batches growing HUD text and always flushes the final snapshot', async t => {
+        const chunks = Array(128).fill('x'.repeat(64));
+        let f;
+        f = geminiFixture({
+            model: 'gemini-3.8-flash', config: { groqModel: 'openai/gpt-oss-20b' },
+            generate: () => ({ chunks: chunks.map((text, i) => ({ text, candidates: [{ ...(i === 127 ? { finishReason: 'STOP' } : {}) }] })) }),
+            fetch: async () => stream(chunks),
+            local: {
+                initializeLocalSession: async () => true,
+                sendLocalText: async () => {
+                    let answer = '';
+                    for (const text of chunks) {
+                        f.api.sendToRenderer(answer ? 'update-response' : 'new-response', answer += text);
+                    }
+                    return { success: true, text: answer };
+                },
+            },
+        });
+        t.after(() => f.close());
+        await f.start(provider, { screenOnly: true });
+        const result = await f.call('send-text-message', 'Summarize');
+        assert.ok(result.success, result.error);
+        const cards = f.events.filter(([name]) => ['new-response', 'update-response'].includes(name));
+        assert.equal(cards[0]?.[1], chunks[0]);
+        assert.equal(cards.at(-1)?.[1].length, 8192);
+        assert.equal(cards.at(-1)?.[1], chunks.join(''));
+        const bytes = cards.reduce((total, [, text]) => total + text.length, 0);
+        assert.ok(bytes < 131072, String(bytes));
+    });
+}
+
+test('overlapping streams flush by owner and cancellation discards the pending snapshot', async t => {
+    const { resetSessionRequests, closeSessionRequests, publishResponse, cancelSessionRequests } = require('../src/utils/sessionRequests');
+    resetSessionRequests();
+    t.after(closeSessionRequests);
+    let now = 5;
+    t.mock.method(performance, 'now', () => now);
+    const sent = [];
+    const ready = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const start = (kind, requestId) => runSessionRequest(kind, async () => {
+        const emit = (name, text) => publishResponse(name, { requestId }, () => sent.push(requestId + text));
+        emit('new-response', '1');
+        emit('update-response', '2');
+        if (kind === 'text') {
+            ready.resolve();
+            await resume.promise;
+        }
+    }, { requestId });
+    const text = start('text', 't');
+    await ready.promise;
+    assert.deepEqual(sent, ['t1']);
+    now += 5;
+    await start('screen', 's');
+    assert.deepEqual(sent, ['t1', 's1', 's2']);
+    cancelSessionRequests('text', 't');
+    resume.resolve();
+    await assert.rejects(text, { name: 'AbortError' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['t1', 's1', 's2']);
+});

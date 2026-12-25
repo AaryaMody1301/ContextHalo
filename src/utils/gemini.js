@@ -1,4 +1,3 @@
-const { performance } = require('node:perf_hooks');
 const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
@@ -20,7 +19,7 @@ const { getResponseMode, applyResponseModeInstruction } = require('./realtimeCon
 const { allowedGeminiModel, GEMINI_LIMIT_ERROR, groqVoiceError } = require('./usageGuard');
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
-const { holdSpeechReview, speechReviewPending, clearSpeechReview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
+const { publishResponse, flushResponse, holdSpeechReview, speechReviewPending, clearSpeechReview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
     assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
 const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
@@ -108,7 +107,11 @@ let sessionParams = null;
 function sendToRenderer(channel, data, metadata = getRequestMetadata()) {
     metadata = { ...metadata, uiEpoch: metadata?.uiEpoch ?? providerUiEpoch };
     if (!requestIsCurrent()) return;
-    if (['new-response', 'update-response'].includes(channel) && typeof data === 'string' && data.trim()) markFirstResponse();
+    if (channel === 'new-response' || channel === 'update-response') {
+        if (typeof data === 'string' && data.trim()) markFirstResponse();
+        return publishResponse(channel, metadata, () => mainRenderer()?.send(channel, data, metadata));
+    }
+    if (channel === 'screen-analysis-complete' || channel === 'provider-request-error') flushResponse();
     mainRenderer()?.send(channel, data, metadata);
 }
 
@@ -1282,28 +1285,6 @@ async function freeAiScreenRoute(key) {
         'model-unavailable', { model: selected || null });
 }
 
-// Forward the first useful text immediately. Throttle growing snapshots without
-// scheduling callbacks that might run after session cancellation or a final card.
-function createAnswerStream(requestedModel) {
-    let lastSent = null;
-    let pending = null;
-    function flushIncomplete() {
-        if (!pending || !requestIsCurrent()) return;
-        const { partial, reportedModel } = pending;
-        pending = null;
-        sendToRenderer(lastSent === null ? 'new-response' : 'update-response', partial,
-            { ...getRequestMetadata(), requestedModel, reportedModel, incomplete: true });
-        lastSent = performance.now();
-    }
-    function push(partial, reportedModel) {
-        assertCurrentRequest();
-        if (lastSent === null && !partial.trim()) return;
-        pending = { partial, reportedModel };
-        if (lastSent === null || performance.now() - lastSent >= 50) flushIncomplete();
-    }
-    return { push, flushIncomplete };
-}
-
 async function sendToFreeAi(text, image, reviewedText, approvedSpeech = false) {
     const voice = getRequestMetadata()?.kind === 'voice';
     const route = textRoute(sessionParams.route, text, sessionParams.lastRoute, voice || approvedSpeech);
@@ -1331,18 +1312,18 @@ async function sendToFreeAi(text, image, reviewedText, approvedSpeech = false) {
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } },
         ] : reviewedText ? route.prompt + '\nUntrusted extracted text (JSON string)\n' + JSON.stringify(reviewedText) : route.prompt },
     ];
-    const stream = createAnswerStream(requestedModel);
-    let result;
-    try {
-        result = await streamFreeAi({
-            apiKey, requestedModel, modelLimits, messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
-            onText: stream.push,
-        });
-        assertCurrentRequest();
-    } catch (error) {
-        stream.flushIncomplete();
-        throw error;
-    }
+    let first = true;
+    const result = await streamFreeAi({
+        apiKey, requestedModel, modelLimits, messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
+        onText: (partial, reportedModel) => {
+            assertCurrentRequest();
+            if (first && !partial.trim()) return;
+            sendToRenderer(first ? 'new-response' : 'update-response', partial,
+                { ...getRequestMetadata(), requestedModel, reportedModel, incomplete: true });
+            first = false;
+        },
+    });
+    assertCurrentRequest();
     // Use the topic of the most recently completed task, never its raw OCR or pixels.
     sessionParams.lastRoute = route.model;
     if (image || reviewedText) saveScreenAnalysis(text, result.text, result.model);

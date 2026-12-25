@@ -15,7 +15,7 @@ This maintenance update keeps your provider, routing and speech choices.
 
 ## Performance and history
 
-- Streaming answers show the first text immediately and batch subsequent updates. Audio and screenshot encoding use the browser's native encoder where available.
+- Gemini, Groq, Mistral, FreeAI and Local AI show the first text immediately and batch subsequent updates for each request. Concurrent screen and text answers stay separate. Audio and screenshot encoding use the browser's native encoder where available.
 - Audio capture reuses the current audio mode between frames and refreshes it when settings or capture change.
 - History saves new turns in small atomic batches between full checkpoints. The app recovers unfinished batches on restart. Keep the entire History folder together when backing up a profile, including any `.pending` files.
 

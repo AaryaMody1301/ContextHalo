@@ -133,6 +133,29 @@ function bindRequestCallback(callback) {
     });
 }
 
+// Keep one growing snapshot per request. Do not share state between an
+// overlapping screen and text request, or schedule timers beyond the owner.
+function publishResponse(channel, metadata, send) {
+    const request = context.getStore();
+    if (!request || request.requestId !== metadata?.requestId) return send();
+    const now = performance.now();
+    if (channel === 'update-response' && metadata.incomplete !== false && now - request.lastPublished < 50) {
+        request.pendingResponse = send;
+        return;
+    }
+    request.pendingResponse = null;
+    request.lastPublished = now;
+    send();
+}
+
+function flushResponse() {
+    const request = context.getStore();
+    const pending = request?.pendingResponse;
+    if (!pending) return;
+    request.pendingResponse = null;
+    if (requestIsCurrent()) pending();
+}
+
 function markFirstResponse() {
     const request = context.getStore();
     if (request && request.firstResponseAt === undefined) request.firstResponseAt = performance.now();
@@ -190,9 +213,13 @@ function runSessionRequest(kind, work, options = {}) {
     const workPromise = previous.then(() => context.run(request, async () => {
         assertCurrentRequest();
         if (kind === 'voice' && speechReviewPending()) return;
-        const result = await work();
-        assertCurrentRequest();
-        return result;
+        try {
+            const result = await work();
+            assertCurrentRequest();
+            return result;
+        } finally {
+            flushResponse();
+        }
     }));
     const result = Promise.race([workPromise, interrupted]).finally(() => {
         clearTimeout(timer);
@@ -208,7 +235,7 @@ function runSessionRequest(kind, work, options = {}) {
 
 module.exports = {
     recordKnowledgeSources, setReviewedExcerpt, reviewedScreenInstruction,
-    holdSpeechReview, speechReviewPending, clearSpeechReview,
+    publishResponse, flushResponse, holdSpeechReview, speechReviewPending, clearSpeechReview,
     issueScreenPreview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,
