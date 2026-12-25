@@ -399,6 +399,8 @@ function migratePreferences(rawPreferences = {}) {
 }
 
 function initializeStorage() {
+    lastCheckpoint = null;
+    invalidateAudioMode();
     migratePreContextHaloConfigDir();
     fs.mkdirSync(getConfigDir(), { recursive: true });
     for (const [file, migrate] of [[getConfigPath(), migrateConfig], [getPreferencesPath(), migratePreferences]]) {
@@ -439,9 +441,7 @@ function migrateProviderHistoryFiles(now = Date.now()) {
     for (const file of files) {
         const filePath = path.join(getHistoryDir(), file);
         try {
-            const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            const { session, changed } = sanitizeSessionProviderHistory(data, now);
-            if (changed) writeJsonFile(filePath, session);
+            readSessionFile(filePath, now, true);
         } catch {
             // Preserve unreadable files; History already surfaces them explicitly.
         }
@@ -502,7 +502,19 @@ function setFreeAiApiKey(freeaiApiKey) { return setCredentials({ freeaiApiKey })
 function getMistralApiKey() { return credentialCache.mistralApiKey || ''; }
 function setMistralApiKey(mistralApiKey) { return setCredentials({ mistralApiKey }); }
 function getPreferences(strict = false) { return migratePreferences(readJsonFile(getPreferencesPath(), {}, strict)); }
-function setPreferences(preferences) { return writeJsonFile(getPreferencesPath(), migratePreferences({ ...readJsonFile(getPreferencesPath(), {}, true), ...preferences })); }
+// Only cache the single audio setting used by all three IPC layers. Never
+// retain a preferences snapshot (it may include personal notes) across frames.
+let audioMode;
+function invalidateAudioMode() { audioMode = undefined; }
+function getAudioMode() {
+    try { return audioMode ??= (getPreferences(true).audioMode || 'speaker_only'); }
+    catch { return 'off'; } // Drop this frame on a read failure and try again next frame.
+}
+function setPreferences(preferences) {
+    const saved = writeJsonFile(getPreferencesPath(), migratePreferences({ ...readJsonFile(getPreferencesPath(), {}, true), ...preferences }));
+    if (saved) invalidateAudioMode();
+    return saved;
+}
 function updatePreference(key, value) { return setPreferences({ [key]: value }); }
 function getKeybinds() { return readJsonFile(getKeybindsPath(), DEFAULT_KEYBINDS); }
 function setKeybinds(keybinds) { return writeJsonFile(getKeybindsPath(), keybinds); }
@@ -563,14 +575,88 @@ function mergeWindow(previous, incoming, rolling) {
     return previous.filter(item => item.timestamp < first).concat(incoming);
 }
 
+// A small atomic tail amortizes full history rewrites. Cache only the latest
+// checkpoint's version and counts, never a transcript. The regular JSON file
+// is authoritative once its revision reaches the tail's lastUpdated value.
+let lastCheckpoint = null;
+const TAIL_LIMIT = 16;
+
+function fileVersion(file) {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+}
+
+function writeCheckpoint(file, session) {
+    if (!writeJsonFile(file, session)) return false;
+    lastCheckpoint = null;
+    try {
+        if (fs.existsSync(file + '.pending')) fs.unlinkSync(file + '.pending');
+        lastCheckpoint = { file, version: fileVersion(file), updated: session.lastUpdated,
+            turn: session.conversationHistory.length, screen: session.screenAnalysisHistory.length };
+    } catch {
+        // The rename committed. A leftover tail is recognized on the next read.
+    }
+    return true;
+}
+
+function cleanEntry(entry) {
+    if (!['turn', 'screen'].includes(entry?.kind) || !Number.isSafeInteger(entry.index) || entry.index < 0) throw historyReadError('SESSION_UNREADABLE');
+    const clean = entry.kind === 'turn' ? sanitizeConversationHistory : sanitizeScreenAnalysisHistory;
+    const [value] = clean([entry.value]);
+    if (!value) throw historyReadError('SESSION_UNREADABLE');
+    return { kind: entry.kind, index: entry.index, value };
+}
+
+function applyEntries(session, entries, retry = false) {
+    if (!Array.isArray(entries)) throw historyReadError('SESSION_UNREADABLE');
+    for (const entry of entries) {
+        const { kind, index, value } = cleanEntry(entry);
+        const list = kind === 'turn' ? session.conversationHistory : session.screenAnalysisHistory;
+        if (retry && index < list.length && JSON.stringify(list[index]) === JSON.stringify(value)) continue;
+        if (index !== list.length) throw historyReadError('SESSION_UNREADABLE');
+        list.push(value);
+    }
+}
+
+function readTail(file, updated) {
+    const pending = readJsonFile(file + '.pending', undefined, true);
+    if (pending === undefined) return null;
+    if (pending?.session !== path.basename(file)) throw historyReadError('SESSION_UNREADABLE');
+    if (!Number.isSafeInteger(pending.lastUpdated) || !Array.isArray(pending.entries)
+        || !pending.entries.length || pending.entries.length >= TAIL_LIMIT) throw historyReadError('SESSION_UNREADABLE');
+    if (pending.lastUpdated <= updated) return null;
+    if (pending.base !== updated) throw historyReadError('SESSION_UNREADABLE');
+    return pending;
+}
+
+function appendToCheckpoint(file, entry) {
+    const base = lastCheckpoint;
+    if (base?.file !== file || !fs.existsSync(file) || fileVersion(file) !== base.version) return;
+    const tail = readTail(file, base.updated);
+    const entries = tail?.entries || [];
+    if (entries.length + 1 >= TAIL_LIMIT) return;
+    const next = cleanEntry(entry);
+    const expected = base[next.kind] + entries.filter(item => item.kind === next.kind).length;
+    if (next.index !== expected) return; // Recheck retries against the complete history.
+    const lastUpdated = Math.max(Date.now(), (tail?.lastUpdated ?? base.updated) + 1);
+    const pending = { session: path.basename(file), base: base.updated, lastUpdated, entries: [...entries, next] };
+    if (Buffer.byteLength(JSON.stringify(pending)) > 512 * 1024) return;
+    return writeJsonFile(file + '.pending', pending);
+}
+
 function saveSession(sessionId, data) {
-    const existing = getSession(sessionId);
+    const file = getSessionPath(sessionId);
     sessionMetadata.delete(`${sessionId}.json`);
-    return writeJsonFile(getSessionPath(sessionId), {
+    if (Array.isArray(data.historyEntries) && data.historyEntries.length === 1 && Object.keys(data).length === 1) {
+        const saved = appendToCheckpoint(file, data.historyEntries[0]);
+        if (saved !== undefined) return saved;
+    }
+    const existing = getSession(sessionId);
+    const session = {
         ...(existing || {}),
         sessionId,
         createdAt: existing?.createdAt || Number(sessionId) || Date.now(),
-        lastUpdated: Date.now(),
+        lastUpdated: Math.max(Date.now(), (Number(existing?.lastUpdated) || 0) + 1),
         profile: data.profile ?? existing?.profile ?? null,
         customPrompt: data.customPrompt ?? existing?.customPrompt ?? null,
         ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: mergeWindow(existing?.liveTranscript, require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript), data.rollingContext === true) } : {}),
@@ -578,7 +664,29 @@ function saveSession(sessionId, data) {
         ...(Object.hasOwn(data, 'sessionPack') ? { sessionPack: require('./utils/sessionData').sanitizeSessionPack(data.sessionPack) } : {}),
         conversationHistory: sanitizeConversationHistory(data.conversationHistory || existing?.conversationHistory || []),
         screenAnalysisHistory: sanitizeScreenAnalysisHistory(data.screenAnalysisHistory || existing?.screenAnalysisHistory || []),
-    });
+    };
+    if (data.historyEntries !== undefined) applyEntries(session, data.historyEntries, true);
+    return writeCheckpoint(file, session);
+}
+
+function readSessionFile(file, now, compact = false) {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw historyReadError('SESSION_UNREADABLE');
+    const tail = readTail(file, data.lastUpdated);
+    if (tail) {
+        applyEntries(data, tail.entries);
+        data.lastUpdated = tail.lastUpdated;
+    }
+    const { session, changed } = sanitizeSessionProviderHistory(data, now);
+    if (changed || (compact && fs.existsSync(file + '.pending'))) writeCheckpoint(file, session);
+    return session;
+}
+
+function flushSessionHistory(sessionId) {
+    const file = getSessionPath(sessionId);
+    if (!fs.existsSync(file + '.pending')) return;
+    try { readSessionFile(file, Date.now(), true); }
+    catch { console.warn('History checkpoint deferred until restart.'); }
 }
 // History reads must distinguish missing data from denied or corrupt data. Never
 // send filesystem paths or transcript contents to the renderer in an error.
@@ -591,11 +699,7 @@ function historyReadError(code = 'HISTORY_UNAVAILABLE') {
 function getSession(sessionId) {
     const file = getSessionPath(sessionId);
     try {
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid session');
-        const { session, changed } = sanitizeSessionProviderHistory(data);
-        if (changed) writeJsonFile(file, session);
-        return session;
+        return readSessionFile(file, Date.now());
     } catch (error) {
         if (error.code === 'ENOENT') return null;
         throw historyReadError('SESSION_UNREADABLE');
@@ -613,8 +717,8 @@ function getAllSessions() {
     return files.sort((a, b) => Number(b.slice(0, -5)) - Number(a.slice(0, -5))).map(file => {
         const sessionId = file.slice(0, -5);
         try {
-            const stat = fs.statSync(path.join(getHistoryDir(), file));
-            const version = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+            const base = path.join(getHistoryDir(), file);
+            const version = fileVersion(base) + (fs.existsSync(base + '.pending') ? '/' + fileVersion(base + '.pending') : '');
             const cached = sessionMetadata.get(file);
             if (cached?.version === version) return { ...cached.summary };
             const data = getSession(sessionId);
@@ -642,6 +746,9 @@ function getAllSessions() {
 function deleteSession(sessionId) {
     try {
         const sessionPath = getSessionPath(sessionId);
+        if (lastCheckpoint?.file === sessionPath) lastCheckpoint = null;
+        sessionMetadata.delete(`${sessionId}.json`);
+        if (fs.existsSync(sessionPath + '.pending')) fs.unlinkSync(sessionPath + '.pending');
         if (fs.existsSync(sessionPath)) fs.unlinkSync(sessionPath);
         return true;
     } catch (error) {
@@ -650,9 +757,11 @@ function deleteSession(sessionId) {
     }
 }
 function deleteAllSessions() {
+    lastCheckpoint = null;
+    sessionMetadata.clear();
     try {
         if (fs.existsSync(getHistoryDir())) {
-            for (const file of fs.readdirSync(getHistoryDir()).filter(name => name.endsWith('.json'))) {
+            for (const file of fs.readdirSync(getHistoryDir()).filter(name => name.endsWith('.json') || name.endsWith('.json.pending'))) {
                 fs.unlinkSync(path.join(getHistoryDir(), file));
             }
         }
@@ -701,6 +810,7 @@ async function getDownloadBytes() {
 }
 
 function setDataEraseInProgress(value) {
+    invalidateAudioMode();
     dataEraseInProgress = value;
 }
 
@@ -723,6 +833,7 @@ function clearLocalData(scope) {
             }
         }
         if (scope !== 'downloads') {
+            lastCheckpoint = null;
             sessionMetadata.clear();
             if (!fs.existsSync(getCredentialsPath())) {
                 credentialCache = { ...DEFAULT_CREDENTIALS };
@@ -766,6 +877,8 @@ module.exports = {
     getMistralApiKey,
     setMistralApiKey,
     getPreferences,
+    getAudioMode,
+    invalidateAudioMode,
     updatePreference,
     getKeybinds,
     setKeybinds,
@@ -773,6 +886,7 @@ module.exports = {
     incrementCharUsage,
     getAvailableModel,
     saveSession,
+    flushSessionHistory,
     getSession,
     getAllSessions,
     deleteSession,

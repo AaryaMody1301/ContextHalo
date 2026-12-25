@@ -321,11 +321,11 @@ function convertFloat32ToInt16(float32Array) {
 }
 
 function arrayBufferToBase64(buffer) {
-    let binary = '';
     const bytes = new Uint8Array(buffer);
-    const len = bytes.byteLength;
-    for (let i = 0; i < len; i++) {
-        binary += String.fromCharCode(bytes[i]);
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
     }
     return btoa(binary);
 }
@@ -857,7 +857,7 @@ async function sendTextMessage(text, request) {
 // Listen for conversation data from main process and save to storage
 ipcRenderer.on('save-conversation-turn', async (event, data) => {
     try {
-        await storage.saveSession(data.sessionId, { conversationHistory: data.fullHistory });
+        await storage.saveSession(data.sessionId, { historyEntries: [{ kind: 'turn', index: data.index, value: data.turn }] });
         console.log('Conversation session saved:', data.sessionId);
     } catch (error) {
         console.error('Error saving conversation session:', error);
@@ -881,9 +881,7 @@ ipcRenderer.on('save-session-context', async (event, data) => {
 ipcRenderer.on('save-screen-analysis', async (event, data) => {
     try {
         await storage.saveSession(data.sessionId, {
-            screenAnalysisHistory: data.fullHistory,
-            profile: data.profile,
-            customPrompt: data.customPrompt,
+            historyEntries: [{ kind: 'screen', index: data.index, value: data.analysis }],
         });
         console.log('Screen analysis saved:', data.sessionId);
     } catch (error) {

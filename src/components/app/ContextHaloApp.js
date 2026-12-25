@@ -437,6 +437,10 @@ export class ContextHaloApp extends LitElement {
         await this.updateComplete;
         if (!this._requestIsCurrent(owner)) return;
         const view = this.shadowRoot.querySelector('assistant-view');
+        if (owner.retry?.speech) {
+            if (this.pendingSpeech?.requestId === owner.retry.speech) view?.shadowRoot?.querySelector('#held-speech')?.focus();
+            return;
+        }
         if (owner.operation === 'screen' && owner.retry?.reviewed) return view?.attachArea();
         if (owner.operation === 'screen') return view?.handleScreenAnswer(owner.retry);
         return view?.handleSendText({ retryText: owner.retry.text });
@@ -468,16 +472,30 @@ export class ContextHaloApp extends LitElement {
     }
 
     holdSpeech(data, metadata) {
-        if (!this.sessionActive || this.providerMode !== 'freeai' || !this._freeaiReviewSpeech
+        if ((!this.sessionActive && this.lifecycleState !== 'preparing-capture') || this.providerMode !== 'freeai' || !this._freeaiReviewSpeech
             || metadata?.uiEpoch !== this._uiSessionEpoch || typeof data?.text !== 'string' || !data.text.trim()) return;
         // Hold one editable utterance without replacing an edit or queuing private speech.
-        if (this.pendingSpeech) {
-            this.pendingSpeech.skipped++;
-            this.requestUpdate();
-            this.shadowRoot?.querySelector('assistant-view')?.requestUpdate();
-            return;
+        if (this.pendingSpeech || !metadata.requestId) return;
+        this.pendingSpeech = { text: data.text.slice(0, 32000), requestId: metadata.requestId, uiEpoch: metadata.uiEpoch };
+    }
+
+    async dismissSpeech(held) {
+        if (!held || this.pendingSpeech !== held) return;
+        this.pendingSpeech = null;
+        const owner = this._requestOwners.text;
+        if (held.requestId && owner?.retry?.speech === held.requestId) {
+            delete this._requestOwners.text;
+            delete this._requestErrors.text;
+            if (this._detailMessage?.operation === 'text') this._detailMessage = null;
+            this._refreshRequestError();
         }
-        this.pendingSpeech = { text: data.text.slice(0, 32000), skipped: 0 };
+        const { requestId, uiEpoch } = held;
+        try {
+            const result = await window.electronAPI.invoke('clear-speech-review', { requestId, uiEpoch });
+            if (!result?.success) throw new Error();
+        } catch {
+            if (uiEpoch === this._uiSessionEpoch && this.sessionActive) this.setStatus('Speech review could not resume. Restart the session.');
+        }
     }
 
     addNewResponse(response, metadata) {
@@ -801,14 +819,20 @@ export class ContextHaloApp extends LitElement {
         await window.electronAPI.invoke('open-external', url);
     }
 
-    async handleSendText(message) {
-        const owner = this._beginRequest('text', { text: message });
+    async handleSendText(message, review) {
+        if (review && (review !== this.pendingSpeech || !review.requestId || review.uiEpoch !== this._uiSessionEpoch)) {
+            return { success: false, cancelled: true, error: 'Speech review expired.' };
+        }
+        // A failed speech submission must return to the current review. Never retain a replayable text snapshot.
+        const owner = this._beginRequest('text', review ? { speech: review.requestId } : { text: message });
         // A deliberate new question returns to latest; background updates do not.
         this.currentResponseIndex = this.responses.length - 1;
         this.requestUpdate();
         let result;
         try {
-            result = await window.contextHalo.sendTextMessage(message, { requestId: owner.requestId, uiEpoch: owner.uiEpoch });
+            result = await window.contextHalo.sendTextMessage(message, {
+                requestId: owner.requestId, uiEpoch: owner.uiEpoch, ...(review ? { speechReviewId: review.requestId } : {}),
+            });
         } catch { result = { success: false, error: 'The request could not be completed. Your draft is retained; retry.' }; }
         if (owner.uiEpoch !== (this._uiSessionEpoch || 0)) return { success: false, cancelled: true, error: 'Session ended' };
         this._finishRequest(owner, result);
@@ -961,14 +985,14 @@ export class ContextHaloApp extends LitElement {
                         .responses=${this.responses}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this._screenOnly ? 'assistant' : this.selectedProfile}
-                        .onSendText=${msg => this.handleSendText(msg)}
+                        .onSendText=${(msg, review) => this.handleSendText(msg, review)}
                         .onCancelText=${() => this.handleCancelText()}
                         .providerMode=${this.providerMode}
                         .answerRoute=${this._responseRoutes?.[this.currentResponseIndex]}
                         .freeaiRoute=${this._freeaiRoute}
                         .freeaiVision=${this._freeaiVision}
                         .pendingSpeech=${this.pendingSpeech}
-                        .onDismissSpeech=${held => { if (held === this.pendingSpeech) this.pendingSpeech = null; }}
+                        .onDismissSpeech=${held => this.dismissSpeech(held)}
                         .freeaiShareContext=${this._freeaiShareContext}
                         .onAnalyzeScreen=${options => this.handleAnalyzeScreen(options)}
                         .onEndSession=${() => this.confirmEndSession()}
@@ -1241,7 +1265,8 @@ export class ContextHaloApp extends LitElement {
                 </div>` : ''}
                 ${this.requestError ? html`<h3>${this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
                     <div class="session-actions" role="group" aria-label="Request recovery">
-                        <button @click=${() => { this.closeSessionDetails(); this.retryRequest(); }} ?disabled=${this.requestRetryAt > Date.now()}>Retry ${this.requestError.operation === 'screen' ? 'analysis' : 'message'}</button>
+                        <button @click=${() => { this.closeSessionDetails(); this.retryRequest(); }} ?disabled=${this.requestRetryAt > Date.now()}>${this.requestError.operation === 'screen'
+                            ? 'Retry analysis' : this._requestOwners.text?.retry?.speech ? 'Review speech' : 'Retry message'}</button>
                         ${this.requestError.canDisableSearch && this.searchState.httpEffective ? html`<button @click=${() => { this.closeSessionDetails(); this.retryRequest(true); }} ?disabled=${this.requestRetryAt > Date.now()}>Retry request without Search</button>` : ''}
                         <button @click=${() => this.openSessionSetting('provider')}>View provider settings</button>
                         ${this.providerMode === 'mistral' ? html`<button @click=${() => this.handleExternalLinkClick('https://admin.mistral.ai/plateforme/limits')}>Open Mistral limits</button>` : ''}

@@ -26,6 +26,7 @@ test('Smart selects locally, carries coding follow-ups, and only reasons on requ
         assert.equal(result.requestedModel, calls.at(-1).model);
         assert.equal(result.model, 'actual/model');
         assert.equal(calls.at(-1).max_tokens, 1024);
+        assert.equal(calls.at(-1).reasoning_effort, route === 'reasoning' ? 'low' : undefined);
     }
     assert.equal(calls.length, 8);
     assert.equal(calls[4].messages.at(-1).content, 'Compare the three constraints');
@@ -119,7 +120,9 @@ test('FreeAI catalog requires an explicit refresh, filters unsafe or ambiguous e
         assert.equal(String(url), 'https://www.freeai.com/api/v1/models');
         assert.equal(init.headers.Authorization, 'Bearer fixture');
         assert.equal(init.redirect, 'error');
-        return Response.json({ data: [model('vendor/ok'), model('bad name'), model('vendor/paid', true, false),
+        return Response.json({ data: [{ ...model('vendor/ok'), context_length: 8192, max_output_tokens: 512 },
+            { ...model('vendor/tool'), capabilities: { vision: true, tool_selection_only: true } },
+            model('vendor/repeated'), model('vendor/repeated'), model('bad name'), model('vendor/paid', true, false),
             model('vendor/vision', false), model('vendor/nonstream', true, true, false), model('vendor/duplicate'),
             model('vendor/duplicate', false), { id: 'vendor/vision-name-only', free: true }] });
     });
@@ -129,6 +132,8 @@ test('FreeAI catalog requires an explicit refresh, filters unsafe or ambiguous e
     const [a, b] = await Promise.all([list('fixture', { forceRefresh: true }), list('fixture', { forceRefresh: true })]);
     assert.deepEqual(a.vision.map(m => m.id), ['vendor/ok']);
     assert.deepEqual(a.vision, b.vision);
+    assert.equal(a.expiresAt - a.fetchedAt, 6 * 60 * 60 * 1000);
+    assert.deepEqual(a.vision[0], { id: 'vendor/ok', contextLength: 8192, maxOutputTokens: 512 });
     assert.doesNotMatch(JSON.stringify(a), /untrusted|fixture/);
     assert.equal((await list('fixture', { cacheOnly: true })).vision.length, 1);
     assert.equal((await list('new-key', { cacheOnly: true })).vision.length, 0);
@@ -147,10 +152,10 @@ const { componentClass, appFixture } = require('./helpers/component-fixture');
 test('held speech only accepts the live session, survives a second utterance and cannot trigger shortcuts', async () => {
     const { app } = appFixture({ mode: 'freeai' });
     Object.assign(app, { providerMode: 'freeai', sessionActive: true, _freeaiReviewSpeech: true, _uiSessionEpoch: 5 });
-    app.holdSpeech({ text: 'stale' }, { uiEpoch: 4 });
+    app.holdSpeech({ text: 'stale' }, { uiEpoch: 4, requestId: 'late' });
     assert.ok(!app.pendingSpeech);
-    app.holdSpeech({ text: 'first' }, { uiEpoch: 5 });
-    app.holdSpeech({ text: 'second' }, { uiEpoch: 5 });
+    app.holdSpeech({ text: 'first' }, { uiEpoch: 5, requestId: 'one' });
+    app.holdSpeech({ text: 'second' }, { uiEpoch: 5, requestId: 'two' });
     assert.equal(app.pendingSpeech.text, 'first');
     const { Target } = componentClass('src/components/views/AssistantView.js', 'AssistantView');
     let sent;
@@ -183,7 +188,8 @@ test('local preview OCR uses a fresh ticket, and only the approved text crosses 
         fetch: async (_, init) => { calls.push(JSON.parse(init.body)); return output(); } });
     t.after(() => f.close());
     await f.start('freeai', { screenOnly: true, uiEpoch: 8 });
-    await f.call('send-text-message', 'Old conversation');
+    await f.call('send-text-message', 'Old conversation about Python');
+    assert.equal(calls[0].model, 'auto/coding:free');
     const previewId = issueScreenPreview('freeai').id;
     const read = payload => f.call('read-preview-text', payload);
     assert.equal((await read({ data: jpeg, previewId: 'wrong' })).success, false);
@@ -205,6 +211,7 @@ test('local preview OCR uses a fresh ticket, and only the approved text crosses 
     assert.match(JSON.stringify(calls[1]), /Invoice 42/);
     assert.doesNotMatch(JSON.stringify(calls[1]), /image_url|private|Old conversation/i);
     await f.call('send-text-message', 'Why?');
+    assert.equal(calls[2].model, 'auto/chat:free');
     assert.doesNotMatch(JSON.stringify(calls[2]), /Invoice 42|image_url/);
 });
 

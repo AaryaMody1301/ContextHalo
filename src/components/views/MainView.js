@@ -1401,7 +1401,7 @@ export class MainView extends LitElement {
     }
 
     async _checkFreeAiVision() {
-        if (this._checkingVision || this.isInitializing || this.sessionActive) return;
+        if (this._checkingVision || this.isInitializing || (this.sessionActive && !this._freeaiVisionModel)) return;
         const epoch = ++this._catalogEpochs.freeai;
         this._checkingVision = true;
         this._visionError = '';
@@ -1416,12 +1416,30 @@ export class MainView extends LitElement {
             const result = await window.electronAPI.invoke('provider-models:list', 'freeai', true);
             if (!this.isConnected || epoch !== this._catalogEpochs.freeai) return;
             if (!result?.success || !Array.isArray(result.data?.vision)) throw new Error();
+            this._visionExpiresAt = Number(result.data.expiresAt);
             this._freeaiVision = result.data.vision.map(entry => entry.id);
         } catch {
             if (epoch === this._catalogEpochs.freeai) this._visionError = 'Could not check models. Check the key or try again later.';
         } finally {
             if (epoch === this._catalogEpochs.freeai) this._checkingVision = false;
         }
+    }
+
+    _renderVisionCheck() {
+        const selected = this._freeaiVisionModel;
+        const choices = this._freeaiVision;
+        const until = Number.isFinite(this._visionExpiresAt) ? new Date(this._visionExpiresAt).toLocaleString() : '';
+        let status = 'Checks last up to 6 hours in this app run. Checking sends no screenshot.';
+        if (choices && selected && !choices.includes(selected)) {
+            status = this.sessionActive ? 'Model unavailable. Use local text extraction or end the session to choose another model.'
+                : 'Saved choice unavailable. Choose another model.';
+        } else if (choices) {
+            const result = this.sessionActive ? selected : `${choices.length} free vision models found`;
+            status = until ? `${result} · Check expires ${until}.` : result;
+        }
+        return html`<button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.isInitializing || this._configurationLoading}
+            @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : this.sessionActive ? 'Recheck selected vision model' : 'Check vision models'}</button>
+            <p class="form-hint" role="status">${this._visionError || status}</p>`;
     }
 
     _renderFreeAiSettings() {
@@ -1450,11 +1468,7 @@ export class MainView extends LitElement {
                 ${vision && !choices.includes(vision) ? html`<option .value=${vision} selected disabled>${vision} · unverified</option>` : ''}
                 ${choices.map(id => html`<option .value=${id} ?selected=${vision === id}>${id}</option>`)}
             </select>
-            <button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.sessionActive || this.isInitializing}
-                @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : 'Check vision models'}</button>
-            <p class="form-hint" role="status">${this._visionError || (this._freeaiVision
-                ? `${choices.length} free vision models found. ${vision && !choices.includes(vision) ? 'Saved choice unavailable. Choose another model.' : ''}`
-                : 'Check before using a selected model. Results last up to 6 hours in this app run. No screenshot is sent by this check.')}</p>
+            ${this.sessionActive ? '' : this._renderVisionCheck()}
             <label class="form-label" for="freeai-speech">Transcribe audio with</label>
             <select id="freeai-speech" .value=${this._freeaiSpeech} @change=${event => {
                 this._freeaiSpeech = event.target.value;
@@ -1650,6 +1664,7 @@ export class MainView extends LitElement {
                     <button type="button" class="mode-link" @click=${this._openLocalHelp}>Local AI setup help</button>${this._renderLocalMode()}</div></details>`
                     : this._renderHostedProvider(this._mode === 'byok' ? 'gemini' : this._mode)}
             </fieldset>
+            ${this.sessionActive && this._mode === 'freeai' && this._freeaiVisionModel ? this._renderVisionCheck() : ''}
             ${this._mode !== 'local' ? html`<fieldset class="usage-guard" ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading}>
                 <legend>API usage</legend>
                 <label><input type="checkbox" .checked=${this._usageGuard === true} @change=${event => {

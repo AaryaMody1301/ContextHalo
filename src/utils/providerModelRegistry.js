@@ -252,7 +252,7 @@ function startRefresh(entry, provider, apiKey) {
         entry.expiration = setTimeout(() => discardCatalog(entry), STALE_TTL_MS);
         entry.expiration.unref();
         entry.fetchedAt = Date.now();
-        return { ...catalog, fetchedAt: entry.fetchedAt, source: 'api', stale: false };
+        return { ...catalog, fetchedAt: entry.fetchedAt, expiresAt: entry.fetchedAt + CACHE_TTL_MS, source: 'api', stale: false };
     }).catch(error => {
         signal.throwIfAborted();
         if (provider === 'freeai' || [401, 403].includes(error.status) || !entry.catalog || Date.now() - entry.fetchedAt >= STALE_TTL_MS) {
@@ -294,7 +294,7 @@ async function listProviderModels(provider, apiKey, options = {}) {
     const age = Date.now() - entry.fetchedAt;
     if (entry.catalog && age >= STALE_TTL_MS) discardCatalog(entry);
     if (!options.forceRefresh && entry.catalog && age < CACHE_TTL_MS) {
-        return { ...entry.catalog, fetchedAt: entry.fetchedAt, source: 'cache', stale: false };
+        return { ...entry.catalog, fetchedAt: entry.fetchedAt, expiresAt: entry.fetchedAt + CACHE_TTL_MS, source: 'cache', stale: false };
     }
 
     // FreeAI never discovers models on launch, session start or screenshot.

@@ -62,7 +62,13 @@
                 return result.data;
             },
             async saveSession(sessionId, data) {
-                const snapshot = { ...pendingSessions.get(sessionId), ...structuredClone(data) };
+                const previous = pendingSessions.get(sessionId);
+                const snapshot = { ...previous, ...structuredClone(data) };
+                // Earlier writes can still fail while this snapshot is queued.
+                // The main process accepts overlapping indexes exactly once.
+                if (data !== previous && previous?.historyEntries && data.historyEntries) {
+                    snapshot.historyEntries = previous.historyEntries.concat(snapshot.historyEntries);
+                }
                 pendingSessions.set(sessionId, snapshot);
                 const result = await persistStorage('storage:save-session', sessionId, snapshot);
                 if (pendingSessions.get(sessionId) === snapshot) pendingSessions.delete(sessionId);

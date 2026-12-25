@@ -3,7 +3,7 @@ const { ipcMain } = require('electron');
 const storage = require('../storage');
 const { groqVoiceError } = require('./usageGuard');
 const { createHash, randomUUID } = require('node:crypto');
-const { runSessionRequest, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
+const { runSessionRequest, speechReviewPending, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
 const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
 let runtimeProviderMode = 'byok';
@@ -254,6 +254,7 @@ function processGroqVadFrame(event, pcm, sampleRate) {
 }
 
 function processGroqVadChunk(event, data, mimeType) {
+    if (groqTranscriptionOnly && speechReviewPending()) return { success: true, ignored: true };
     const retryAt = groqTranscriptionOnly && require('./freeai').freeAiRetryAt();
     if (retryAt) {
         // Discard pre-roll too. Silence after the cooldown must not upload it.
@@ -284,7 +285,7 @@ function processGroqVadChunk(event, data, mimeType) {
 
 function shouldForwardAudioChannel(channel) {
     if (screenOnlySession) return false;
-    const mode = storage.getPreferences().audioMode || 'speaker_only';
+    const mode = storage.getAudioMode?.() || storage.getPreferences().audioMode || 'speaker_only';
     if (mode === 'off') return false;
 
     if (runtimeProviderMode === 'groq' || groqTranscriptionOnly) {

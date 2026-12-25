@@ -5,6 +5,25 @@ const context = new AsyncLocalStorage();
 let epoch = 0;
 let active = false;
 let pendingPreview = null;
+let speechReviewId = null;
+
+// Keep only the identifier in main. Pending speech is editable in the HUD.
+function holdSpeechReview() {
+    const owner = context.getStore();
+    if (!active || speechReviewId || owner?.kind !== 'voice' || !requestIsCurrent()) return false;
+    speechReviewId = owner.requestId;
+    return true;
+}
+
+function speechReviewPending(id = speechReviewId) {
+    return speechReviewId !== null && id === speechReviewId;
+}
+
+function clearSpeechReview(id) {
+    if (!active || !id || speechReviewId !== id) return false;
+    speechReviewId = null;
+    return true;
+}
 
 // The trusted selector issues at most one ticket for the current session.
 // Neither the pixels nor the question are needed to authorize a preview.
@@ -51,6 +70,7 @@ function resetQueues() {
 
 function closeSessionRequests() {
     active = false;
+    speechReviewId = null;
     pendingPreview = null;
     epoch += 1;
     for (const controller of controllers.keys()) controller.abort(abortError('Session ended'));
@@ -169,6 +189,7 @@ function runSessionRequest(kind, work, options = {}) {
     const previous = queues.get(lane) || Promise.resolve();
     const workPromise = previous.then(() => context.run(request, async () => {
         assertCurrentRequest();
+        if (kind === 'voice' && speechReviewPending()) return;
         const result = await work();
         assertCurrentRequest();
         return result;
@@ -187,6 +208,7 @@ function runSessionRequest(kind, work, options = {}) {
 
 module.exports = {
     recordKnowledgeSources, setReviewedExcerpt, reviewedScreenInstruction,
+    holdSpeechReview, speechReviewPending, clearSpeechReview,
     issueScreenPreview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,

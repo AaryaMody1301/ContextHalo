@@ -27,6 +27,7 @@ const MAX_MIXED_DISPATCH_CHUNKS = 6;
 const MAX_MIXED_DISPATCH_AGE_MS = 900;
 
 function resetAudioMixer() {
+    storage.invalidateAudioMode?.();
     mixerGeneration += 1;
     systemAudioQueue = [];
     microphoneAudioQueue = [];
@@ -212,7 +213,7 @@ function wrapWindowsIpcHandler(channel, handler) {
             if (providerMode === 'mistral') return { success: false, error: 'Mistral supports text and screenshots only.' };
             if (!acceptingAudio || (sessionEpoch !== undefined && payload?.uiEpoch !== sessionEpoch)) return { success: true, ignored: true };
             if (!validAudioFrame(payload)) return { success: false, error: 'Invalid audio payload' };
-            const mode = storage.getPreferences().audioMode || 'speaker_only';
+            const mode = storage.getAudioMode?.() || storage.getPreferences().audioMode || 'speaker_only';
             if (mode === 'off') return { success: true, ignored: true };
             if (process.platform === 'win32' && mode === 'both') {
                 return enqueueMixedWindowsAudio(channel, event, payload);

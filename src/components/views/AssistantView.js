@@ -629,8 +629,8 @@ export class AssistantView extends LitElement {
         this.sendError = '';
         try {
             // Speech is plain text. Never execute a transcribed UI command.
-            const result = await this.onSendText(held.text.trim());
-            if (result?.success) this.onDismissSpeech(held);
+            const result = await this.onSendText(held.text.trim(), held);
+            if (result?.success) await this.onDismissSpeech(held);
             else this.sendError = result?.error || 'Speech could not be sent.';
         } catch {
             this.sendError = 'Speech could not be sent.';
@@ -645,7 +645,7 @@ export class AssistantView extends LitElement {
             <textarea id="held-speech" rows="2" maxlength="32000" .value=${held.text} ?disabled=${this.sending}
                 @input=${event => { held.text = event.target.value; this.requestUpdate(); }}></textarea>
             <div class="preview-actions">
-                <span class="route-note">Later speech is skipped until cleared${held.skipped ? ` (${held.skipped} skipped)` : ''}.</span>
+                <span class="route-note">Transcription pauses during review.</span>
                 <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.onDismissSpeech(held)}>Discard</button>
                 <button class="preview-submit" ?disabled=${this.sending || this.retryBlocked || !held.text.trim()}
                     @click=${this.sendReviewedSpeech}>Send to FreeAI</button>
@@ -660,10 +660,12 @@ export class AssistantView extends LitElement {
         if (!message) return { success: false, error: 'Enter a message' };
         this.draft = input.value;
         this.sending = true;
-        this._sendingScreen = message === '/screen' || message === '/region';
+        const retry = typeof options.retryText === 'string';
+        this._sendingScreen = !retry && (message === '/screen' || message === '/region');
         this.sendError = '';
         try {
-            const result = message === '/screen' ? await this.handleScreenAnswer()
+            const result = retry ? await this.onSendText(message)
+                : message === '/screen' ? await this.handleScreenAnswer()
                 : message === '/region' ? await selectAndAnalyzeRegion(this)
                     : await this.onSendText(expandQuickCommand(message) || message);
             if (result?.cancelled) { this.sendError = result.error || 'Message cancelled. Your draft is kept.'; return result; }

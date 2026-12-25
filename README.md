@@ -148,19 +148,21 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
+[1.1.1 maintenance notes](docs/RELEASE_1_1_1.md)
+
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
 - **Local Whisper** is the default. Audio stays on this PC. First use can download the verified Whisper runner and selected English model. This mode skips the local language model and vision projector. FreeAI receives transcripts for answers unless you hold them for review.
 - **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
 - **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
 
-**Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local English programming cues and short follow-ups to choose Coding or Chat. Type `/reason` followed by a question for Reasoning. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
+**Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local programming cues and the latest successful topic for short follow-ups to choose Coding or Chat. Type `/reason` followed by a question for Reasoning. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
 
-**Check vision models** explicitly requests the authenticated [catalog](https://www.freeai.com/openapi.json). Select a free model with advertised vision support before using screenshots in Smart, Chat or Reasoning. Coding retains its original screen route when no model is selected. Recheck selected models after restarting the app, changing keys or six hours. A failed request never silently changes provider or resends the image.
+**Check vision models** explicitly requests the authenticated [catalog](https://www.freeai.com/openapi.json). Select a free model with advertised vision support before using screenshots in Smart, Chat or Reasoning. Coding retains its original screen route when no model is selected. Recheck selected models after restarting the app, changing keys or six hours. During a session, use **Recheck selected vision model** on Home. This checks availability without sending an image. FreeAI responses respect smaller advertised output limits. A failed request never silently changes provider or resends the image.
 
 **Preview area → Read text on this PC** runs Windows OCR on the masked crop. Review and edit the text, then send only the text and question to FreeAI. No image, source attachment, previous turns or session notes accompany that request. Requires Windows PowerShell and an installed Windows OCR language. Extraction errors keep the image local.
 
-Enable **Review speech** to edit or discard each transcript before sending. The first pending phrase stays in the HUD and later phrases are skipped until you clear it. Groq still receives audio first if selected. Submitted speech follows the text routing and context settings.
+Enable **Review speech** to edit or discard each transcript before sending. The first pending phrase stays in the HUD. New transcription submissions pause until you send or discard it. If sending fails, **Review speech** brings you back to the editable text. Only **Send to FreeAI** submits it again. Groq still receives audio first if selected. Submitted speech follows the text routing and context settings.
 
 For a separate opt-in compatibility check, launch the EXE with `--provider-benchmark --freeai-only`. This uses the saved FreeAI key and up to four synthetic inferences, one each for Chat, Coding, Reasoning and a selected vision model. The image case makes one additional catalog lookup if configured. Access or quota failures stop the run. Reports in the app’s benchmarks directory include timing, fixture correctness, available token counts and model IDs. They omit FreeAI answer bodies. Never run a live benchmark without account approval.
 
