@@ -230,3 +230,13 @@ test('reviewed area acceptance independently rejects missed drags, overmasking a
         assert.throws(() => check({ button: { ...good.button, ...change } }), /Send remains visible/);
     }
 });
+
+test('native pointer movement holds the left button until the mask is committed', async () => {
+    const { dragMask } = require('../scripts/windows-acceptance');
+    const inputs = [];
+    await dragMask({ sendInputEvent: event => inputs.push(event) }, { left: 10, top: 20, width: 100, height: 100 }, async () => {});
+    assert.deepEqual(inputs.map(({ type, x, y, modifiers }) => [type, x, y, modifiers]), [
+        ['mouseMove', 39, 50, []], ['mouseDown', 39, 50, ['leftbuttondown']],
+        ['mouseMove', 74, 105, ['leftbuttondown']], ['mouseUp', 74, 105, []],
+    ]);
+});

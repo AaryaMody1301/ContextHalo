@@ -1,5 +1,22 @@
 // Native keyboard input and Chromium accessibility trees, not synthetic click-only
 // acceptance. This runs against both the source app and the exact packaged EXE.
+// Electron treats a move with no buttons as a release of pointer capture.
+// Keep the left button held throughout the native drag, just as a mouse does.
+async function dragMask(contents, area, delay) {
+    const point = (type, x, y, held) => contents.sendInputEvent({
+        type, button: 'left', clickCount: 1, modifiers: held ? ['leftbuttondown'] : [],
+        x: Math.round(area.left + area.width * x), y: Math.round(area.top + area.height * y),
+    });
+    point('mouseMove', .29, .3, false);
+    await delay(60);
+    point('mouseDown', .29, .3, true);
+    await delay(60);
+    point('mouseMove', .64, .85, true);
+    await delay(60);
+    point('mouseUp', .64, .85, false);
+    await delay(100);
+}
+
 function verifyReviewedArea(sample, verify) {
     verify(sample.inside === 0, 'Pointer drag masks the selected pixels in the outgoing crop');
     verify(sample.outside === 247, 'Pointer mask preserves the unselected background');
@@ -153,17 +170,8 @@ async function extendedWindowsAcceptance(window, directory) {
             return { left:rect.left, top:rect.top, width:rect.width, height:rect.height, ready:target === canvas };
         } finally { contextHalo.previewRegion = original; }
     })()`);
-    const point = (type, x, y) => window.webContents.sendInputEvent({ type, button:'left', clickCount:1,
-        x:Math.round(area.left + area.width*x), y:Math.round(area.top + area.height*y) });
     verify(area.ready, 'The mask canvas receives pointer input at the drag origin');
-    point('mouseMove', .29, .3);
-    await delay(60);
-    point('mouseDown', .29, .3);
-    await delay(60);
-    point('mouseMove', .64, .85);
-    await delay(60);
-    point('mouseUp', .64, .85);
-    await delay(100);
+    await dragMask(window.webContents, area, delay);
     const sample = await evaluate(`(()=>{
         const view = document.querySelector('context-halo-app').shadowRoot.querySelector('assistant-view');
         const ctx = view.preview.canvas.getContext('2d');
@@ -272,4 +280,4 @@ async function extendedWindowsAcceptance(window, directory) {
     return { minimum, keyboard, accessibility, compositor };
 }
 
-module.exports = { extendedWindowsAcceptance, verifyReviewedArea };
+module.exports = { extendedWindowsAcceptance, verifyReviewedArea, dragMask };
