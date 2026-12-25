@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { allowedGeminiModel, allowedGroqModel } = require('./usageGuard');
 const { GEMINI_SCREEN_MODEL_IDS, GEMINI_LIVE_SELECTABLE_IDS, GEMINI_LIVE_MAPPED_IDS,
     geminiModelPolicy, geminiCapabilityLabel } = require('./geminiModelPolicy');
 const { groqModelPolicy, groqCapabilityLabel } = require('./groqModelPolicy');
@@ -54,6 +55,7 @@ function normalizeGeminiModel(raw) {
         preview: policy ? policy.lifecycle === 'preview' : isPreviewModel(id, raw?.displayName),
         lifecycle: policy?.lifecycle || (isPreviewModel(id, raw?.displayName) ? 'preview' : 'provider'),
         capabilityLabel: geminiCapabilityLabel(id),
+        guardAllowed: allowedGeminiModel(id),
         contextHaloCompatibility: policy?.contextHaloCompatibility || 'unmapped',
         compatibilityReason: policy?.compatibilityReason || '',
         search: policy?.search ?? null,
@@ -92,7 +94,7 @@ function buildGeminiCatalog(rawModels) {
         recommended: {
             live: pick(live, ['gemini-4-live', 'gemini-3.8-live']),
             text: pick(live, ['gemini-4-live', 'gemini-3.8-live']),
-            screen: pick(live, ['gemini-4-live', 'gemini-3.8-live']) || pick(screen.filter(model => !geminiModelPolicy(model.id)?.paidOnly),
+            screen: pick(live.filter(model => geminiModelPolicy(model.id)?.roles.includes('screen')), ['gemini-4-live', 'gemini-3.8-live']) || pick(screen.filter(model => !geminiModelPolicy(model.id)?.paidOnly),
                 ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']),
         },
     };
@@ -118,6 +120,8 @@ function normalizeGroqModel(raw) {
         preview,
         lifecycle: policy?.lifecycle || (inferredPreview ? 'preview' : 'unverified'),
         capabilityLabel: groqCapabilityLabel(id),
+        guardedRoles: (policy?.roles || []).filter(role => allowedGroqModel(
+            role === 'chat' ? 'groq-text' : role === 'vision' ? 'groq-image' : 'groq-' + role, id)),
         contextHaloCompatibility: policy?.contextHaloCompatibility || 'advanced-unverified',
         replacement: policy?.replacement || '',
         roles: policy?.roles ? [...policy.roles] : [],
@@ -126,11 +130,11 @@ function normalizeGroqModel(raw) {
 
 function buildGroqCatalog(rawModels) {
     const all = sortModels(rawModels.map(normalizeGroqModel).filter(Boolean));
-    const transcription = all.filter(model => /(whisper|transcrib)/i.test(model.id));
-    const nonChat = /(whisper|transcrib|orpheus|tts|speech|(?:^|[-/])guard|safeguard)/i;
-    const chat = all.filter(model => !nonChat.test(model.id));
-    const vision = chat.filter(model => model.roles.includes('vision') ||
-        (!model.roles.length && /(vision|(?:^|[-/])vl(?:[-/]|$)|maverick|scout)/i.test(model.id)));
+    // A name containing 'vision' or 'whisper' is not a capability contract.
+    // Keep unmapped entries for diagnostics but never recommend them for work.
+    const transcription = all.filter(model => model.roles.includes('transcription'));
+    const chat = all.filter(model => model.roles.includes('chat'));
+    const vision = all.filter(model => model.roles.includes('vision'));
 
     const pick = (list, preferredIds) => {
         for (const id of preferredIds) {
@@ -147,7 +151,7 @@ function buildGroqCatalog(rawModels) {
         vision,
         transcription,
         recommended: {
-            chat: pick(chat, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b']),
+            chat: pick(chat, ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']),
             // Groq deprecated Qwen 3.6 for Free/Developer on 2026-09-14 and
             // documents Qwen 3.8 as the current vision model. Keep 3.6 in the
             // discovered catalog only when an account still reports it (for
@@ -164,7 +168,7 @@ async function fetchJson(url, options = {}) {
 
     try {
         const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-        const response = await abortable(() => fetch(url, { ...options, signal }), signal);
+        const response = await abortable(() => fetch(url, { ...options, redirect: 'error', signal }), signal);
         if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             throw Object.assign(new Error(`Provider model list returned HTTP ${response.status}`), { status: response.status });
@@ -252,7 +256,7 @@ function startRefresh(entry, provider, apiKey) {
         entry.expiration = setTimeout(() => discardCatalog(entry), STALE_TTL_MS);
         entry.expiration.unref();
         entry.fetchedAt = Date.now();
-        return { ...catalog, fetchedAt: entry.fetchedAt, source: 'api', stale: false };
+        return { ...catalog, fetchedAt: entry.fetchedAt, expiresAt: entry.fetchedAt + CACHE_TTL_MS, source: 'api', stale: false };
     }).catch(error => {
         signal.throwIfAborted();
         if (provider === 'freeai' || [401, 403].includes(error.status) || !entry.catalog || Date.now() - entry.fetchedAt >= STALE_TTL_MS) {
@@ -294,7 +298,7 @@ async function listProviderModels(provider, apiKey, options = {}) {
     const age = Date.now() - entry.fetchedAt;
     if (entry.catalog && age >= STALE_TTL_MS) discardCatalog(entry);
     if (!options.forceRefresh && entry.catalog && age < CACHE_TTL_MS) {
-        return { ...entry.catalog, fetchedAt: entry.fetchedAt, source: 'cache', stale: false };
+        return { ...entry.catalog, fetchedAt: entry.fetchedAt, expiresAt: entry.fetchedAt + CACHE_TTL_MS, source: 'cache', stale: false };
     }
 
     // FreeAI never discovers models on launch, session start or screenshot.

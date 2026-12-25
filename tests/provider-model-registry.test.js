@@ -209,3 +209,32 @@ test('catalog callers share one refresh and can cancel independently', async t =
         await retained.catch(() => {});
     }
 });
+
+test('Groq task lists require active, mapped capabilities and exclude unknown or inactive lookalikes', () => {
+    const catalog = buildGroqCatalog(['vision-vl', 'whisper-clone', 'vendor/chat', 'openai/gpt-oss-20b', 'whisper-large-v3',
+        'openai/gpt-oss-safeguard-20b', 'qwen/qwen3.8-27b'].map(id => ({ id, active: id !== 'qwen/qwen3.8-27b' })));
+    assert.deepEqual(catalog.chat.map(model => model.id), ['openai/gpt-oss-20b']);
+    assert.deepEqual(catalog.transcription.map(model => model.id), ['whisper-large-v3']);
+    assert.deepEqual(catalog.vision, []);
+    assert.equal(catalog.recommended.vision, null);
+});
+
+test('a voice-only Gemini model cannot be recommended for screenshots', () => {
+    const catalog = buildGeminiCatalog([{ name: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
+        supportedGenerationMethods: ['bidiGenerateContent'] }]);
+    assert.equal(catalog.recommended.screen, null);
+    assert.equal(catalog.screenLive.length, 0);
+});
+
+test('model choices follow the usage guard separately for speech, vision and text', () => {
+    const models = ['openai/gpt-oss-20b','whisper-large-v3','qwen/qwen3.8-27b','meta-models/muse-spark-open'];
+    const catalog = buildGroqCatalog(models.map(id => ({ id, active: true })));
+    const roles = id => catalog.all.find(model => model.id === id).guardedRoles;
+    assert.deepEqual(roles(models[0]), ['chat']);
+    assert.deepEqual(roles(models[1]), ['transcription']);
+    assert.deepEqual(roles(models[2]), ['chat', 'vision']);
+    assert.deepEqual(roles(models[3]), []);
+    const raw = ['gemini-4-carbon','gemini-4-hydrogen'].map(id => ({ id, supportedGenerationMethods: ['generateContent'] }));
+    const choices = buildGeminiCatalog(raw).screen;
+    assert.deepEqual(choices.filter(model => model.guardAllowed).map(model => model.id), ['gemini-4-hydrogen']);
+});

@@ -143,6 +143,7 @@ test('release workflow publishes verified main builds and retains explicit manua
     assert.match(workflow, /name: Attest ContextHalo Windows release/);
     const attest = workflowJob(workflow, 'attest-release');
     const publish = workflowJob(workflow, 'publish-release');
+    assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.1.1-portable.') && 'docs/RELEASE_1_1_1.md'"));
     assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.1.0-portable.') && 'docs/RELEASE_1_1.md'"));
     assert.match(read('docs/RELEASE_1_1.md'), /^# ContextHalo 1\.1\.0 for Windows x64/);
     assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.0.2-portable.') && 'docs/RELEASE_1_0_2.md'"));
@@ -190,6 +191,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.equal(allowed({ version: '' }), false);
     assert.equal(allowed({ version: '1.0.0' }), false, 'a 1.0.0 main build awaits physical qualification');
     assert.equal(allowed({ version: '1.0.1' }), false, 'patch releases require explicit promotion');
+    assert.equal(allowed({ version: '1.1.1' }), false, '1.1.1 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.0' }), false, '1.1.0 requires explicit promotion');
     assert.equal(allowed({ version: '1.0.2' }), false, '1.0.2 requires explicit promotion');
     assert.equal(allowed({ version: '1.0.0', event: 'workflow_dispatch', publish: true, build: 'skipped', artifact: '' }), true);

@@ -76,6 +76,9 @@ test('FreeAI default speech initializes only Whisper and sends the transcript wi
 
 for (const [name, respond, message] of [
     ['rate limit', () => new Response('secret-body', { status: 429, headers: { 'Retry-After': '60' } }), /limit|quota/i],
+    ['upstream unavailable', () => new Response('secret-body', { status: 502 }), /upstream/i],
+    ['capacity', () => new Response('secret-body', { status: 503 }), /capacity/i],
+    ['timeout', () => new Response('secret-body', { status: 504 }), /timed out/i],
     ['invalid key', () => new Response('secret-body', { status: 401 }), /key/i],
     ['stream failure', () => new Response('data: {"error":{"message":"secret-body"}}\n\n'), /FreeAI/],
     ['truncation', () => stream('partial', 'length'), /limit/i],

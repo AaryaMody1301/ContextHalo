@@ -32,7 +32,7 @@ function freeAiCooldown() {
 const adviceByCode = new Map([
     ['image_input_unsupported', ['invalid-configuration', 'This FreeAI route does not support image input. Type the visible details, use local text review in Preview area or choose a vision provider.']],
     ['context_length_exceeded', ['request-too-large', 'FreeAI reached its context limit. Shorten the question or start a fresh session with fewer notes.']],
-    ['output_limit_exceeded', ['invalid-configuration', 'FreeAI rejected the output token limit. Select Instant or enable the usage guard for a smaller response.']],
+    ['output_limit_exceeded', ['invalid-configuration', 'FreeAI rejected the output token limit. Check the selected model’s output limit or choose another compatible model.']],
     ['model_not_free', ['model-unavailable', 'This FreeAI model is unavailable on the free route. Check free model availability.']],
     ['model_access_denied', ['permission', 'Check FreeAI access for this key and model.']],
     ['task_limit', ['rate-or-quota', 'FreeAI allows two active tasks per account. Wait for one to finish.']],
@@ -58,6 +58,9 @@ function providerError(response, image, code, timing) {
         404: ['model-unavailable', 'The FreeAI route is unavailable. Check model availability.'],
         413: ['request-too-large', 'FreeAI request too large. Shorten the question or reduce the image area.'],
         429: ['rate-or-quota', 'FreeAI reached a temporary usage limit.'],
+        502: ['service-unavailable', 'The upstream model is unavailable. Wait before retrying.'],
+        503: ['service-unavailable', 'FreeAI has no capacity for this request right now. Wait before retrying or check the model.'],
+        504: ['timeout', 'FreeAI timed out. Try a shorter question or a smaller response.'],
     };
     // A mismatched code cannot turn another HTTP failure into an account limit.
     const specific = response.ok || (code === 'task_limit' ? httpStatus === 429 : httpStatus === 400);
@@ -109,14 +112,17 @@ async function streamFreeAi(options) {
     }
 }
 
-async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImpl, onUsage }, requestedModel) {
+async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImpl, onUsage, modelLimits }, requestedModel) {
     if (!apiKey) throw new FreeAiError('Save a FreeAI key before asking a question.', 'authentication');
     const cooling = freeAiCooldown();
     if (cooling) throw cooling;
+    const limit = modelLimits?.id === requestedModel ? modelLimits.maxOutputTokens : null;
+    const maxOutput = Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
     const response = await fetchImpl(ENDPOINT, {
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: requestedModel, messages, stream: true, max_tokens: 1024 }),
+        ...(maxOutput ? { contextHaloOutputLimit: maxOutput } : {}),
+        body: JSON.stringify({ model: requestedModel, messages, stream: true, max_tokens: Math.min(1024, maxOutput ?? 1024) }),
     });
     if (!response.ok) throw await httpError(response, image, signal);
     let text = '';

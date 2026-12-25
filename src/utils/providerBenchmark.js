@@ -67,7 +67,7 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
         const { streamFreeAi } = require('./freeai');
         const content = item.screen ? [{ type: 'text', text: item.prompt },
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } }] : item.prompt;
-        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen),
+        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen), modelLimits: item.screen ? provider.vision : null,
             messages: [{ role: 'user', content }], signal, fetchImpl: fetch, onUsage,
             onText: text => { if (text.trim()) onText(text); } });
     }
@@ -142,11 +142,13 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
         for (const [caseIndex, item] of cases.entries()) {
             const model = item.screen ? provider.screen : item.model || provider.text;
             const freeai = provider.id === 'freeai';
+            let vision;
             if (freeai && item.screen && image) {
                 // Check only when the fourth case is actually reached. Never probe a model with pixels.
                 const catalog = model && await require('./providerModelRegistry').listProviderModels('freeai', provider.key,
                     { forceRefresh: true }).catch(() => null);
-                if (!catalog || catalog.stale || !catalog.vision.some(entry => entry.id === model)) {
+                vision = catalog && !catalog.stale && catalog.vision.find(entry => entry.id === model);
+                if (!vision) {
                     report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'No verified free vision model.' });
                     continue;
                 }
@@ -157,7 +159,7 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
             const timer = setTimeout(() => controller.abort(Object.assign(new Error('Benchmark timed out'), { name: 'TimeoutError' })), timeoutMs);
             const started = performance.now(); let firstTextMs = null, usage;
             try {
-                const output = await abortable(() => request(provider, model, item, image, controller.signal,
+                const output = await abortable(() => request(vision ? { ...provider, vision } : provider, model, item, image, controller.signal,
                     () => { firstTextMs ??= Math.round(performance.now() - started); }, data => { usage = Object.fromEntries(['promptTokenCount', 'responseTokenCount', 'thoughtsTokenCount', 'totalTokenCount', 'prompt_tokens', 'completion_tokens', 'total_tokens'].filter(key => Number.isSafeInteger(data[key]) && data[key] >= 0).map(key => [key, data[key]])); }), controller.signal);
                 const answer = freeai ? output.text : output;
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', fixturePassed: gradeFixture(item, answer),

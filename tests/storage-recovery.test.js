@@ -24,7 +24,7 @@ function fixture(t, { available = true, encrypt = async value => Buffer.from(val
     }, { console: { log() {}, warn() {}, error() {} } });
     const directory = storage.getConfigDir();
     fs.mkdirSync(directory, { recursive: true });
-    return { storage, failures, file: name => path.join(directory, name) };
+    return { storage, failures, boundaryFs, file: name => path.join(directory, name) };
 }
 
 for (const name of ['preferences.json', 'config.json']) {
@@ -124,4 +124,91 @@ test('FreeAI migrates existing profiles to Coding and rejects malformed routing 
     assert.equal(settings.freeaiRoute, 'coding');
     assert.equal(settings.freeaiVisionModel, '');
     assert.equal(settings.freeaiReviewSpeech, false);
+});
+
+test('audio mode is cached across frames, refreshed on boundary and changed immediately on save', t => {
+    const { storage, boundaryFs, failures } = fixture(t);
+    storage.updatePreference('audioMode', 'mic_only');
+    failures.add('preferences.json');
+    assert.equal(storage.getAudioMode(), 'off');
+    const read = boundaryFs.readFileSync;
+    let reads = 0;
+    boundaryFs.readFileSync = (...args) => { reads++; return read(...args); };
+    for (let i = 0; i < 300; i++) assert.equal(storage.getAudioMode(), 'mic_only');
+    assert.equal(reads, 1);
+    storage.invalidateAudioMode();
+    assert.equal(storage.getAudioMode(), 'mic_only');
+    assert.equal(reads, 2);
+    storage.updatePreference('audioMode', 'off');
+    assert.equal(storage.getAudioMode(), 'off');
+});
+
+function append(storage, index, kind = 'turn', id = '123') {
+    const value = kind === 'turn' ? { timestamp: index + 1, ai_response: 'answer ' + index } : { response: 'read ' + index };
+    return storage.saveSession(id, { historyEntries: [{ kind, index, value }] });
+}
+
+test('a bounded checkpoint survives restart, repeated IPC, mixed entries and stale pending files', t => {
+    const { storage, file } = fixture(t);
+    const base = file('history/123.json');
+    storage.saveSession('123', { profile: 'meeting' });
+    const first = fs.readFileSync(base, 'utf8');
+    assert.ok(append(storage, 0));
+    assert.ok(append(storage, 0, 'screen'));
+    assert.equal(fs.readFileSync(base, 'utf8'), first);
+    const tail = fs.readFileSync(base + '.pending');
+    assert.equal(storage.getAllSessions()[0].messageCount, 1);
+    assert.equal(storage.getSession('123').screenAnalysisHistory[0].response, 'read 0');
+    storage.initializeStorage();
+    assert.equal(fs.existsSync(base + '.pending'), false);
+    assert.equal(JSON.parse(fs.readFileSync(base)).conversationHistory.length, 1);
+    // Simulate a crash after the checkpoint rename, before removing its tail.
+    fs.writeFileSync(base + '.pending', tail);
+    storage.initializeStorage();
+    assert.ok(append(storage, 0));
+    assert.ok(append(storage, 1));
+    assert.ok(storage.saveSession('123', { rollingContext: true, markers: [] }));
+    const result = storage.getSession('123');
+    assert.equal(result.conversationHistory.length, 2);
+    assert.equal(result.screenAnalysisHistory.length, 1);
+    assert.equal(result.profile, 'meeting');
+    assert.equal(fs.existsSync(base + '.pending'), false);
+});
+
+test('history checkpoints preserve the acknowledged prefix on a failed rename, gaps and unreadable tails', t => {
+    const { storage, boundaryFs, file } = fixture(t);
+    const tail = file('history/123.json.pending');
+    storage.saveSession('123', { profile: 'meeting' });
+    assert.ok(append(storage, 0));
+    const original = fs.readFileSync(tail);
+    boundaryFs.renameSync = () => { throw Error('disk full'); };
+    assert.equal(append(storage, 1), false);
+    assert.deepEqual(fs.readFileSync(tail), original);
+    boundaryFs.renameSync = fs.renameSync;
+    assert.throws(() => append(storage, 2));
+    assert.equal(storage.getSession('123').conversationHistory.length, 1);
+    fs.writeFileSync(tail, '{broken');
+    assert.throws(() => storage.getSession('123'), { code: 'SESSION_UNREADABLE' });
+    assert.throws(() => append(storage, 1));
+    assert.equal(fs.readFileSync(tail, 'utf8'), '{broken');
+    assert.ok(storage.deleteSession('123'));
+    assert.equal(fs.existsSync(tail), false);
+    assert.ok(append(storage, 0, 'turn', '456'));
+    assert.ok(append(storage, 1, 'turn', '456'));
+    assert.ok(storage.deleteAllSessions());
+    assert.equal(fs.readdirSync(file('history')).length, 0);
+});
+
+test('250 sequential history appends stay bounded and retain every entry after restart', t => {
+    const { storage, boundaryFs } = fixture(t);
+    let bytes = 0, reads = 0;
+    boundaryFs.writeFileSync = (path, data, options) => { bytes += Buffer.byteLength(data); fs.writeFileSync(path, data, options); };
+    boundaryFs.readFileSync = (path, options) => { if (path.endsWith('123.json')) reads++; return fs.readFileSync(path, options); };
+    for (let index = 0; index < 250; index++) {
+        assert.ok(storage.saveSession('123', { historyEntries: [{ kind: 'turn', index, value: { timestamp: index + 1, ai_response: 'a'.repeat(2048) } }] }));
+    }
+    storage.initializeStorage();
+    assert.equal(storage.getSession('123').conversationHistory.length, 250);
+    assert.ok(bytes < 12000000, String(bytes));
+    assert.ok(reads < 30, String(reads));
 });

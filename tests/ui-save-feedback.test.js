@@ -281,3 +281,18 @@ test('Gemini model controls cannot mutate drafts while active or initializing', 
     assert.equal(view._saveGeminiHttpModel('changed'), false);
     assert.equal(view._geminiHttpModel, 'original');
 });
+
+test('a failed turn stays queued through a screen save and manual retry without duplicating the batch', async () => {
+    const writes = [];
+    const f = rendererFixture({ invoke: (channel, id, data) => {
+        if (channel === 'storage:save-session') {
+            writes.push(data.historyEntries);
+            return Promise.resolve({ success: writes.length === 3 });
+        }
+    } });
+    const save = kind => f.api.storage.saveSession('123', { historyEntries: [{ kind, index: 0, value: {} }] });
+    await assert.rejects(save('turn'));
+    await assert.rejects(save('screen'));
+    await f.api.storage.flushPendingSessions();
+    assert.deepEqual(Array.from(writes.at(-1), entry => entry.kind), ['turn', 'screen']);
+});

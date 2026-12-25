@@ -1,5 +1,30 @@
 // Native keyboard input and Chromium accessibility trees, not synthetic click-only
 // acceptance. This runs against both the source app and the exact packaged EXE.
+// Electron treats a move with no buttons as a release of pointer capture.
+// Keep the left button held throughout the native drag, just as a mouse does.
+async function dragMask(contents, area, delay) {
+    const point = (type, x, y, held) => contents.sendInputEvent({
+        type, button: 'left', clickCount: 1, modifiers: held ? ['leftbuttondown'] : [],
+        x: Math.round(area.left + area.width * x), y: Math.round(area.top + area.height * y),
+    });
+    point('mouseMove', .29, .3, false);
+    await delay(60);
+    point('mouseDown', .29, .3, true);
+    await delay(60);
+    point('mouseMove', .64, .85, true);
+    await delay(60);
+    point('mouseUp', .64, .85, false);
+    await delay(100);
+}
+
+function verifyReviewedArea(sample, verify) {
+    verify(sample.inside === 0, 'Pointer drag masks the selected pixels in the outgoing crop');
+    verify(sample.outside === 247, 'Pointer mask preserves the unselected background');
+    const { button, width, height } = sample;
+    verify(button.left >= 0 && button.top >= 0 && button.right > button.left && button.bottom > button.top
+        && button.right <= width && button.bottom <= height, 'Send remains visible at minimum size');
+}
+
 async function extendedWindowsAcceptance(window, directory) {
     const fs = require('node:fs');
     const path = require('node:path');
@@ -114,6 +139,7 @@ async function extendedWindowsAcceptance(window, directory) {
     await capture('hud-minimum-expanded'); // Matching baseline viewport/long-error state, tools are no longer cramped inline.
     // The display and provider stay synthetic. Exercise real pointer capture,
     // modal focus and cancellation at the smallest supported HUD size.
+    window.focus();
     const area = await evaluate(`(async()=>{
         const app = document.querySelector('context-halo-app');
         const view = app.shadowRoot.querySelector('assistant-view');
@@ -135,23 +161,25 @@ async function extendedWindowsAcceptance(window, directory) {
             view.draft = 'Why does order 214 appear twice?';
             await view.attachArea();
             await view.updateComplete;
-            const rect = view.preview.canvas.getBoundingClientRect();
-            return { left:rect.left, top:rect.top, width:rect.width, height:rect.height };
+            // A Lit update can finish before Chromium has painted the modal
+            // and published its hit-test regions to the native input router.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const canvas = view.preview.canvas;
+            const rect = canvas.getBoundingClientRect();
+            const target = view.shadowRoot.elementFromPoint(rect.left + rect.width * .29, rect.top + rect.height * .3);
+            return { left:rect.left, top:rect.top, width:rect.width, height:rect.height, ready:target === canvas };
         } finally { contextHalo.previewRegion = original; }
     })()`);
-    const point = (type, x, y) => window.webContents.sendInputEvent({ type, button:'left', clickCount:1,
-        x:Math.round(area.left + area.width*x), y:Math.round(area.top + area.height*y) });
-    point('mouseDown', .29, .3);
-    point('mouseMove', .64, .85);
-    point('mouseUp', .64, .85);
-    await delay(100);
-    verify(await evaluate(`(()=>{
+    verify(area.ready, 'The mask canvas receives pointer input at the drag origin');
+    await dragMask(window.webContents, area, delay);
+    const sample = await evaluate(`(()=>{
         const view = document.querySelector('context-halo-app').shadowRoot.querySelector('assistant-view');
         const ctx = view.preview.canvas.getContext('2d');
-        const button = view.shadowRoot.querySelector('.preview-submit').getBoundingClientRect();
-        return ctx.getImageData(260,130,1,1).data[0] === 0 && ctx.getImageData(5,5,1,1).data[0] === 247
-            && button.bottom <= innerHeight && button.right <= innerWidth;
-    })()`), 'Pointer mask covers only the requested pixels and Send remains visible at minimum size');
+        const { left, top, right, bottom } = view.shadowRoot.querySelector('.preview-submit').getBoundingClientRect();
+        return { inside:ctx.getImageData(260,130,1,1).data[0], outside:ctx.getImageData(5,5,1,1).data[0],
+            button:{left,top,right,bottom}, width:innerWidth, height:innerHeight };
+    })()`);
+    verifyReviewedArea(sample, verify);
     await capture('hud-reviewed-area');
     await key('Escape');
     verify(await evaluate(`(async()=>{
@@ -252,4 +280,4 @@ async function extendedWindowsAcceptance(window, directory) {
     return { minimum, keyboard, accessibility, compositor };
 }
 
-module.exports = { extendedWindowsAcceptance };
+module.exports = { extendedWindowsAcceptance, verifyReviewedArea, dragMask };

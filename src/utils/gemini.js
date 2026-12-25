@@ -1,10 +1,11 @@
+const { groqModelPolicy } = require('./groqModelPolicy');
 const { abortable, deadlineSignal } = require('./requestDeadline');
 const { OFFLINE_MESSAGE, isOfflineMode } = require('./offlineMode');
 const { GoogleGenAI, Modality } = require('@google/genai');
 const { mainRenderer, trustedSessionSender } = require('./mainWindowIpc');
 const { ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
-const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, getFreeAiApiKey, incrementCharUsage, getConfig, getPreferences } = require('../storage');
+const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, getFreeAiApiKey, incrementCharUsage, getConfig, getPreferences, getAudioMode = () => getPreferences().audioMode } = require('../storage');
 const { textRoute } = require('./freeaiRouting');
 const { FREEAI_MODEL, FreeAiError, streamFreeAi, classifyFreeAiFailure, freeAiRetryAt } = require('./freeai');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
@@ -19,7 +20,7 @@ const { getResponseMode, applyResponseModeInstruction } = require('./realtimeCon
 const { allowedGeminiModel, GEMINI_LIMIT_ERROR, groqVoiceError } = require('./usageGuard');
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
-const { isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
+const { publishResponse, flushResponse, holdSpeechReview, speechReviewPending, clearSpeechReview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
     assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
 const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
@@ -107,7 +108,11 @@ let sessionParams = null;
 function sendToRenderer(channel, data, metadata = getRequestMetadata()) {
     metadata = { ...metadata, uiEpoch: metadata?.uiEpoch ?? providerUiEpoch };
     if (!requestIsCurrent()) return;
-    if (['new-response', 'update-response'].includes(channel) && typeof data === 'string' && data.trim()) markFirstResponse();
+    if (channel === 'new-response' || channel === 'update-response') {
+        if (typeof data === 'string' && data.trim()) markFirstResponse();
+        return publishResponse(channel, metadata, () => mainRenderer()?.send(channel, data, metadata));
+    }
+    if (channel === 'screen-analysis-complete' || channel === 'provider-request-error') flushResponse();
     mainRenderer()?.send(channel, data, metadata);
 }
 
@@ -190,7 +195,7 @@ function saveConversationTurn(transcription, aiResponse, grounding, modelParts) 
     sendToRenderer('save-conversation-turn', {
         sessionId: currentSessionId,
         turn: conversationTurn,
-        fullHistory: conversationHistory,
+        index: conversationHistory.length - 1,
     });
 }
 
@@ -220,7 +225,7 @@ function saveScreenAnalysis(prompt, response, model, grounding) {
     sendToRenderer('save-screen-analysis', {
         sessionId: currentSessionId,
         analysis: analysisEntry,
-        fullHistory: screenAnalysisHistory,
+        index: screenAnalysisHistory.length - 1,
         profile: currentProfile,
         customPrompt: currentCustomPrompt,
     });
@@ -560,6 +565,8 @@ async function sendToGroqNow(transcription) {
 
     const config = getConfig();
     const modelToUse = config.groqModel;
+    const policy = groqModelPolicy(modelToUse);
+    if (policy && !policy.roles.includes('chat')) return { success: false, error: 'Choose a Groq text model on Home. No question was sent.' };
 
     logTransportEvent('groq.text.request', {
         model: modelToUse,
@@ -675,6 +682,8 @@ async function sendImageToGroq(base64Data, prompt) {
     const groqApiKey = getGroqApiKey();
     const config = getConfig();
     const model = config.groqImageModel;
+    const policy = groqModelPolicy(model);
+    if (policy && !policy.roles.includes('vision')) return { success: false, error: 'Choose a Groq vision model on Home. No image was sent.' };
 
     logTransportEvent('groq.image.request', {
         model,
@@ -950,7 +959,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                             config: { responseModalities: [Modality.AUDIO], inputAudioTranscription: languageCodes.length ? { languageCodes } : {}, outputAudioTranscription: {},
                                 realtimeInputConfig: { automaticActivityDetection: {
                                     disabled: false, endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                                    prefixPaddingMs: 300, silenceDurationMs: 1600,
+                                    prefixPaddingMs: 300, silenceDurationMs: getPreferences().responseMode === 'instant' ? 1000 : 1600,
                                 } },
                                 ...(extendedThinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
                                 ...connectConfig,
@@ -1255,28 +1264,44 @@ async function sendTypedGeminiText(text) {
     return { success: true, text: answer, model, grounding };
 }
 
+// Only an explicit Home action can refresh the active selection. This path
+// has no image, request callback or ability to change the session route.
+async function recheckFreeAiVision() {
+    const selected = sessionParams?.vision;
+    if (!mainSessionActive || currentProviderMode !== 'freeai' || !selected) throw new Error('No active FreeAI vision selection');
+    const signal = liveController.signal;
+    const catalog = await listProviderModels('freeai', getFreeAiApiKey(), { forceRefresh: true, signal });
+    signal.throwIfAborted();
+    return { ...catalog, vision: catalog.stale ? [] : catalog.vision.filter(entry => entry.id === selected) };
+}
+
 async function freeAiScreenRoute(key) {
     const selected = sessionParams.vision;
     // Preserve the original route only for existing Coding sessions.
-    if (!selected && sessionParams.route === 'coding') return FREEAI_MODEL;
+    if (!selected && sessionParams.route === 'coding') return { id: FREEAI_MODEL };
     if (selected) {
         const catalog = await listProviderModels('freeai', key, { cacheOnly: true });
         assertCurrentRequest();
-        if (!catalog.stale && catalog.vision?.some(entry => entry.id === selected)) return selected;
+        const match = !catalog.stale && catalog.vision?.find(entry => entry.id === selected);
+        if (match) return match;
     }
-    throw new FreeAiError('Refresh the FreeAI vision list and select a model on Home, or use local text extraction in Preview area. No image was sent.',
+    const action = selected ? 'Recheck the selected FreeAI vision model on Home' : 'Choose a verified vision model between sessions';
+    throw new FreeAiError(action + ' or use local text extraction in Preview area. No image was sent.',
         'model-unavailable', { model: selected || null });
 }
 
-async function sendToFreeAi(text, image, reviewedText) {
+async function sendToFreeAi(text, image, reviewedText, approvedSpeech = false) {
     const voice = getRequestMetadata()?.kind === 'voice';
-    const route = textRoute(sessionParams.route, text, sessionParams.lastRoute, voice);
+    const route = textRoute(sessionParams.route, text, sessionParams.lastRoute, voice || approvedSpeech);
     if (voice && sessionParams.reviewSpeech) {
+        if (!holdSpeechReview()) return { success: true, ignored: true };
+        if (sessionParams.speech === 'local') getLocalAi().resetLocalAudio?.();
         sendToRenderer('freeai-transcript-review', { text: text.slice(0, 32000), route: route.model });
         return { success: true, review: true };
     }
     const apiKey = getFreeAiApiKey();
-    const requestedModel = image ? await freeAiScreenRoute(apiKey) : route.model;
+    const modelLimits = image ? await freeAiScreenRoute(apiKey) : null;
+    const requestedModel = modelLimits?.id ?? route.model;
     assertCurrentRequest();
     const history = image || reviewedText ? [] : conversationHistory.slice(-3).flatMap(turn => [
         { role: 'user', content: turn.transcription.slice(-1500) },
@@ -1294,19 +1319,20 @@ async function sendToFreeAi(text, image, reviewedText) {
     ];
     let first = true;
     const result = await streamFreeAi({
-        apiKey, requestedModel, messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
+        apiKey, requestedModel, modelLimits, messages, image: Boolean(image), signal: getRequestSignal(), fetchImpl: fetch,
         onText: (partial, reportedModel) => {
             assertCurrentRequest();
-            sendToRenderer(first ? 'new-response' : 'update-response', partial, { ...getRequestMetadata(), requestedModel, reportedModel, incomplete: true });
+            if (first && !partial.trim()) return;
+            sendToRenderer(first ? 'new-response' : 'update-response', partial,
+                { ...getRequestMetadata(), requestedModel, reportedModel, incomplete: true });
             first = false;
         },
     });
     assertCurrentRequest();
+    // Use the topic of the most recently completed task, never its raw OCR or pixels.
+    sessionParams.lastRoute = route.model;
     if (image || reviewedText) saveScreenAnalysis(text, result.text, result.model);
-    else {
-        sessionParams.lastRoute = requestedModel;
-        saveConversationTurn(route.prompt, result.text);
-    }
+    else saveConversationTurn(route.prompt, result.text);
     // Only a validated finish can make a streamed fragment a completed answer.
     sendToRenderer('update-response', result.text, { ...getRequestMetadata(), model: result.model, requestedModel, reportedModel: result.reportedModel, incomplete: false });
     return { success: true, ...result };
@@ -1400,6 +1426,7 @@ let lastWhisperCooldown = 0;
 function processWhisperAudio(data, mimeType) {
     try {
         const local = getLocalAi();
+        if (speechReviewPending()) return { success: true, ignored: true };
         const retryAt = currentProviderMode === 'freeai' && freeAiRetryAt();
         if (retryAt) {
             // Don't retain pre-pause speech or replay it when FreeAI accepts work again.
@@ -1429,6 +1456,7 @@ async function closeActiveProviderSession(geminiSessionRef) {
     currentTranscription = '';
     messageBuffer = '';
     closeSessionRequests();
+    if (currentSessionId) require('../storage').flushSessionHistory?.(currentSessionId);
     require('./contextCaptureMain').cancelRegionSelection();
     try {
         if (stopLocal) {
@@ -1544,7 +1572,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         };
         if (['send-audio-content', 'send-mic-audio-content', 'audio-stream-end'].includes(channel)) {
             const audioEpoch = args[0]?.uiEpoch;
-            if (!mainSessionActive || screenOnlySession || getPreferences().audioMode === 'off' || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
+            if (!mainSessionActive || screenOnlySession || getAudioMode() === 'off' || (providerUiEpoch !== undefined && audioEpoch !== providerUiEpoch)) {
                 return { success: true, ignored: true };
             }
         }
@@ -1776,6 +1804,12 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         return { success: true };
     });
 
+    register('clear-speech-review', async (_, value) => {
+        if (!value || currentProviderMode !== 'freeai' || !sessionParams?.reviewSpeech) return { success: false };
+        const { requestId } = validateUserRequestContext(value);
+        return { success: clearSpeechReview(requestId) };
+    });
+
     register('cancel-preview-text', async (_, id) => {
         if (typeof id !== 'string' || id.length !== 36) return { success: false };
         cancelSessionRequests('ocr', id);
@@ -1846,12 +1880,16 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         }
         const request = validateUserRequestContext(options);
         const cleanText = text.trim();
+        const reviewId = options?.speechReviewId;
         return runSessionRequest('text', async () => {
+            if (reviewId !== undefined && (currentProviderMode !== 'freeai' || !speechReviewPending(reviewId))) {
+                return { success: false, cancelled: true, error: 'Speech review expired.' };
+            }
             let result;
             try {
                 result = currentProviderMode === 'local' ? await getLocalAi().sendLocalText(cleanText)
                     : currentProviderMode === 'groq' ? await sendToGroq(cleanText)
-                    : currentProviderMode === 'freeai' ? await sendToFreeAi(cleanText)
+                    : currentProviderMode === 'freeai' ? await sendToFreeAi(cleanText, null, null, reviewId !== undefined)
                     : currentProviderMode === 'mistral' ? await sendToMistral(cleanText) : await sendTypedGeminiText(cleanText);
             } catch (error) { result = userRequestFailure(error, 'text'); }
             return reportUserRequestResult(result, 'text');
@@ -1935,6 +1973,7 @@ module.exports = {
     sendImageToGeminiHttp,
     stopProviderForDataErase,
     isProviderBusy,
+    recheckFreeAiVision,
     isLocalProviderBusy,
     setupGeminiIpcHandlers,
     classifyGeminiFailure, runGeminiRequest, connectGeminiLiveWithGuard, groundingFromResponse, configureSearch,

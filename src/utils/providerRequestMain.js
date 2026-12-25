@@ -95,8 +95,11 @@ function composeChatRequest(kind, init, body, preferences) {
 
     if (freeai) {
         // Leave room for reasoning on the free route. Groq counters only apply to Groq calls.
-        request.max_tokens = preferences.usageGuard === true || preferences.responseMode === 'instant' ? 1024
-            : preferences.responseMode === 'detailed' ? 4096 : 2048;
+        const conserve = preferences.usageGuard === true || preferences.responseMode === 'instant';
+        const budget = conserve ? 1024 : preferences.responseMode === 'detailed' ? 4096 : 2048;
+        const limit = init.contextHaloOutputLimit;
+        request.max_tokens = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, budget) : budget;
+        if (conserve && request.model === 'auto/reasoning:free') request.reasoning_effort = 'low';
     }
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;

@@ -53,6 +53,7 @@ const allowedChannels = {
         'send-audio-content',
         'send-mic-audio-content',
         'audio-stream-end',
+        'clear-speech-review',
         'read-preview-text',
         'cancel-preview-text',
         'send-image-content',

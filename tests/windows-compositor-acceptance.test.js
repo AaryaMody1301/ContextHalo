@@ -218,3 +218,25 @@ test('packaged compositor precedes debugger attachment and checks the actual for
     assert.match(compositor, /querySelector\('\.live-bar button'\)/);
     assert.doesNotMatch(compositor, /setBackgroundColor\(|setOpacity\(/);
 });
+
+test('reviewed area acceptance independently rejects missed drags, overmasking and a clipped or hidden Send button', () => {
+    const { verifyReviewedArea } = require('../scripts/windows-acceptance');
+    const good = { inside: 0, outside: 247, width: 640, height: 320, button: { left: 500, top: 270, right: 630, bottom: 312 } };
+    const check = patch => verifyReviewedArea({ ...good, ...patch }, (ok, reason) => assert.ok(ok, reason));
+    check({});
+    assert.throws(() => check({ inside: 247 }), /selected pixels/);
+    assert.throws(() => check({ outside: 0 }), /unselected background/);
+    for (const change of [{ top: -1 }, { left: -1 }, { bottom: 321 }, { right: 641 }, { right: 500 }]) {
+        assert.throws(() => check({ button: { ...good.button, ...change } }), /Send remains visible/);
+    }
+});
+
+test('native pointer movement holds the left button until the mask is committed', async () => {
+    const { dragMask } = require('../scripts/windows-acceptance');
+    const inputs = [];
+    await dragMask({ sendInputEvent: event => inputs.push(event) }, { left: 10, top: 20, width: 100, height: 100 }, async () => {});
+    assert.deepEqual(inputs.map(({ type, x, y, modifiers }) => [type, x, y, modifiers]), [
+        ['mouseMove', 39, 50, []], ['mouseDown', 39, 50, ['leftbuttondown']],
+        ['mouseMove', 74, 105, ['leftbuttondown']], ['mouseUp', 74, 105, []],
+    ]);
+});

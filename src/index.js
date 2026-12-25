@@ -46,7 +46,7 @@ installWindowsProviderTransport(() => require('./utils/gemini').getActiveSession
 installWindowsLocalAiRuntime();
 
 const { createWindow, getShortcutState, saveGlobalShortcuts } = require('./utils/window');
-const { setupGeminiIpcHandlers, sendToRenderer, stopProviderForDataErase, isProviderBusy, isLocalProviderBusy } = require('./utils/gemini');
+const { setupGeminiIpcHandlers, sendToRenderer, stopProviderForDataErase, isProviderBusy, recheckFreeAiVision, isLocalProviderBusy } = require('./utils/gemini');
 const storage = require('./storage');
 const { listProviderModels, clearProviderModelCache } = require('./utils/providerModelRegistry');
 const { createPortableUpdateController } = require('./utils/updateMain');
@@ -324,6 +324,9 @@ function setupGeneralIpcHandlers() {
         if (dataDeletion.isErasing()) return { success: false, error: 'Local data deletion is in progress.' };
         if (isOfflineMode()) return { success: false, error: OFFLINE_MESSAGE, code: 'OFFLINE_MODE' };
         try {
+            if (provider === 'freeai' && forceRefresh === true && isProviderBusy()) {
+                return { success: true, data: await recheckFreeAiVision() };
+            }
             if (provider === 'freeai' && (isProviderBusy() || typeof forceRefresh !== 'boolean')) {
                 return { success: false, error: 'Choose FreeAI models between sessions.' };
             }

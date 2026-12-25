@@ -1401,7 +1401,7 @@ export class MainView extends LitElement {
     }
 
     async _checkFreeAiVision() {
-        if (this._checkingVision || this.isInitializing || this.sessionActive) return;
+        if (this._checkingVision || this.isInitializing || (this.sessionActive && !this._freeaiVisionModel)) return;
         const epoch = ++this._catalogEpochs.freeai;
         this._checkingVision = true;
         this._visionError = '';
@@ -1416,12 +1416,30 @@ export class MainView extends LitElement {
             const result = await window.electronAPI.invoke('provider-models:list', 'freeai', true);
             if (!this.isConnected || epoch !== this._catalogEpochs.freeai) return;
             if (!result?.success || !Array.isArray(result.data?.vision)) throw new Error();
+            this._visionExpiresAt = Number(result.data.expiresAt);
             this._freeaiVision = result.data.vision.map(entry => entry.id);
         } catch {
             if (epoch === this._catalogEpochs.freeai) this._visionError = 'Could not check models. Check the key or try again later.';
         } finally {
             if (epoch === this._catalogEpochs.freeai) this._checkingVision = false;
         }
+    }
+
+    _renderVisionCheck() {
+        const selected = this._freeaiVisionModel;
+        const choices = this._freeaiVision;
+        const until = Number.isFinite(this._visionExpiresAt) ? new Date(this._visionExpiresAt).toLocaleString() : '';
+        let status = 'Checks last up to 6 hours in this app run. Checking sends no screenshot.';
+        if (choices && selected && !choices.includes(selected)) {
+            status = this.sessionActive ? 'Model unavailable. Use local text extraction or end the session to choose another model.'
+                : 'Saved choice unavailable. Choose another model.';
+        } else if (choices) {
+            const result = this.sessionActive ? selected : `${choices.length} free vision models found`;
+            status = until ? `${result} · Check expires ${until}.` : result;
+        }
+        return html`<button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.isInitializing || this._configurationLoading}
+            @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : this.sessionActive ? 'Recheck selected vision model' : 'Check vision models'}</button>
+            <p class="form-hint" role="status">${this._visionError || status}</p>`;
     }
 
     _renderFreeAiSettings() {
@@ -1450,11 +1468,7 @@ export class MainView extends LitElement {
                 ${vision && !choices.includes(vision) ? html`<option .value=${vision} selected disabled>${vision} · unverified</option>` : ''}
                 ${choices.map(id => html`<option .value=${id} ?selected=${vision === id}>${id}</option>`)}
             </select>
-            <button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.sessionActive || this.isInitializing}
-                @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : 'Check vision models'}</button>
-            <p class="form-hint" role="status">${this._visionError || (this._freeaiVision
-                ? `${choices.length} free vision models found. ${vision && !choices.includes(vision) ? 'Saved choice unavailable. Choose another model.' : ''}`
-                : 'Check before using a selected model. Results last up to 6 hours in this app run. No screenshot is sent by this check.')}</p>
+            ${this.sessionActive ? '' : this._renderVisionCheck()}
             <label class="form-label" for="freeai-speech">Transcribe audio with</label>
             <select id="freeai-speech" .value=${this._freeaiSpeech} @change=${event => {
                 this._freeaiSpeech = event.target.value;
@@ -1489,25 +1503,33 @@ export class MainView extends LitElement {
         const keyField = freeai ? '_freeaiKey' : gemini ? '_geminiKey' : mistral ? '_mistralKey' : '_groqKey';
         const catalog = gemini ? this._geminiCatalog : this._groqCatalog;
         const all = catalog?.all || [];
+        const compatible = (list, role) => (list || []).filter(model => !this._usageGuard
+            || (gemini ? model.guardAllowed : model.guardedRoles?.includes(role)));
+        const screens = compatible(catalog?.screen);
+        const screenLive = compatible(catalog?.screenLive);
+        const sameAsText = catalog ? [...screens, ...screenLive].some(model => model.id === this._geminiHttpModel)
+            : this._geminiHttpModel !== 'gemini-2.5-flash-native-audio-preview-12-2025';
         const fields = gemini ? [
-            { label: 'Gemini Live Model', value: this._geminiLiveModel, preferred: catalog?.live, all: catalog?.live || [],
+            { label: 'Gemini Live Model', value: this._geminiLiveModel, preferred: compatible(catalog?.live),
                 currentModel: all.find(model => model.id === this._geminiLiveModel), allowAdvanced: false, onSave: this._saveGeminiLiveModel,
                 helper: 'Gemini 4 Live is recommended. Choose a compatible Live model listed for your key. Extended Thinking can continue reasoning between spoken updates.' },
-            { label: 'Text Model', value: this._geminiHttpModel, preferred: catalog?.textLive, all: catalog?.screen || [],
+            { label: 'Text Model', value: this._geminiHttpModel, preferred: compatible(catalog?.textLive), all: screens,
                 currentModel: all.find(model => model.id === this._geminiHttpModel),
                 allowAdvanced: true, onSave: this._saveGeminiHttpModel,
                 helper: 'Live models answer typed questions with a spoken-answer transcript. HTTP text models are optional for exact code and formatting. Some require a paid tier. Gemini 2.5 Native Audio needs a separate screen model.' },
             { label: 'Screen Analysis Model', value: this._geminiScreenModel,
-                preferred: [{ id: 'same-as-text', displayName: 'Same as Text Model' }, ...(catalog?.screenLive || [])],
-                all: catalog?.screen || [], currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: true,
+                preferred: [...(sameAsText ? [{ id: 'same-as-text', displayName: 'Same as Text Model' }] : []), ...screenLive],
+                all: screens, currentModel: all.find(model => model.id === this._geminiScreenModel), allowAdvanced: true,
                 onSave: this._saveGeminiScreenModel,
                 helper: 'Live models return spoken-answer transcripts. Voice, text and screens share token limits when using the same model; paid audio output is billed even when silent.' },
         ] : [
-            { label: 'Text / Reasoning Model', value: this._groqModel, preferred: catalog?.chat, all, onSave: this._saveGroqModel },
-            { label: 'Screenshot / Vision Model', value: this._groqImageModel, preferred: catalog?.vision, all, onSave: this._saveGroqImageModel,
-                helper: 'The advanced list may include models without image input. Saved manual IDs are preserved.' },
-            { label: 'Audio Transcription Model', value: this._groqTranscriptionModel, preferred: catalog?.transcription,
-                all: catalog?.transcription || [], currentModel: all.find(model => model.id === this._groqTranscriptionModel),
+            { label: 'Text / Reasoning Model', value: this._groqModel, preferred: compatible(catalog?.chat, 'chat'), allowAdvanced: false,
+                currentModel: all.find(model => model.id === this._groqModel), onSave: this._saveGroqModel },
+            { label: 'Screenshot / Vision Model', value: this._groqImageModel, preferred: compatible(catalog?.vision, 'vision'), allowAdvanced: false,
+                currentModel: all.find(model => model.id === this._groqImageModel), onSave: this._saveGroqImageModel,
+                helper: 'Only models with confirmed image input are listed. Availability depends on your account.' },
+            { label: 'Audio Transcription Model', value: this._groqTranscriptionModel, preferred: compatible(catalog?.transcription, 'transcription'),
+                currentModel: all.find(model => model.id === this._groqTranscriptionModel),
                 allowAdvanced: false, onSave: this._saveGroqTranscriptionModel },
         ];
         const loading = !mistral && !freeai && (gemini ? this._geminiCatalogLoading : this._groqCatalogLoading);
@@ -1544,7 +1566,7 @@ export class MainView extends LitElement {
                             ${MISTRAL_MODELS.map(model => html`<option value=${model.id} ?selected=${model.id === this._mistralModel}>${model.displayName}${model.recommended ? ' (recommended)' : ''} · ${model.id}</option>`)}
                         </select>
                         <p>All choices support text and screenshots. Use a Studio API key from a workspace with API access and available usage. Check the workspace allowance in Mistral Admin. Small 4 reasoning is off; Large 4 uses low reasoning with a larger token budget and higher cost. End the session before changing models.</p>` : html`<details class="advanced-models"><summary>Advanced: model selection and capabilities</summary>
-                        ${fields.map(field => renderModelPicker(this, { ...field, stale: catalog?.stale === true }))}
+                        ${fields.map(field => renderModelPicker(this, { ...field, catalogLoaded: Boolean(catalog), stale: catalog?.stale === true }))}
                     </details>`}
                     <div class="config-note">${gemini ? 'Search preferences apply to the next session. Live audio and text/screen Search may differ after recovery; Session details shows each route.' : `Google Search is not available in ${label} mode. Its saved preference is retained for Gemini.`}</div>
                 </div>
@@ -1650,6 +1672,7 @@ export class MainView extends LitElement {
                     <button type="button" class="mode-link" @click=${this._openLocalHelp}>Local AI setup help</button>${this._renderLocalMode()}</div></details>`
                     : this._renderHostedProvider(this._mode === 'byok' ? 'gemini' : this._mode)}
             </fieldset>
+            ${this.sessionActive && this._mode === 'freeai' && this._freeaiVisionModel ? this._renderVisionCheck() : ''}
             ${this._mode !== 'local' ? html`<fieldset class="usage-guard" ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading}>
                 <legend>API usage</legend>
                 <label><input type="checkbox" .checked=${this._usageGuard === true} @change=${event => {
