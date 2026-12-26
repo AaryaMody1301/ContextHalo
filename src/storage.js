@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
+const { sanitizeTranscriptHistory, sanitizeMarkers } = require('./utils/sessionData');
 const { sanitizeConversationHistory, sanitizeScreenAnalysisHistory, sanitizeSessionProviderHistory } = require('./utils/providerHistoryPolicy');
 const MISTRAL_MODELS = require('./utils/mistralModels.json');
 
@@ -581,6 +582,32 @@ function mergeWindow(previous, incoming, rolling) {
 let lastCheckpoint = null;
 const TAIL_LIMIT = 16;
 
+const MAX_CONTEXT_TAIL = 64;
+
+function windowDigest(items) {
+    return createHash('sha256').update(JSON.stringify(items)).digest('hex');
+}
+
+// Keep a proof of the current rolling window, never the transcript itself.
+// Older renderers may submit the entire window again, including the prefix
+// already in the checkpoint. A changed or shifted prefix takes the full path.
+function checkpointWindow(items, limit) {
+    if (!items?.length) return { count: 0 };
+    const window = items.slice(-limit);
+    return { count: window.length, last: window.at(-1).timestamp, digest: windowDigest(window) };
+}
+
+function contextTail(base, previous, incoming) {
+    if (!incoming.length) return previous || [];
+    if (incoming.some((item, i) => i && item.timestamp < incoming[i - 1].timestamp)) return null;
+    if (!base.count || incoming[0].timestamp > base.last) return mergeWindow(previous, incoming, true);
+    if (incoming.length < base.count || windowDigest(incoming.slice(0, base.count)) !== base.digest) return null;
+    const delta = incoming.slice(base.count);
+    // Equal timestamps form one group. Never remove only part of that group.
+    if (delta.length && delta[0].timestamp <= base.last) return null;
+    return delta;
+}
+
 function fileVersion(file) {
     const stat = fs.statSync(file);
     return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
@@ -592,6 +619,7 @@ function writeCheckpoint(file, session) {
     try {
         if (fs.existsSync(file + '.pending')) fs.unlinkSync(file + '.pending');
         lastCheckpoint = { file, version: fileVersion(file), updated: session.lastUpdated,
+            liveTranscript: checkpointWindow(session.liveTranscript, 1000), markers: checkpointWindow(session.markers, 500),
             turn: session.conversationHistory.length, screen: session.screenAnalysisHistory.length };
     } catch {
         // The rename committed. A leftover tail is recognized on the next read.
@@ -610,6 +638,11 @@ function cleanEntry(entry) {
 function applyEntries(session, entries, retry = false) {
     if (!Array.isArray(entries)) throw historyReadError('SESSION_UNREADABLE');
     for (const entry of entries) {
+        if (!retry && entry?.kind === 'context') {
+            session.liveTranscript = mergeWindow(session.liveTranscript, entry.liveTranscript, true);
+            session.markers = mergeWindow(session.markers, entry.markers, true);
+            continue;
+        }
         const { kind, index, value } = cleanEntry(entry);
         const list = kind === 'turn' ? session.conversationHistory : session.screenAnalysisHistory;
         if (retry && index < list.length && JSON.stringify(list[index]) === JSON.stringify(value)) continue;
@@ -626,20 +659,37 @@ function readTail(file, updated) {
         || !pending.entries.length || pending.entries.length >= TAIL_LIMIT) throw historyReadError('SESSION_UNREADABLE');
     if (pending.lastUpdated <= updated) return null;
     if (pending.base !== updated) throw historyReadError('SESSION_UNREADABLE');
+    const contexts = pending.entries.filter(entry => entry?.kind === 'context');
+    if (contexts.length > 1) throw historyReadError('SESSION_UNREADABLE');
+    for (const { liveTranscript, markers } of contexts) {
+        if (!Array.isArray(liveTranscript) || !Array.isArray(markers) || liveTranscript.length + markers.length > MAX_CONTEXT_TAIL
+            || JSON.stringify(liveTranscript) !== JSON.stringify(sanitizeTranscriptHistory(liveTranscript))
+            || JSON.stringify(markers) !== JSON.stringify(sanitizeMarkers(markers))) throw historyReadError('SESSION_UNREADABLE');
+    }
     return pending;
 }
 
-function appendToCheckpoint(file, entry) {
+function appendToCheckpoint(file, entry, context) {
     const base = lastCheckpoint;
     if (base?.file !== file || !fs.existsSync(file) || fileVersion(file) !== base.version) return;
     const tail = readTail(file, base.updated);
     const entries = tail?.entries || [];
-    if (entries.length + 1 >= TAIL_LIMIT) return;
-    const next = cleanEntry(entry);
-    const expected = base[next.kind] + entries.filter(item => item.kind === next.kind).length;
-    if (next.index !== expected) return; // Recheck retries against the complete history.
+    if (context) {
+        const index = entries.findIndex(item => item.kind === 'context');
+        const prior = entries[index];
+        const liveTranscript = contextTail(base.liveTranscript, prior?.liveTranscript, sanitizeTranscriptHistory(context.liveTranscript));
+        const markers = contextTail(base.markers, prior?.markers, sanitizeMarkers(context.markers));
+        if (!liveTranscript || !markers || liveTranscript.length + markers.length > MAX_CONTEXT_TAIL) return;
+        entries[index < 0 ? entries.length : index] = { kind: 'context', liveTranscript, markers };
+    } else {
+        const next = cleanEntry(entry);
+        const expected = base[next.kind] + entries.filter(item => item.kind === next.kind).length;
+        if (next.index !== expected) return; // Recheck retries against the complete history.
+        entries.push(next);
+    }
+    if (entries.length >= TAIL_LIMIT) return;
     const lastUpdated = Math.max(Date.now(), (tail?.lastUpdated ?? base.updated) + 1);
-    const pending = { session: path.basename(file), base: base.updated, lastUpdated, entries: [...entries, next] };
+    const pending = { session: path.basename(file), base: base.updated, lastUpdated, entries };
     if (Buffer.byteLength(JSON.stringify(pending)) > 512 * 1024) return;
     return writeJsonFile(file + '.pending', pending);
 }
@@ -650,6 +700,12 @@ function saveSession(sessionId, data) {
     if (Array.isArray(data.historyEntries) && data.historyEntries.length === 1 && Object.keys(data).length === 1) {
         const saved = appendToCheckpoint(file, data.historyEntries[0]);
         if (saved !== undefined) return saved;
+    // A closing renderer can arrive after provider shutdown. Always checkpoint
+    // its last save so the JSON file alone includes all final turns and speech.
+    } else if (!data.finalize && data.rollingContext === true && Array.isArray(data.liveTranscript) && Array.isArray(data.markers)
+        && Object.keys(data).length === 3) {
+        const saved = appendToCheckpoint(file, null, data);
+        if (saved !== undefined) return saved;
     }
     const existing = getSession(sessionId);
     const session = {
@@ -659,8 +715,8 @@ function saveSession(sessionId, data) {
         lastUpdated: Math.max(Date.now(), (Number(existing?.lastUpdated) || 0) + 1),
         profile: data.profile ?? existing?.profile ?? null,
         customPrompt: data.customPrompt ?? existing?.customPrompt ?? null,
-        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: mergeWindow(existing?.liveTranscript, require('./utils/sessionData').sanitizeTranscriptHistory(data.liveTranscript), data.rollingContext === true) } : {}),
-        ...(Object.hasOwn(data, 'markers') ? { markers: mergeWindow(existing?.markers, require('./utils/sessionData').sanitizeMarkers(data.markers), data.rollingContext === true) } : {}),
+        ...(Object.hasOwn(data, 'liveTranscript') ? { liveTranscript: mergeWindow(existing?.liveTranscript, sanitizeTranscriptHistory(data.liveTranscript), data.rollingContext === true) } : {}),
+        ...(Object.hasOwn(data, 'markers') ? { markers: mergeWindow(existing?.markers, sanitizeMarkers(data.markers), data.rollingContext === true) } : {}),
         ...(Object.hasOwn(data, 'sessionPack') ? { sessionPack: require('./utils/sessionData').sanitizeSessionPack(data.sessionPack) } : {}),
         conversationHistory: sanitizeConversationHistory(data.conversationHistory || existing?.conversationHistory || []),
         screenAnalysisHistory: sanitizeScreenAnalysisHistory(data.screenAnalysisHistory || existing?.screenAnalysisHistory || []),

@@ -53,8 +53,8 @@ export class AssistantView extends LitElement {
             color: var(--text-primary);
         }
 
-        .route-note { color:var(--text-secondary); font-size:12px; overflow-wrap:anywhere; margin-bottom:6px; }
-        .speech-review { padding:8px 14px; border-bottom:1px solid var(--border); max-height:42vh; overflow:auto; }
+        .route-note { color:color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary)); font-size:13px; overflow-wrap:anywhere; margin-bottom:6px; }
+        .speech-review { flex:none; padding:8px 14px; border-bottom:1px solid var(--border); max-height:42vh; overflow:auto; }
         .speech-review textarea { width:100%; resize:vertical; box-sizing:border-box; background:var(--bg-elevated);
             border:1px solid var(--border-strong); border-radius:6px; color:inherit; font:inherit; padding:6px; }
         .response-container .unfinished {
@@ -435,10 +435,31 @@ export class AssistantView extends LitElement {
         .input-bar-inner { flex-basis:auto; padding:6px 8px; align-items:center; gap:8px; }
         .input-bar-inner textarea { min-height:38px; max-height:100px; height:38px; font-size:14px; line-height:1.4; }
         .analyze-btn { border-radius:8px; padding:7px 10px; height:32px; font-family:var(--font); }
-        .composer-state { display:flex; align-items:center; gap:10px; flex-shrink:0; min-height:24px; padding:0 12px 4px; font-size:13px; color:var(--text-secondary); }
-        .composer-state button { background:none; border:0; padding:2px; text-decoration:underline; color:var(--text-primary); cursor:pointer; font:inherit; }
+        .composer-state { display:flex; align-items:center; gap:10px; flex-shrink:0; min-height:24px; padding:0 12px 4px; font-size:13px; color:color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary)); }
+        .composer-state button { flex-shrink:0; background:none; border:0; padding:2px; text-decoration:underline; color:var(--text-primary); cursor:pointer; font:inherit; }
         .composer-state span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
         :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+        .speech-review + .response-container { min-height:0; }
+        .speech-review .compact-pause { display:none; }
+        @media (max-height:500px) {
+            .speech-review {
+                display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center;
+                gap:3px 10px; padding:4px 12px; font-size:13px;
+            }
+            .speech-review label { grid-column:1 / -1; }
+            .speech-review textarea { height:40px; resize:none; padding:3px 6px; line-height:16px; }
+            .speech-review .route-note { display:none; }
+            .speech-review .compact-pause { display:inline; }
+            .speech-review + .response-container { padding:2px 14px; }
+            .speech-review + .response-container .route-note { margin:0; }
+        }
+        @media (max-height:380px) {
+            .speech-review ~ .input-bar { padding-block:2px; }
+            .speech-review ~ .input-bar .input-bar-inner { padding-block:2px; }
+            .speech-review ~ .input-bar textarea { min-height:24px; height:24px; }
+            .speech-review + .response-container { line-height:1.3; }
+            .speech-review + .response-container p { margin:0 0 4px; }
+        }
         @media (max-height:400px) { .tools-dialog { inset:8px; } .tools-heading { padding:8px 12px; } .secondary-body { padding:12px; } }
         @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
     `;
@@ -449,10 +470,11 @@ export class AssistantView extends LitElement {
         ocr: { state: true },
         sources: { attribute: false }, lookup: { state: true }, attachment: { state: true },
         answerRoute: { attribute: false },
+        screenFollowUp: { attribute: false },
+        onDismissScreen: { attribute: false },
         pendingSpeech: { attribute: false },
         onDismissSpeech: { type: Function },
         freeaiRoute: { type: String },
-        freeaiVision: { type: String },
         providerMode: { type: String },
         freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
@@ -641,7 +663,7 @@ export class AssistantView extends LitElement {
         const held = this.pendingSpeech;
         if (!held || this.providerMode !== 'freeai') return '';
         return html`<section class="speech-review" aria-label="Review speech">
-            <label for="held-speech">Review for FreeAI · ${this.freeaiRoute} · recent turns${this.freeaiShareContext ? ' and shared context' : ''}</label>
+            <label for="held-speech">Review for FreeAI · ${this.freeaiRoute} · recent turns${this.freeaiShareContext ? ' and shared context' : ''}<span class="compact-pause"> · Transcription paused</span></label>
             <textarea id="held-speech" rows="2" maxlength="32000" .value=${held.text} ?disabled=${this.sending}
                 @input=${event => { held.text = event.target.value; this.requestUpdate(); }}></textarea>
             <div class="preview-actions">
@@ -836,7 +858,7 @@ export class AssistantView extends LitElement {
     renderPreview() {
         if (!this.preview) return null;
         const { canvas, provider } = this.preview;
-        const destination = { byok: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: 'FreeAI', local: 'Local AI' }[provider];
+        const destination = { byok: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: this.ocr ? 'FreeAI' : 'FreeAI Coding', local: 'Local AI' }[provider];
         return html`<dialog class="preview-dialog" aria-labelledby="preview-title" @cancel=${this.closePreview}>
             <header>
                 <h2 id="preview-title">Ask about this area</h2>
@@ -861,8 +883,7 @@ export class AssistantView extends LitElement {
                 </div>
             </div>
             <div class="question-pane">
-                <label for="area-question">Question for ${destination}${provider === 'freeai' ? ' · ' + (this.ocr
-                    ? this.freeaiRoute : this.freeaiVision || (this.freeaiRoute === 'coding' ? 'Coding' : 'no vision model')) : ''}</label>
+                <label for="area-question">Question for ${destination}${provider === 'freeai' && this.ocr ? ' · ' + this.freeaiRoute : ''}</label>
                 ${provider === 'freeai' && !this.ocr && !this.attachment && !this.lookup
                     ? html`<button class="copy-btn" @click=${this.readPreviewText}>Read text on this PC</button>` : ''}
                 <textarea id="area-question" rows="3" maxlength="32000" placeholder="What should I check here?"
@@ -874,7 +895,7 @@ export class AssistantView extends LitElement {
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
                         ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked
-                            || (this.ocr ? !this.ocr.text.trim() : provider === 'freeai' && this.freeaiRoute !== 'coding' && !this.freeaiVision)}>${this.ocr ? 'Send text to ' : 'Send to '}${destination}</button>
+                            || Boolean(this.ocr && !this.ocr.text.trim())}>${this.ocr ? 'Send text to ' : 'Send to '}${destination}</button>
                 </div>
             </div>
         </dialog>`;
@@ -1058,7 +1079,9 @@ export class AssistantView extends LitElement {
             ${this.renderPreview()}
             ${this.renderSpeechReview()}
             <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}>
-                ${this.answerRoute ? html`<div class="route-note">Requested ${this.answerRoute.requestedModel} · Reported ${this.answerRoute.reportedModel || 'undisclosed'}</div>` : ''}
+                ${this.answerRoute ? html`<div class="route-note">${this.answerRoute.reportedModel !== undefined
+                    ? `Requested ${this.answerRoute.requestedModel} · Reported ${this.answerRoute.reportedModel || 'undisclosed'}`
+                    : `Model · ${this.answerRoute.requestedModel}`}</div>` : ''}
                 ${this.incomplete ? html`<div role="status" class="unfinished">${this.receiving ? 'Receiving answer…' : 'Incomplete · Not saved to History'}</div>` : ''}
                 <div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
             <div class="response-toolbar">
@@ -1082,14 +1105,15 @@ export class AssistantView extends LitElement {
                     @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
+                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
                 <button class="copy-btn" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 
             <div class="input-bar">
                 <div class="input-bar-inner">
                     <textarea id="textInput" rows="2" maxlength="32000"
-                        aria-label="Ask about this live session" placeholder="Ask about this live session..."
+                        aria-label="Ask about this live session" placeholder=${this.providerMode === 'freeai' && this.freeaiRoute === 'smart'
+                            ? 'Ask Smart or start with /chat, /code or /reason' : 'Ask about this live session...'}
                         .value=${this.draft} @input=${event => { this.draft = event.target.value; this.sendError = ''; this._publishDraft(); }}
                         @keydown=${this.handleTextKeydown}></textarea>
                     <button type="button" class="send-btn" aria-label=${this.sending ? 'Cancel message' : 'Send message'}
@@ -1098,7 +1122,11 @@ export class AssistantView extends LitElement {
                 </div>
             </div>
             <div class="composer-state ${this.sendError || this.analysisError ? 'error' : ''}">
-                <span role="status">${this.sendError ? 'Message not sent. Your draft is kept.' : this.analysisError ? 'Screen analysis needs attention.' : this.isAnalyzing ? 'Waiting for a complete screen answer. Cancel stops the request.' : this.sending ? 'Waiting for the provider. Your draft is kept.' : 'Enter to send. Shift+Enter for a new line.'}</span>
+                <span role="status">${this.sendError ? 'Message not sent. Your draft is kept.' : this.analysisError ? 'Screen analysis needs attention.' : this.isAnalyzing ? 'Waiting for a complete screen answer. Cancel stops the request.' : this.sending ? 'Waiting for the provider. Your draft is kept.' : this.screenFollowUp
+                    ? 'Screen follow-ups available until ' + new Date(this.screenFollowUp.expiresAt).toLocaleTimeString()
+                    : 'Enter to send. Shift+Enter for a new line.'}</span>
+                ${this.screenFollowUp ? html`<button type="button" @click=${this.onDismissScreen}
+                    aria-label="Clear screen context for follow-ups">Clear screen context</button>` : ''}
                 ${this.sendError || this.analysisError ? html`<button type="button" @click=${() => this.onShowError?.(this.sendError || this.analysisError, this.sendError ? 'text' : 'screen')}>Details</button>` : ''}
             </div>
         `;

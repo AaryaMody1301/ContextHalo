@@ -137,6 +137,33 @@ async function extendedWindowsAcceptance(window, directory) {
     verify(minimum.composer && minimum.analyze && minimum.headerButtons && minimum.answerHeight>=100 && !minimum.horizontalOverflow && minimum.statusHeight<=40, 'Minimum HUD keeps essential controls, at least 100px answer space, and one concise status row');
     verify(minimum.sidebarWidth === 0 && minimum.answerWidth >= minimum.width - 40, 'Compact interview uses the full window width and removes hidden navigation from layout');
     await capture('hud-minimum-expanded'); // Matching baseline viewport/long-error state, tools are no longer cramped inline.
+    const reviewFits = await evaluate(`(async () => {
+        const app = document.querySelector('context-halo-app');
+        const view = app.shadowRoot.querySelector('assistant-view');
+        const root = view.shadowRoot;
+        const original = { providerMode: view.providerMode, pendingSpeech: view.pendingSpeech,
+            screenFollowUp: view.screenFollowUp, freeaiRoute: view.freeaiRoute, answerRoute: view.answerRoute };
+        try {
+            Object.assign(view, { providerMode: 'freeai', freeaiRoute: 'smart',
+                pendingSpeech: { text: 'A synthetic question' }, screenFollowUp: { expiresAt: Date.now() + 120000 },
+                answerRoute: { requestedModel: 'auto/coding:free', reportedModel: 'fixture/model' } });
+            await view.updateComplete;
+            const visible = selector => {
+                const control = root.querySelector(selector);
+                if (!control) return false;
+                const r = control.getBoundingClientRect();
+                return r.height >= 20 && r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1
+                    && r.top >= 0 && root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === control;
+            };
+            return ['#held-speech', '.speech-review .copy-btn', '.speech-review .preview-submit',
+                '#textInput', '[aria-label="Clear screen context for follow-ups"]'].every(visible)
+                && root.querySelector('#responseContainer').clientHeight >= 32;
+        } finally {
+            Object.assign(view, original);
+            await view.updateComplete;
+        }
+    })()`);
+    verify(reviewFits, 'Speech review, Discard, Send, typing and Clear remain reachable at minimum size');
     // The display and provider stay synthetic. Exercise real pointer capture,
     // modal focus and cancellation at the smallest supported HUD size.
     window.focus();

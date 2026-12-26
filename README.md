@@ -148,7 +148,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.1 maintenance notes](docs/RELEASE_1_1_1.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.2 maintenance notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
@@ -156,15 +156,15 @@ Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.c
 - **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
 - **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
 
-**Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local programming cues and the latest successful topic for short follow-ups to choose Coding or Chat. Type `/reason` followed by a question for Reasoning. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
+**Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local programming cues and the latest successful topic for short follow-ups to choose Coding or Chat. In Smart, start one typed question with `/code`, `/chat` or `/reason` to choose that route. Spoken commands stay text. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
 
-**Check vision models** explicitly requests the authenticated [catalog](https://www.freeai.com/openapi.json). Select a free model with advertised vision support before using screenshots in Smart, Chat or Reasoning. Coding retains its original screen route when no model is selected. Recheck selected models after restarting the app, changing keys or six hours. During a session, use **Recheck selected vision model** on Home. This checks availability without sending an image. FreeAI responses respect smaller advertised output limits. A failed request never silently changes provider or resends the image.
+**Analyze Screen** is available in every FreeAI answer mode. Screenshots and masked image crops use `auto/coding:free` without changing the text or speech selection. The old separate vision selection is ignored. **Check Coding limits** optionally requests the [catalog](https://www.freeai.com/openapi.json) using your saved key. A fresh compatible listing can lower the screenshot output budget for up to six hours. The check sends no image. Actual image support depends on the upstream route. A failed request never silently changes provider or resends the image.
 
 **Preview area → Read text on this PC** runs Windows OCR on the masked crop. Review and edit the text, then send only the text and question to FreeAI. No image, source attachment, previous turns or session notes accompany that request. Requires Windows PowerShell and an installed Windows OCR language. Extraction errors keep the image local.
 
 Enable **Review speech** to edit or discard each transcript before sending. The first pending phrase stays in the HUD. New transcription submissions pause until you send or discard it. If sending fails, **Review speech** brings you back to the editable text. Only **Send to FreeAI** submits it again. Groq still receives audio first if selected. Submitted speech follows the text routing and context settings.
 
-For a separate opt-in compatibility check, launch the EXE with `--provider-benchmark --freeai-only`. This uses the saved FreeAI key and up to four synthetic inferences, one each for Chat, Coding, Reasoning and a selected vision model. The image case makes one additional catalog lookup if configured. Access or quota failures stop the run. Reports in the app’s benchmarks directory include timing, fixture correctness, available token counts and model IDs. They omit FreeAI answer bodies. Never run a live benchmark without account approval.
+For a separate opt-in compatibility check, launch the EXE with `--provider-benchmark --freeai-only`. This uses the saved FreeAI key and up to four synthetic inferences, three typed cases for Chat, Coding and Reasoning plus one synthetic invoice image on Coding. It skips catalog discovery. Access or quota failures stop the run. Reports in the app’s benchmarks directory include timing, fixture correctness, available token counts and model IDs. They omit FreeAI answer bodies. Never run a live benchmark without account approval.
 
 FreeAI [documents a limit of two active tasks](https://www.freeai.com/docs/errors) across the account. ContextHalo serializes voice and text, with one separate screen request. A task limit or HTTP 429 pauses FreeAI requests until the indicated time, or for 30 seconds if there is no delay. Speech captured during the pause is discarded. Repeat your question when the pause ends. A Groq transcription limit alone leaves text and screenshots available.
 
@@ -185,6 +185,10 @@ Use a Studio API key from a workspace with API access. On HTTP 402, Session deta
 Text and screen failures show their sanitized explanation directly in Session details, including the model, known HTTP status and retry availability.
 
 Gemini, Groq, FreeAI and Mistral screen requests include bounded recent question context from the current session when available. Speech context expires after two minutes. The selected image remains the primary evidence, and missing questions or unreadable details prompt clarification.
+
+For Gemini typed requests, Groq, FreeAI, Mistral and Local AI, a related follow-up can use the latest screen answer for up to two minutes. ContextHalo sends bounded answer text without the original pixels. Choose **Clear** in the session, change topics or end the session to stop reusing that answer and its related turns. A new screen result replaces the old one. Google Search answers are excluded. This rule governs future requests made by the app. It leaves saved History and requests already sent unchanged.
+
+Choose the response style on Home before starting. The session uses that style for voice and typed requests. End the session to change it. Text appears as soon as available. Each request updates independently while the answer streams.
 
 ### Request composition
 

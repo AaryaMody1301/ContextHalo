@@ -103,6 +103,11 @@ function classifyFreeAiFailure(error, operation) {
 
 async function streamFreeAi(options) {
     const requestedModel = options.requestedModel ?? FREEAI_MODEL;
+    const hasImage = options.image || options.messages?.some(message => Array.isArray(message?.content)
+        && message.content.some(part => part?.type === 'image_url' || part?.image_url));
+    if (hasImage && requestedModel !== FREEAI_MODEL) {
+        throw new FreeAiError('FreeAI screen images require Coding. No image was sent.', 'invalid-configuration');
+    }
     if (!validModelId(requestedModel)) throw new FreeAiError('Choose a valid FreeAI route.', 'invalid-configuration');
     try {
         return await requestFreeAi(options, requestedModel);

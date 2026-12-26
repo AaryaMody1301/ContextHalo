@@ -3,8 +3,10 @@ const path = require('path');
 const { randomBytes } = require('node:crypto');
 const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
-const { isReviewedScreen, reviewedScreenInstruction, runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
-const { getSystemPrompt } = require('./prompts');
+const { screenFollowUp, isReviewedScreen, reviewedScreenInstruction, runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
+const { whisperTranscriptText } = require('./whisperTranscript');
+const { localClarification } = require('./localFollowUp');
+const { getLocalSystemPrompt } = require('./prompts');
 const { sendToRenderer, initializeNewSession, saveConversationTurn, saveScreenAnalysis } = require('./gemini');
 const {
     ensureNativeBinary,
@@ -58,25 +60,17 @@ let vadRemainder = Buffer.alloc(0);
 let resampleRemainder = Buffer.alloc(0);
 
 function resample24kTo16k(inputBuffer) {
-    const combined = Buffer.concat([resampleRemainder, inputBuffer]);
-    const inputSamples = Math.floor(combined.length / 2);
-    const outputSamples = Math.floor((inputSamples * 2) / 3);
-    const outputBuffer = Buffer.alloc(outputSamples * 2);
-
-    for (let i = 0; i < outputSamples; i++) {
-        const sourcePosition = (i * 3) / 2;
-        const sourceIndex = Math.floor(sourcePosition);
-        const fraction = sourcePosition - sourceIndex;
-        const firstSample = combined.readInt16LE(sourceIndex * 2);
-        const secondSample = sourceIndex + 1 < inputSamples ? combined.readInt16LE((sourceIndex + 1) * 2) : firstSample;
-        const interpolated = Math.round(firstSample + fraction * (secondSample - firstSample));
-        outputBuffer.writeInt16LE(Math.max(-32768, Math.min(32767, interpolated)), i * 2);
+    // Three 24 kHz samples produce exactly two 16 kHz samples. Keep the
+    // fractional phase (including a split int16) across arbitrary IPC packets.
+    const combined = resampleRemainder.length ? Buffer.concat([resampleRemainder, inputBuffer]) : inputBuffer;
+    const groups = Math.floor(combined.length / 6);
+    const outputBuffer = Buffer.alloc(groups * 4);
+    for (let input = 0, output = 0; input < groups * 6; input += 6, output += 4) {
+        outputBuffer.writeInt16LE(combined.readInt16LE(input), output);
+        const midpoint = (combined.readInt16LE(input + 2) + combined.readInt16LE(input + 4)) / 2;
+        outputBuffer.writeInt16LE(Math.round(midpoint), output + 2);
     }
-
-    const consumedInputSamples = Math.ceil((outputSamples * 3) / 2);
-    const remainderStart = consumedInputSamples * 2;
-    resampleRemainder = remainderStart < combined.length ? combined.slice(remainderStart) : Buffer.alloc(0);
-
+    resampleRemainder = Buffer.from(combined.subarray(groups * 6));
     return outputBuffer;
 }
 
@@ -166,7 +160,7 @@ async function transcribeAudio(pcm16kBuffer) {
     const wavBuffer = createWavBuffer(pcm16kBuffer);
     const formData = new FormData();
     formData.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'speech.wav');
-    formData.append('response_format', 'json');
+    formData.append('response_format', 'verbose_json');
     formData.append('temperature', '0.0');
     formData.append('language', currentLanguage || 'en');
 
@@ -180,9 +174,7 @@ async function transcribeAudio(pcm16kBuffer) {
         throw new Error(`Whisper server returned HTTP ${response.status}`);
     }
 
-    const result = await response.json();
-    const text = result.text?.trim() || '';
-    return text;
+    return whisperTranscriptText(await response.json());
 }
 
 function handleSpeechEnd(audioData) {
@@ -288,7 +280,8 @@ async function requestLlama(messages, onText) {
 }
 
 async function sendToLlama(transcription) {
-    let requestHistory = [...localConversationHistory];
+    const screen = screenFollowUp.instruction(transcription);
+    let requestHistory = localConversationHistory.filter(screenFollowUp.canReplay);
     requestHistory.push({
         role: 'user',
         content: transcription.trim(),
@@ -297,22 +290,26 @@ async function sendToLlama(transcription) {
     requestHistory = trimLocalHistory(requestHistory);
 
     try {
-        const messages = [{ role: 'system', content: currentSystemPrompt || 'You are a helpful assistant.' }, ...requestHistory];
+        const messages = [{ role: 'system', content: (currentSystemPrompt || 'You are a helpful assistant.') + screen }, ...requestHistory];
 
         let isFirst = true;
-        const fullText = await requestLlama(messages, text => {
-            sendToRenderer(isFirst ? 'new-response' : 'update-response', text);
+        const clarification = !screen && localClarification(transcription);
+        if (clarification) sendToRenderer('new-response', clarification, getRequestMetadata());
+        const fullText = clarification || await requestLlama(messages, text => {
+            sendToRenderer(isFirst ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), model: llamaModel });
             isFirst = false;
         });
 
         assertCurrentRequest();
         if (fullText.trim()) {
-            localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), { role: 'assistant', content: fullText.trim() }]);
+            const answer = { role: 'assistant', content: fullText.trim() };
+            screenFollowUp.link(requestHistory.at(-1), answer);
+            localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), answer]);
             saveConversationTurn(transcription, fullText);
         }
 
         sendToRenderer('update-status', 'Listening...');
-        return fullText;
+        return clarification ? { text: fullText } : { text: fullText, model: llamaModel };
     } catch (error) {
         console.warn('[LocalAI] Llama error:');
         sendToRenderer('update-status', 'Local AI error: ' + error.message);
@@ -485,7 +482,7 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
     try {
         currentLanguage = String(language || 'en').split('-')[0] || 'en';
         if (audioEnabled && /\.en$/.test(whisperModel) && currentLanguage !== 'en') throw new Error('The selected local Whisper model is English-only. Select English or use Gemini/Groq for this language.');
-        currentSystemPrompt = getSystemPrompt(profile, customPrompt, false);
+        currentSystemPrompt = getLocalSystemPrompt(profile, customPrompt);
         llamaModel = model;
 
         const nativeFiles = await prepareNativeFiles(model, whisperModel, controller.signal, value => { stage = value; }, { offline, cpuOnly }, audioEnabled, whisperOnly);
@@ -659,7 +656,7 @@ async function sendLocalText(text) {
 
     try {
         const answer = await sendToLlama(text);
-        return { success: true, text: answer, model: llamaModel };
+        return { success: true, ...answer };
     } catch (error) {
         return { success: false, error: error.message };
     }
@@ -710,7 +707,7 @@ async function sendLocalImage(base64Data, prompt) {
         ],
     };
 
-    let requestHistory = [...localConversationHistory];
+    let requestHistory = localConversationHistory.filter(screenFollowUp.canReplay);
     requestHistory.push({ role: 'user', content: prompt });
     requestHistory = trimLocalHistory(requestHistory);
 
@@ -725,13 +722,12 @@ async function sendLocalImage(base64Data, prompt) {
 
         let isFirst = true;
         const fullText = await requestLlama(messages, text => {
-            sendToRenderer(isFirst ? 'new-response' : 'update-response', text);
+            sendToRenderer(isFirst ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), model: llamaModel });
             isFirst = false;
         });
 
         assertCurrentRequest();
         if (fullText.trim()) {
-            localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), { role: 'assistant', content: fullText.trim() }]);
             saveScreenAnalysis(prompt, fullText, llamaModel);
         }
 

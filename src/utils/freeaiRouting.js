@@ -2,6 +2,11 @@
 const ROUTES = Object.freeze({ chat: 'auto/chat:free', coding: 'auto/coding:free', reasoning: 'auto/reasoning:free' });
 const freeAiModes = ['coding', 'smart', 'chat', 'reasoning'];
 const programming = [
+    // Match specific terms, not isolated words like "code", "graph", "index" or "design".
+    /\b(?:binary search|merge sort|heap sort|quick sort|dynamic programming|depth[- ]first search|breadth[- ]first search|sliding window algorithm|dijkstra|(?:lru|lfu) cache|hash tables?|priority queues?|thread[- ]safe|trie|(?:rate limiter|rate limiting)|database index(?:es)?|database indices)\b/i,
+    /\b(?:graph|tree)\b.{0,55}\b(?:traversal|cycles?|shortest paths?)\b|\b(?:cycles?|shortest paths?)\b.{0,55}\b(?:graph|tree)\b/i,
+    /\b(?:design|implement|build|debug|create|test|integrate|optimi[sz]e)\b.{0,48}\b(?:api|endpoint|webhook|microservice|database schema|cache|mutex|parser|compiler|middleware)\b/i,
+    /\bO\((?:1|n|log|[nmk]\s*[\^*+])[^)]{0,36}\)/,
     /\b(?:debug(?:ging)?|refactor|unit tests?|stack trace|syntax error|compiler|typeerror|referenceerror|traceback|regex|pseudocode|algorithm|big[- ]o|time complexity)\b/i,
     /\b(?:typescript|javascript|python|golang|sql|npm|git (?:commit|merge|rebase)|pull request|code snippet|source code)\b|\bC(?:\+\+|#)(?!\w)/i,
     /\b(?:write|fix|review|explain|optimi[sz]e|test|implement|add) (?:the |a |this |my )?(?:function|method|code|query|bug|script|tests?)\b/i,
@@ -16,8 +21,10 @@ const technicalFollowUp = /\b(?:empty inputs?|null|undefined|edge cases?|the tes
 
 function textRoute(mode, text, previous, voice = false) {
     if (mode !== 'smart') return { model: ROUTES[mode] || ROUTES.coding, prompt: text };
-    if (!voice && /^\/reason\s+\S/i.test(text)) {
-        return { model: ROUTES.reasoning, prompt: text.replace(/^\/reason\s+/i, '') };
+    const command = !voice && /^\/(chat|code|reason)\s+(?=\S)/i.exec(text);
+    if (command) {
+        const override = { chat: ROUTES.chat, code: ROUTES.coding, reason: ROUTES.reasoning };
+        return { model: override[command[1].toLowerCase()], prompt: text.slice(command[0].length) };
     }
     const followUp = previous === ROUTES.coding && text.length <= 180 && (continuation.test(text) || technicalFollowUp.test(text));
     return { model: programming.some(pattern => pattern.test(text)) || followUp ? ROUTES.coding : ROUTES.chat, prompt: text };
@@ -30,29 +37,24 @@ function validModelId(id) {
 
 function freeAiVisionCatalog(body) {
     if (!Array.isArray(body?.data) || body.data.length > 4096) throw new Error('Invalid FreeAI model list');
-    const models = new Map();
-    for (const model of body.data) {
-        const id = model?.id;
-        if (!validModelId(id)) continue;
-        // Reject duplicate IDs, even when only one row claims vision support.
-        if (models.has(id) || model.free !== true || model.capabilities?.vision !== true
-            || model.capabilities?.streaming === false || model.capabilities?.tool_selection_only === true) {
-            models.set(id, null);
-            continue;
-        }
-        const entry = { id };
+    const matches = body.data.filter(model => model?.id === ROUTES.coding);
+    const model = matches[0];
+    const vision = [];
+    // Duplicate and conflicting rows are never authoritative.
+    if (matches.length === 1 && model.free === true && model.capabilities?.vision === true
+        && model.capabilities?.streaming !== false && model.capabilities?.tool_selection_only !== true) {
+        const entry = { id: ROUTES.coding };
         if (Number.isSafeInteger(model.max_output_tokens) && model.max_output_tokens > 0) entry.maxOutputTokens = model.max_output_tokens;
         if (Number.isSafeInteger(model.context_length) && model.context_length > 0) entry.contextLength = model.context_length;
-        models.set(id, entry);
+        vision.push(entry);
     }
-    const vision = [...models.values()].filter(Boolean);
-    return { provider: 'freeai', vision: vision.sort((a, b) => a.id.localeCompare(b.id)) };
+    return { provider: 'freeai', vision };
 }
 
 function validFreeAiSetting(key, value) {
     switch (key) {
         case 'freeaiRoute': return freeAiModes.includes(value);
-        case 'freeaiVisionModel': return value === '' || validModelId(value);
+        case 'freeaiVisionModel': return value === ''; // Clear legacy screenshot overrides.
         case 'freeaiSpeech': return ['local', 'groq'].includes(value);
         case 'freeaiReviewSpeech':
         case 'freeaiShareContext': return typeof value === 'boolean';

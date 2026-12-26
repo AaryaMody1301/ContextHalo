@@ -1,3 +1,4 @@
+import { displayModelId } from '../app/responseStateRenderer.js';
 import { RESPONSE_MODES, getRealtimeState, setResponseMode } from '../../utils/realtimeContextRenderer.js';
 import { loadContextState, getContextState, selectionKey, refreshCaptureSources, setCaptureSource, setPackField, captureClipboardText, clearClipboardContext, setCloudContextSharing } from '../../utils/contextCaptureRenderer.js';
 import { GEMINI_DEFAULTS, GROQ_DEFAULTS, renderModelPicker } from '../../utils/dynamicModelRegistryRenderer.js';
@@ -635,7 +636,9 @@ export class MainView extends LitElement {
             line-height: var(--line-height);
         }
         .launch-card { padding:20px; border:1px solid var(--border-strong); border-radius:12px; background:var(--bg-surface); display:grid; gap:12px; }
-        .launch-heading { display:flex; justify-content:space-between; align-items:center; gap:20px; }
+        .launch-actions { display:flex; align-items:flex-start; flex-wrap:wrap; gap:10px; }
+        .session-summary { margin:0; text-wrap:balance; color:var(--text-primary); font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+        .launch-card .launch-actions .launch-option { min-height:44px; color:var(--text-primary); }
         .launch-heading h2 { font-size:20px; line-height:1.35; margin:0; color:var(--text-primary); }
         .primary-action { flex-shrink:0; min-width:172px; text-align:center; }
         .start-button { background:var(--accent); color:var(--bg-app); min-height:44px; }
@@ -663,14 +666,27 @@ export class MainView extends LitElement {
         @media (max-width:800px) {
             :host { padding:48px 20px 28px; }
             .launch-card { padding:16px; }
-            .launch-heading { flex-wrap:wrap; gap:12px; }
+            .launch-actions .primary-action { min-width:136px; }
+            .launch-card .launch-actions .launch-option { padding-inline:8px; }
             .setup-choices { grid-template-columns:1fr; gap:16px; }
+        }
+        @media (min-width:620px) and (max-width:700px) {
+            .launch-actions { flex-wrap:nowrap; }
+            .launch-card .launch-actions .launch-option { min-width:0; white-space:normal; line-height:1.35; }
+        }
+        @media (max-height:430px) {
+            :host { padding-top:42px; }
+            .form-wrapper { gap:8px; }
+            .page-title { margin:4px 0; font-size:17px; }
+            .launch-card { padding:12px; gap:7px; }
+            .launch-heading h2 { font-size:16px; }
+            .launch-card .form-hint { margin:0; }
         }
         @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
     `;
 
     static properties = {
-        unsavedSession: { type: Boolean }, sessionActive: { type: Boolean },
+        unsavedSession: { type: Boolean }, sessionActive: { type: Boolean }, screenOnly: { type: Boolean },
         onOpenSettings: { type: Function },
         _configurationLoading: { state: true }, _setupOpen: { state: true },
         _startPending: { state: true },
@@ -703,7 +719,6 @@ export class MainView extends LitElement {
         _groqKey: { state: true },
         _freeaiKey: { state: true },
         _freeaiRoute: { state: true },
-        _freeaiVisionModel: { state: true },
         _freeaiReviewSpeech: { state: true },
         _freeaiVision: { state: true },
         _checkingVision: { state: true },
@@ -713,6 +728,8 @@ export class MainView extends LitElement {
         _mistralKey: { state: true },
         _mistralModel: { state: true },
         _geminiLiveModel: { state: true },
+        _geminiHttpModel: { state: true },
+        _groqTranscriptionModel: { state: true },
         _geminiScreenModel: { state: true },
         _groqModel: { state: true },
         _groqImageModel: { state: true },
@@ -759,7 +776,6 @@ export class MainView extends LitElement {
         this._groqKey = '';
         this._freeaiKey = '';
         this._freeaiRoute = 'coding';
-        this._freeaiVisionModel = '';
         this._freeaiReviewSpeech = false;
         this._freeaiVision = null;
         this._freeaiSpeech = 'local';
@@ -810,7 +826,6 @@ export class MainView extends LitElement {
 
             this._savedKeys = { gemini: credentialStatus.gemini === true, groq: credentialStatus.groq === true, mistral: credentialStatus.mistral === true, freeai: credentialStatus.freeai === true };
             this._freeaiRoute = prefs.freeaiRoute || 'coding';
-            this._freeaiVisionModel = prefs.freeaiVisionModel || '';
             this._freeaiReviewSpeech = prefs.freeaiReviewSpeech === true;
             this._freeaiSpeech = prefs.freeaiSpeech === 'groq' ? 'groq' : 'local';
             this._freeaiShareContext = prefs.freeaiShareContext === true;
@@ -890,7 +905,8 @@ export class MainView extends LitElement {
         const version = ++this._configurationVersion;
         this._saveState = 'saving';
         this._saveError = '';
-        const write = () => kind === 'profile' ? this.onProfileChange(value)
+        const write = () => kind === 'response' ? setResponseMode(value)
+            : kind === 'profile' ? this.onProfileChange(value)
             : kind === 'gemini-models' ? contextHalo.storage.setGeminiModels(value)
             : kind === 'config' ? contextHalo.storage.updateConfig(key, value) : contextHalo.storage.updatePreference(key, value);
         const pending = this._configurationWrites.catch(() => {}).then(async () => {
@@ -1217,32 +1233,68 @@ export class MainView extends LitElement {
         if (this._audioMode === 'off' && this._mode !== 'mistral') {
             return 'Meeting audio is off. To capture other participants, choose Speaker Only under Settings → Audio Input.';
         }
-        if (this._mode === 'freeai') return this._freeaiSpeech === 'groq'
-            ? 'Groq receives speech clips. FreeAI receives transcripts, questions and requested screenshots.'
-            : 'Whisper runs on this PC. FreeAI receives transcripts, questions and requested screenshots.';
+        if (this._mode === 'freeai') {
+            const speech = this._freeaiSpeech === 'groq' ? 'Groq receives speech clips.' : 'Whisper runs on this PC.';
+            const transcripts = this._freeaiReviewSpeech ? 'transcripts you approve' : 'transcripts';
+            return speech + ' FreeAI receives ' + transcripts + ', questions and requested screenshots.';
+        }
         if (this._mode === 'local' && this._localOffline) return 'Offline is selected. Start checks the cached runners and models.';
         if (this._mode === 'local') return 'Start checks your local runners and models. First use may require downloads.';
         return this._mode === 'byok' ? 'Gemini Live checks access when connecting. Text and screen access are checked on use.'
             : 'Start opens the session. Your provider checks key and model access on each request.';
     }
 
+    _sessionSummary() {
+        const style = { instant: 'Instant', detailed: 'Detailed' }[getRealtimeState().responseMode] || 'Balanced';
+        const silent = this._mode === 'mistral' || this._audioMode === 'off' || (this.sessionActive && this.screenOnly);
+        let speech = { byok: 'Gemini Live', local: 'Local Whisper', groq: 'Groq Whisper' }[this._mode];
+        if (this._mode === 'freeai') {
+            const route = { smart: 'Smart', chat: 'Chat', reasoning: 'Reasoning' }[this._freeaiRoute] || 'Coding';
+            speech = this._freeaiSpeech === 'groq' ? 'Groq Whisper' : 'Local Whisper';
+            if (this._freeaiReviewSpeech) speech += ' with review';
+            return `FreeAI ${route} · ${style} · ${silent ? 'Audio off' : speech} · Screens use Coding`;
+        }
+        const provider = { byok: 'Gemini', local: 'Local AI', groq: 'Groq', mistral: 'Mistral' }[this._mode];
+        let text = this._mistralModel;
+        let screen;
+        if (this._mode === 'byok') {
+            text = this._geminiHttpModel;
+            screen = this._geminiScreenModel === 'same-as-text' ? text : this._geminiScreenModel;
+            speech = displayModelId(this._geminiLiveModel) || speech;
+        } else if (this._mode === 'groq') {
+            text = this._groqModel;
+            screen = this._groqImageModel;
+            speech = displayModelId(this._groqTranscriptionModel) || speech;
+        } else if (this._mode === 'local') {
+            const preset = LOCAL_LLM_PRESETS.find(item => item.value === this._localLlmModel);
+            const label = preset?.label.split(' — ')[0] || 'Custom model';
+            return [provider, label, style, silent ? 'Audio off' : 'Whisper ' + (this._whisperModel || '')].join(' · ');
+        }
+        const models = [displayModelId(text), screen && screen !== text && displayModelId(screen) && 'Screen ' + screen];
+        return [provider, ...models, style, silent ? 'Audio off' : 'Voice ' + speech].filter(Boolean).join(' · ');
+    }
+
     _renderLaunch() {
         const provider = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral', freeai: 'FreeAI' }[this._mode] || 'Provider';
-        const audio = this._mode === 'mistral' ? 'Text and screenshots; audio off'
+        const audio = this._mode === 'mistral' || (this.sessionActive && this.screenOnly) ? 'Audio off'
             : { off: 'Audio off', speaker_only: 'Speaker audio', mic_only: 'Microphone', both: 'Microphone and speaker audio' }[this._audioMode] || 'Audio input';
         const { captureState, captureSourceUnavailable, sessionPack } = getContextState();
         const notes = !sessionPack?.notes?.trim() ? 'No session notes'
             : this._mode === 'local' || (this._mode === 'freeai' && !this._freeaiShareContext)
                 ? 'Notes stay on this PC' : 'Notes shared with ' + provider;
         return html`<section class="launch-card" aria-label="Start or return to session">
-            <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2>${this._renderStartButton()}</div>
-            ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link launch-option"
+            <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2></div>
+            <p class="session-summary">${this._configurationLoading ? 'Loading your settings…' : this._sessionSummary()}</p>
+            <div class="launch-actions">
+                ${this._renderStartButton()}
+                ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link launch-option"
                 ?disabled=${this.isInitializing || this._configurationLoading || this._startPending || this.downloadProgress?.active || this.retryBlocked || getContextState().cloudConsentSaving}
-                @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>
-                <p class="form-hint">Uses General assistant with audio off for this session only. Your usual profile and audio settings stay saved.</p>` : ''}
+                    @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>` : ''}
+            </div>
+            ${!this.sessionActive ? html`<p class="form-hint">Screen help uses General assistant with audio off for this session only. Your saved settings stay the same.</p>` : ''}
             <p class="readiness" role="status">${this._readinessSummary()}</p>
-            <p class="launch-summary">${provider} · ${this.selectedProfile} · ${audio} · ${notes}<br />
-                ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''} · ${this._mode !== 'byok' ? 'Search is not supported by this provider' : this._searchRequested ? 'Google Search requested for the next session' : 'Google Search off'}</p>
+            <p class="launch-summary">${this.sessionActive && this.screenOnly ? 'General assistant' : this.selectedProfile} · ${audio} · ${notes}<br />
+                ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''}${this._mode !== 'byok' ? '' : this._searchRequested ? ' · Google Search requested' : ' · Google Search off'}</p>
             ${!this.sessionActive && this._mode !== 'mistral' && this._audioMode !== 'off' ? html`
                 <button type="button" class="mode-link launch-option" ?disabled=${this.isInitializing || this._configurationLoading || this._startPending}
                     @click=${this._checkInputs}>${this._deviceCheck ? 'Stop test' : 'Test audio locally'}</button>
@@ -1310,6 +1362,14 @@ export class MainView extends LitElement {
         }
     }
 
+    async _changeResponseMode(select) {
+        if (!this.sessionActive && !this.isInitializing && !this._startPending && !this._configurationLoading) {
+            await this._persistConfiguration('response', 'responseMode', select.value);
+        }
+        select.value = getRealtimeState().responseMode;
+        this.requestUpdate();
+    }
+
     async _changeCaptureSource(select) {
         const result = await setCaptureSource(select.value);
         if (!result?.success && !result?.cancelled) select.value = selectionKey(getContextState().captureState);
@@ -1328,8 +1388,9 @@ export class MainView extends LitElement {
         return html`<details class="preparation" @toggle=${event => {
             if (event.currentTarget.open) void this._contextAction(refreshCaptureSources);
         }}><summary>Screen, context &amp; response style</summary>
-            <label for="responseMode">Response style (applied next session)</label>
-            <select id="responseMode" .value=${responseMode} @change=${event => this._contextAction(() => setResponseMode(event.target.value))}>
+            <label for="responseMode">Response style${this.sessionActive ? ' · end the session to change' : ''}</label>
+            <select id="responseMode" .value=${responseMode} ?disabled=${sharingLocked || this._startPending}
+                @change=${event => this._changeResponseMode(event.target)}>
                 ${RESPONSE_MODES.map(mode => html`<option value=${mode.id} .selected=${mode.id === responseMode}>${mode.label} - ${mode.description}</option>`)}
             </select>
             <label for="captureSource">Screen or window to analyze</label>
@@ -1397,11 +1458,12 @@ export class MainView extends LitElement {
                 <option value="base.en" ?selected=${this._whisperModel === 'base.en'}>Base English (142 MB)</option>
                 <option value="small.en" ?selected=${this._whisperModel === 'small.en'}>Small English (466 MB, most accurate)</option>
             </select>
+            ${this._whisperModel === 'tiny.en' ? html`<div class="form-hint">Tiny is fastest. Check names and numbers. Base or Small can improve accuracy and may take longer.</div>` : ''}
             <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._mode === 'local' && this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>`;
     }
 
     async _checkFreeAiVision() {
-        if (this._checkingVision || this.isInitializing || (this.sessionActive && !this._freeaiVisionModel)) return;
+        if (this._checkingVision || this.isInitializing) return;
         const epoch = ++this._catalogEpochs.freeai;
         this._checkingVision = true;
         this._visionError = '';
@@ -1410,42 +1472,34 @@ export class MainView extends LitElement {
             await this._keySavePromise;
             if (!this.isConnected || this._mode !== 'freeai' || epoch !== this._catalogEpochs.freeai) return;
             if (!this._savedKeys.freeai || this._keyError || this._keyDraftDirty) {
-                this._visionError = 'Save your FreeAI key before checking models.';
+                this._visionError = 'Save your FreeAI key before checking limits.';
                 return;
             }
             const result = await window.electronAPI.invoke('provider-models:list', 'freeai', true);
             if (!this.isConnected || epoch !== this._catalogEpochs.freeai) return;
             if (!result?.success || !Array.isArray(result.data?.vision)) throw new Error();
             this._visionExpiresAt = Number(result.data.expiresAt);
-            this._freeaiVision = result.data.vision.map(entry => entry.id);
+            this._freeaiVision = result.data.vision.find(entry => entry.id === 'auto/coding:free') || false;
         } catch {
-            if (epoch === this._catalogEpochs.freeai) this._visionError = 'Could not check models. Check the key or try again later.';
+            if (epoch === this._catalogEpochs.freeai) this._visionError = 'Could not check Coding limits. Check the key or try again later.';
         } finally {
             if (epoch === this._catalogEpochs.freeai) this._checkingVision = false;
         }
     }
 
     _renderVisionCheck() {
-        const selected = this._freeaiVisionModel;
-        const choices = this._freeaiVision;
+        const limit = this._freeaiVision?.maxOutputTokens;
         const until = Number.isFinite(this._visionExpiresAt) ? new Date(this._visionExpiresAt).toLocaleString() : '';
-        let status = 'Checks last up to 6 hours in this app run. Checking sends no screenshot.';
-        if (choices && selected && !choices.includes(selected)) {
-            status = this.sessionActive ? 'Model unavailable. Use local text extraction or end the session to choose another model.'
-                : 'Saved choice unavailable. Choose another model.';
-        } else if (choices) {
-            const result = this.sessionActive ? selected : `${choices.length} free vision models found`;
-            status = until ? `${result} · Check expires ${until}.` : result;
-        }
+        const status = this._freeaiVision == null ? 'Optional. Checks the FreeAI catalog without sending a screenshot.'
+            : !limit ? 'No additional Coding limit was listed. Your usual output budget applies.'
+                : `Coding lists up to ${limit} output tokens. Check expires ${until}.`;
         return html`<button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.isInitializing || this._configurationLoading}
-            @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : this.sessionActive ? 'Recheck selected vision model' : 'Check vision models'}</button>
+            @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : 'Check Coding limits'}</button>
             <p class="form-hint" role="status">${this._visionError || status}</p>`;
     }
 
     _renderFreeAiSettings() {
         const route = this._freeaiRoute || 'coding';
-        const vision = this._freeaiVisionModel || '';
-        const choices = this._freeaiVision || [];
         const groq = this._freeaiSpeech === 'groq';
         return html`<fieldset class="form-group" ?disabled=${this.sessionActive || this.isInitializing}>
             <label class="form-label" for="freeai-route">Answer routing</label>
@@ -1458,16 +1512,8 @@ export class MainView extends LitElement {
                 <option value="chat" ?selected=${route === 'chat'}>Chat · auto/chat:free</option>
                 <option value="reasoning" ?selected=${route === 'reasoning'}>Reasoning · auto/reasoning:free</option>
             </select>
-            ${route === 'smart' ? html`<p class="form-hint">Smart uses Chat for conversation and Coding for programming. Type /reason before a question for deeper analysis.</p>` : ''}
-            <label class="form-label" for="freeai-vision">Screenshot model</label>
-            <select id="freeai-vision" .value=${vision} @change=${event => {
-                this._freeaiVisionModel = event.target.value;
-                void this._persistConfiguration('preference', 'freeaiVisionModel', this._freeaiVisionModel);
-            }}>
-                <option value="" ?selected=${!vision}>${route === 'coding' ? 'Coding · image support varies' : 'Local text review only'}</option>
-                ${vision && !choices.includes(vision) ? html`<option .value=${vision} selected disabled>${vision} · unverified</option>` : ''}
-                ${choices.map(id => html`<option .value=${id} ?selected=${vision === id}>${id}</option>`)}
-            </select>
+            ${route === 'smart' ? html`<p class="form-hint">Smart uses Chat for conversation and Coding for programming. Start a typed question with /chat, /code or /reason to choose its route once.</p>` : ''}
+            <p class="form-hint">Screenshots always use Coding (auto/coding:free). Text, speech and reviewed OCR text use your answer setting.</p>
             ${this.sessionActive ? '' : this._renderVisionCheck()}
             <label class="form-label" for="freeai-speech">Transcribe audio with</label>
             <select id="freeai-speech" .value=${this._freeaiSpeech} @change=${event => {
@@ -1622,7 +1668,8 @@ export class MainView extends LitElement {
                                   `
                                 : ''
                         }
-                        <div class="form-hint">Sizes include the vision model. Q4 uses less memory; Q8 preserves more quality.</div>
+                        ${this._localLlmModel.includes('0.8B-GGUF') ? html`<div class="form-hint">Double-check follow-ups and missing details on 0.8B. For better accuracy, try a larger model.</div>` : ''}
+                        <div class="form-hint">Sizes include the vision model. Q4 uses less memory. Q8 preserves more quality.</div>
                     </div>
                 </div>
             </details>
@@ -1672,7 +1719,7 @@ export class MainView extends LitElement {
                     <button type="button" class="mode-link" @click=${this._openLocalHelp}>Local AI setup help</button>${this._renderLocalMode()}</div></details>`
                     : this._renderHostedProvider(this._mode === 'byok' ? 'gemini' : this._mode)}
             </fieldset>
-            ${this.sessionActive && this._mode === 'freeai' && this._freeaiVisionModel ? this._renderVisionCheck() : ''}
+            ${this.sessionActive && this._mode === 'freeai' ? this._renderVisionCheck() : ''}
             ${this._mode !== 'local' ? html`<fieldset class="usage-guard" ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading}>
                 <legend>API usage</legend>
                 <label><input type="checkbox" .checked=${this._usageGuard === true} @change=${event => {

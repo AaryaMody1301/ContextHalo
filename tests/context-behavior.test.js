@@ -323,3 +323,62 @@ for (const lateFinal of [true, false]) {
         } finally { dispose(); }
     });
 }
+
+test('transcript IPC sends only acknowledged suffixes and includes late and same-time events on retry', async () => {
+    const writes = [];
+    let fail = false;
+    const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'flushSessionContext'], {
+        saveSession: async (id, snapshot) => { writes.push(snapshot.liveTranscript.map(entry => entry.text)); return { success: !fail }; },
+    });
+    const dispose = f.api.initRealtimeContext();
+    try {
+        f.ipc.emit('save-session-context', null, { sessionId: 'one' });
+        const emit = (text, timestamp) => f.ipc.emit('live-transcript', null, { sessionId: 'one', provider: 'groq', text, timestamp });
+        emit('one', 10);
+        await f.api.flushSessionContext();
+        emit('two', 20);
+        fail = true;
+        await assert.rejects(f.api.flushSessionContext());
+        fail = false;
+        emit('three', 30);
+        await f.api.flushSessionContext();
+        emit('also three', 30);
+        await f.api.flushSessionContext();
+        emit('late', 15);
+        await f.api.flushSessionContext();
+        assert.deepEqual(writes, [['one'], ['two'], ['two', 'three'], ['three', 'also three'], ['late', 'two', 'three', 'also three']]);
+    } finally { dispose(); }
+});
+
+test('Whisper non-speech events cannot reach the saved transcript on either speech path', async () => {
+    const events = [];
+    const { ipc } = mainPageFixture({ send: (_event, value) => events.push(value.text) });
+    const { observeTranscriptResponse } = loadMain('src/utils/realtimeContextMain.js', {
+        './mainWindowIpc': ipc, './sessionRequests': { requestIsCurrent: () => true },
+    });
+    for (const provider of ['groq', 'local']) {
+        for (const text of ['[BLANK_AUDIO]', '(upbeat music)', '[sighs]', '(phone ringing)', '[Music] [applause]', '♪ ♪', 'What is music?']) {
+            observeTranscriptResponse(Response.json({ text }), provider, '100', () => '100');
+        }
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['What is music?', 'What is music?']);
+});
+
+test('a final flush asks for a portable checkpoint even after the main process already closed', async () => {
+    const writes = [];
+    const f = rendererModule('src/utils/realtimeContextRenderer.js', ['initRealtimeContext', 'flushSessionContext'], {
+        saveSession: async (id, data) => { writes.push(data); return { success: true }; },
+    });
+    const dispose = f.api.initRealtimeContext();
+    try {
+        f.ipc.emit('save-session-context', null, { sessionId: '101' });
+        f.ipc.emit('live-transcript', null, { sessionId: '101', text: 'Before', timestamp: 1 });
+        await f.api.flushSessionContext();
+        f.ipc.emit('live-transcript', null, { sessionId: '101', text: 'At close', timestamp: 2 });
+        await f.api.flushSessionContext({ finalize: true });
+        assert.equal(writes[0].finalize, undefined);
+        assert.equal(writes[1].finalize, true);
+        assert.deepEqual(writes[1].liveTranscript.map(item => item.text), ['At close']);
+    } finally { dispose(); }
+});

@@ -1,6 +1,6 @@
 const { mainRenderer } = require('./mainWindowIpc');
 const { requestIsCurrent } = require('./sessionRequests');
-const { groqTranscriptText } = require('./groqRequestPolicy');
+const { whisperTranscriptText } = require('./whisperTranscript');
 const {
     applyResponseModeInstruction,
     normalizeTranscriptEvent,
@@ -33,7 +33,7 @@ function observeTranscriptResponse(response, provider, sessionId, getActiveSessi
         const copy = response.clone();
         void copy.json().then(result => {
             if (sessionId !== getActiveSessionId()) return;
-            const text = provider === 'groq' ? groqTranscriptText(result) : typeof result?.text === 'string' ? result.text : '';
+            const text = whisperTranscriptText(result);
             emitLiveTranscript({ provider, text, final: true, timestamp: Date.now(), sessionId });
         }).catch(() => {});
     } catch {}

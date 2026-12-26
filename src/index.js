@@ -135,7 +135,6 @@ app.whenReady().then(async () => {
         const payload = process.argv.includes('--freeai-only') ? {
             freeaiOnly: true, image, directory,
             key: fixtureOnly ? '' : storage.getFreeAiApiKey(),
-            screen: fixtureOnly ? '' : storage.getPreferences(true).freeaiVisionModel,
         } : { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
             localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
         worker.on('message', message => {
@@ -269,6 +268,9 @@ function setupStorageIpcHandlers() {
         if (key.startsWith('freeai')) {
             if (isProviderBusy()) throw new Error('Change FreeAI settings between sessions.');
             if (!require('./utils/freeaiRouting').validFreeAiSetting(key, value)) throw new Error('Invalid FreeAI setting.');
+        }
+        if (key === 'responseMode' && (isProviderBusy() || !['instant', 'balanced', 'detailed'].includes(value))) {
+            throw new Error('Choose a valid response style between sessions.');
         }
         if (key === 'usageGuard' && (typeof value !== 'boolean' || isProviderBusy())) {
             throw new Error('Change usage limits between sessions.');

@@ -262,7 +262,10 @@ async function rendererBehaviorSmoke() {
         await home._configurationWrites; await settle(home);
         const smart = await api.storage.getPreferences();
         verify(smart.freeaiRoute === 'smart' && smart.freeaiReviewSpeech && home.shadowRoot.textContent.includes('/reason')
-            && home.shadowRoot.querySelector('#freeai-vision').options.length === 1, 'Smart and transcript review persist without fetching models');
+            && !home.shadowRoot.querySelector('#freeai-vision') && home.shadowRoot.textContent.includes('Screenshots always use Coding'), 'Smart and transcript review persist without fetching models');
+        const summary = home.shadowRoot.querySelector('.session-summary')?.textContent;
+        verify(summary?.includes('FreeAI Smart') && summary.includes('Screens use Coding')
+            && (summary.includes('Audio off') || summary.includes('with review')), 'Home summarizes the effective FreeAI model and audio path');
         routing.value = 'coding'; routing.dispatchEvent(new Event('change', { bubbles: true }));
         review.click();
         await home._configurationWrites; await settle(home);
@@ -286,6 +289,9 @@ async function rendererBehaviorSmoke() {
         verify((await api.storage.getConfig()).mistralModel === 'ministral-8b-2512', 'Explicit Mistral model choice persists through sandboxed IPC');
         home.sessionActive = true; await home.updateComplete;
         verify(home.shadowRoot.querySelector('#mistral-model').disabled, 'Mistral model selection is locked during a session');
+        verify(home.shadowRoot.querySelector('#responseMode')?.disabled
+            && home.shadowRoot.querySelector('.session-summary')?.textContent.includes('ministral-8b-2512'),
+            'During a session the response style is locked and the chosen model stays visible');
         home.sessionActive = false; await home.updateComplete;
         await home._saveMistralModel(originalMistralModel);
         verify(home.shadowRoot.querySelector('#provider-api-key')?.type === 'password', 'Mistral key input remains masked');
