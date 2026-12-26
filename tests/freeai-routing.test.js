@@ -71,43 +71,79 @@ test('Smart speech uses Chat or Coding without an inference probe. Review holds 
     assert.equal(f.api.getCurrentSessionData().history.length, 0);
 });
 
-test('vision uses only a free advertised capability, with no discovery on a screen request', async t => {
-    const calls = [];
-    let available = false;
-    const f = geminiFixture({ preferences: { freeaiRoute: 'smart', freeaiVisionModel: 'vendor/v1' },
-        catalog: async (provider, key, options) => {
-            assert.equal(provider, 'freeai');
-            assert.equal(options.cacheOnly, true);
-            return { vision: available ? [{ id: 'vendor/v1' }] : [] };
-        }, fetch: async (_, init) => { calls.push(JSON.parse(init.body)); return output(); } });
-    t.after(() => f.close());
-    await f.start('freeai', { screenOnly: true });
-    const unavailable = await f.call('send-image-content', card);
-    assert.equal(unavailable.success, false);
-    assert.match(unavailable.error, /refresh|vision/i);
-    assert.equal(calls.length, 0);
-    available = true;
-    const previewId = issueScreenPreview('freeai').id;
-    const result = await f.call('send-image-content', { ...card, previewId, request: { uiEpoch: 1, requestId: 'crop' } });
-    assert.equal(result.success, true, result.error);
-    assert.equal(calls[0].model, 'vendor/v1');
-    assert.equal(calls[0].messages.at(-1).content[1].type, 'image_url');
-    await f.call('send-text-message', 'How many?');
-    assert.doesNotMatch(JSON.stringify(calls[1]), /image_url/);
-});
+for (const mode of ['chat', 'coding', 'reasoning', 'smart']) {
+    test('FreeAI ' + mode + ' supports direct and reviewed screenshots through Coding without changing text routing', async t => {
+        const calls = [];
+        const f = geminiFixture({ preferences: { freeaiRoute: mode, freeaiVisionModel: 'vendor/legacy' },
+            catalog: async (provider, key, options) => {
+                assert.equal(provider, 'freeai');
+                assert.equal(options.cacheOnly, true);
+                return { vision: [{ id: 'vendor/legacy', maxOutputTokens: 24 }] };
+            }, fetch: async (_, init) => { calls.push(JSON.parse(init.body)); return output(); } });
+        t.after(() => f.close());
+        await f.start('freeai', { screenOnly: true });
+        for (const reviewed of [false, true]) {
+            const payload = reviewed ? { ...card, previewId: issueScreenPreview('freeai').id,
+                request: { uiEpoch: 1, requestId: 'crop' } } : card;
+            const result = await f.call('send-image-content', payload);
+            assert.equal(result.success, true, result.error);
+            assert.equal(result.requestedModel, 'auto/coding:free');
+            assert.equal(calls.at(-1).model, 'auto/coding:free');
+            assert.ok(calls.at(-1).max_tokens > 24);
+            assert.equal(calls.at(-1).messages.at(-1).content[1].type, 'image_url');
+        }
+        await f.call('send-text-message', 'What is the delivery date?');
+        assert.equal(calls.length, 3);
+        assert.equal(calls[2].model, 'auto/' + (mode === 'smart' ? 'chat' : mode) + ':free');
+        assert.doesNotMatch(JSON.stringify(calls[2]), /image_url/);
+    });
+}
 
-test('Smart has no implicit vision fallback and an explicit route failure never switches routes', async t => {
-    let calls = 0;
-    const f = geminiFixture({ preferences: { freeaiRoute: 'smart' }, fetch: async () => {
-        calls++; return Response.json({ error: { code: 'model_not_free' } }, { status: 400 });
+test('FreeAI never rotates models or resends images on failure', async t => {
+    const calls = [];
+    const f = geminiFixture({ preferences: { freeaiRoute: 'smart' }, fetch: async (_, init) => {
+        calls.push(JSON.parse(init.body).model);
+        return Response.json({ error: { code: 'model_not_free' } }, { status: 400 });
     } });
     t.after(() => f.close());
     await f.start('freeai', { screenOnly: true });
-    assert.equal((await f.call('send-image-content', card)).success, false);
-    assert.equal(calls, 0);
+    const image = await f.call('send-image-content', card);
+    assert.equal(image.success, false);
+    assert.equal(image.failure.model, 'auto/coding:free');
     const failed = await f.call('send-text-message', '/reason Examine the tradeoffs');
     assert.equal(failed.failure.model, 'auto/reasoning:free');
-    assert.equal(calls, 1);
+    assert.deepEqual(calls, ['auto/coding:free', 'auto/reasoning:free']);
+});
+
+test('the FreeAI transport blocks misrouted pixels even with the image flag missing', async () => {
+    const { streamFreeAi } = require('../src/utils/freeai');
+    let calls = 0;
+    for (const requestedModel of ['auto/chat:free', 'auto/reasoning:free', 'vendor/v1']) {
+        for (const image of [false, true]) {
+            await assert.rejects(streamFreeAi({ requestedModel, image, apiKey: 'fixture',
+                messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AA==' } }] }],
+                fetchImpl: async () => { calls++; return output(); } }), /Coding/);
+        }
+    }
+    assert.equal(calls, 0);
+});
+
+test('Smart recognizes common algorithm and system design questions without hijacking meeting topics', () => {
+    const { textRoute, ROUTES } = require('../src/utils/freeaiRouting');
+    for (const prompt of [
+        'Implement an LRU cache.', 'Design a rate limiter for a web API.', 'Implement binary search in O(log n).',
+        'Explain how to detect a cycle in a graph.', 'What are the tradeoffs of database indexes?',
+        'Build a thread-safe queue', 'Describe a dynamic programming solution', 'Show me depth-first search.',
+        'Design a REST API for a library', 'How would you implement a trie?', 'Explain Dijkstra’s shortest path.',
+    ]) {
+        assert.equal(textRoute('smart', prompt).model, ROUTES.coding, prompt);
+        assert.equal(textRoute('chat', prompt).model, ROUTES.chat, prompt);
+    }
+    for (const prompt of [
+        'Can you implement a hiring plan?', 'Explain our corporate code of conduct.', 'Review the graph of sales.',
+        'What is the interest rate?', 'Design a new logo', 'Draft an email about the API meeting',
+        'What is the dress code?', 'Which queue should I join?', 'Show a chart of index funds.',
+    ]) assert.equal(textRoute('smart', prompt, ROUTES.coding).model, ROUTES.chat, prompt);
 });
 
 test('FreeAI catalog requires an explicit refresh, filters unsafe or ambiguous entries, and isolates keys', async t => {
@@ -120,9 +156,9 @@ test('FreeAI catalog requires an explicit refresh, filters unsafe or ambiguous e
         assert.equal(String(url), 'https://www.freeai.com/api/v1/models');
         assert.equal(init.headers.Authorization, 'Bearer fixture');
         assert.equal(init.redirect, 'error');
-        return Response.json({ data: [{ ...model('vendor/ok'), context_length: 8192, max_output_tokens: 512 },
+        return Response.json({ data: [{ ...model('auto/coding:free'), context_length: 8192, max_output_tokens: 512 },
             { ...model('vendor/tool'), capabilities: { vision: true, tool_selection_only: true } },
-            model('vendor/repeated'), model('vendor/repeated'), model('bad name'), model('vendor/paid', true, false),
+            model('vendor/ok'), model('auto/chat:free'), model('auto/reasoning:free'), model('bad name'), model('vendor/paid', true, false),
             model('vendor/vision', false), model('vendor/nonstream', true, true, false), model('vendor/duplicate'),
             model('vendor/duplicate', false), { id: 'vendor/vision-name-only', free: true }] });
     });
@@ -130,10 +166,10 @@ test('FreeAI catalog requires an explicit refresh, filters unsafe or ambiguous e
     assert.deepEqual((await list('fixture')).vision, []);
     assert.equal(calls, 0);
     const [a, b] = await Promise.all([list('fixture', { forceRefresh: true }), list('fixture', { forceRefresh: true })]);
-    assert.deepEqual(a.vision.map(m => m.id), ['vendor/ok']);
+    assert.deepEqual(a.vision.map(m => m.id), ['auto/coding:free']);
     assert.deepEqual(a.vision, b.vision);
     assert.equal(a.expiresAt - a.fetchedAt, 6 * 60 * 60 * 1000);
-    assert.deepEqual(a.vision[0], { id: 'vendor/ok', contextLength: 8192, maxOutputTokens: 512 });
+    assert.deepEqual(a.vision[0], { id: 'auto/coding:free', contextLength: 8192, maxOutputTokens: 512 });
     assert.doesNotMatch(JSON.stringify(a), /untrusted|fixture/);
     assert.equal((await list('fixture', { cacheOnly: true })).vision.length, 1);
     assert.equal((await list('new-key', { cacheOnly: true })).vision.length, 0);
@@ -261,4 +297,32 @@ test('Smart distinguishes development tasks from everyday short questions after 
         assert.equal(textRoute('smart', text, ROUTES.coding).model, ROUTES.chat, text);
     }
     assert.equal(textRoute('smart', '/reason simple question', null, true).model, ROUTES.chat);
+});
+
+test('Smart typed overrides apply to one request, never to fixed routes, spoken commands or pixels', async t => {
+    const { ROUTES, textRoute } = require('../src/utils/freeaiRouting');
+    const calls = [];
+    const f = geminiFixture({ preferences: { freeaiRoute: 'smart' },
+        fetch: async (_, init) => { calls.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    for (const [query, model, prompt] of [
+        ['/chat Explain TypeScript to an executive', ROUTES.chat, 'Explain TypeScript to an executive'],
+        ['/CODE  Print the names', ROUTES.coding, 'Print the names'],
+        ['Who is attending?', ROUTES.chat, 'Who is attending?'],
+        ['/reason Compare the plans', ROUTES.reasoning, 'Compare the plans'],
+        ['What is the meeting date?', ROUTES.chat, 'What is the meeting date?'],
+    ]) {
+        assert.ok((await f.call('send-text-message', query)).success);
+        assert.equal(calls.at(-1).model, model);
+        assert.equal(calls.at(-1).messages.at(-1).content, prompt);
+    }
+    assert.ok((await f.call('send-image-content', { data: jpeg, prompt: '/chat Read the image' })).success);
+    assert.equal(calls[5].model, ROUTES.coding);
+    assert.equal(calls.length, 6);
+    for (const q of ['/code Please summarize', '/reason Explain', '/chat Debug JavaScript']) {
+        assert.equal(textRoute('smart', q, null, true).prompt, q);
+        assert.deepEqual(textRoute('reasoning', q), { prompt: q, model: ROUTES.reasoning });
+    }
+    for (const q of ['/code', '/codebase info', 'Use /chat later']) assert.equal(textRoute('smart', q).prompt, q);
 });

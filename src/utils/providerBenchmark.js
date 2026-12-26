@@ -21,11 +21,11 @@ const CASES = Object.freeze([
     { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES? Return the integer only.', expected: '^\\s*3\\s*$' },
     { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: '^\\s*(?:not (?:shown|provided|specified|visible)|unknown)[.]?\\s*$' },
 ]);
-function freeAiBenchmarkOptions(key, screen) {
-    const { ROUTES, validModelId } = require('./freeaiRouting');
+function freeAiBenchmarkOptions(key) {
+    const { ROUTES } = require('./freeaiRouting');
     const fixture = id => CASES.find(item => item.id === id);
     return {
-        providers: [{ id: 'freeai', key, screen: validModelId(screen) ? screen : '' }],
+        providers: [{ id: 'freeai', key, screen: ROUTES.coding }],
         cases: [
             { ...fixture('context'), model: ROUTES.chat },
             { ...fixture('exact-code'), model: ROUTES.coding },
@@ -67,7 +67,7 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
         const { streamFreeAi } = require('./freeai');
         const content = item.screen ? [{ type: 'text', text: item.prompt },
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } }] : item.prompt;
-        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen), modelLimits: item.screen ? provider.vision : null,
+        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen),
             messages: [{ role: 'user', content }], signal, fetchImpl: fetch, onUsage,
             onText: text => { if (text.trim()) onText(text); } });
     }
@@ -142,24 +142,13 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
         for (const [caseIndex, item] of cases.entries()) {
             const model = item.screen ? provider.screen : item.model || provider.text;
             const freeai = provider.id === 'freeai';
-            let vision;
-            if (freeai && item.screen && image) {
-                // Check only when the fourth case is actually reached. Never probe a model with pixels.
-                const catalog = model && await require('./providerModelRegistry').listProviderModels('freeai', provider.key,
-                    { forceRefresh: true }).catch(() => null);
-                vision = catalog && !catalog.stale && catalog.vision.find(entry => entry.id === model);
-                if (!vision) {
-                    report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'No verified free vision model.' });
-                    continue;
-                }
-            }
             if (item.screen && !image) { report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'Synthetic screenshot fixture unavailable.' }); continue; }
             const remaining = nextAt - Date.now(); if (remaining > 0) await interval(remaining);
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(Object.assign(new Error('Benchmark timed out'), { name: 'TimeoutError' })), timeoutMs);
             const started = performance.now(); let firstTextMs = null, usage;
             try {
-                const output = await abortable(() => request(vision ? { ...provider, vision } : provider, model, item, image, controller.signal,
+                const output = await abortable(() => request(provider, model, item, image, controller.signal,
                     () => { firstTextMs ??= Math.round(performance.now() - started); }, data => { usage = Object.fromEntries(['promptTokenCount', 'responseTokenCount', 'thoughtsTokenCount', 'totalTokenCount', 'prompt_tokens', 'completion_tokens', 'total_tokens'].filter(key => Number.isSafeInteger(data[key]) && data[key] >= 0).map(key => [key, data[key]])); }), controller.signal);
                 const answer = freeai ? output.text : output;
                 report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', fixturePassed: gradeFixture(item, answer),

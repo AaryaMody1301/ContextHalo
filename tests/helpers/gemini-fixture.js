@@ -82,7 +82,7 @@ function geminiFixture(options = {}) {
         },
     };
     const scope = {
-        module: { exports: {} }, console: { log() {}, warn() {}, error() {} }, process: options.process || process, Buffer, URL,
+        module: { exports: {} }, console: { log() {}, warn() {}, error() {} }, process: options.process || process, Buffer, URL, Date,
         AbortController, AbortSignal, setTimeout, clearTimeout, global: {},
         fetch: options.fetch || (async () => new Response('data:{"choices":[{"delta":{"content":"Groq answer"},"finish_reason":"stop"}]}\n\n')),
         require: name => {

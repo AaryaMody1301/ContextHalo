@@ -17,6 +17,7 @@ let transcriptEntries = [];
 let interimTranscript = null;
 let markers = [];
 let currentSessionId = null;
+let acknowledged = null;
 let generation = 0;
 let persistTimer = null;
 let resolvingSession = null;
@@ -71,6 +72,7 @@ async function loadSessionContext() {
     if (!id || id === currentSessionId) return id;
     clearTimeout(persistTimer);
     currentSessionId = id;
+    acknowledged = null;
     const session = await contextHalo.storage.getSession(id);
     if (epoch !== generation || currentSessionId !== id) return null;
     transcriptEntries = mergeByTimestamp(session?.liveTranscript || [], transcriptEntries);
@@ -79,7 +81,20 @@ async function loadSessionContext() {
     return id;
 }
 
-export async function flushSessionContext() {
+// Entries are immutable. Only skip the prefix confirmed by the last successful
+// write. An out-of-order event or an equal timestamp must replay the whole group.
+function changedSuffix(previous, items) {
+    if (!previous?.length || !items.length) return items;
+    const start = previous.indexOf(items[0]);
+    if (start === -1) return items;
+    let index = 0;
+    while (index < items.length && previous[start + index] === items[index]) index++;
+    if (index === items.length && start + index < previous.length) return items;
+    while (index > 0 && items[index] && items[index - 1].timestamp >= items[index].timestamp) index--;
+    return items.slice(index);
+}
+
+export async function flushSessionContext({ finalize = false } = {}) {
     clearTimeout(persistTimer);
     const epoch = generation;
     await contextHalo.storage.flushPendingSessions?.();
@@ -87,9 +102,13 @@ export async function flushSessionContext() {
     const id = await resolveSessionId();
     if (!id || epoch !== generation || id !== currentSessionId) return;
 
-    const snapshot = { rollingContext: true, liveTranscript: [...transcriptEntries], markers: [...markers] };
+    const window = { liveTranscript: transcriptEntries, markers };
+    const snapshot = { rollingContext: true, ...(finalize ? { finalize: true } : {}),
+        liveTranscript: changedSuffix(acknowledged?.liveTranscript, window.liveTranscript),
+        markers: changedSuffix(acknowledged?.markers, window.markers) };
     const result = await contextHalo.storage.saveSession(id, snapshot);
     if (result?.success === false) throw new Error('Could not save transcript and markers.');
+    if (epoch === generation && id === currentSessionId && !result?.cancelled) acknowledged = window;
     if (epoch === generation && error) {
         error = '';
         changed();
@@ -132,13 +151,15 @@ export async function addMarker(type) {
     const completed = transcriptEntries.at(-1);
     const latest = interimTranscript && (!completed || interimTranscript.timestamp >= completed.timestamp)
         ? interimTranscript : completed;
-    markers = [...markers, { type, timestamp: Date.now(), transcript: latest?.text || '' }].slice(-500);
+    markers = [...markers, { type, timestamp: Date.now(), transcript: latest?.text || '' }]
+        .sort((a, b) => a.timestamp - b.timestamp).slice(-500);
     notice = `Marked ${MARKER_TYPES.find(marker => marker.id === type).label}`;
     schedulePersist(); changed();
 }
 export function initRealtimeContext() {
     const reset = (_event, data) => {
         generation++; clearTimeout(persistTimer);
+        acknowledged = null;
         resolvingSession = null;
         currentSessionId = data?.sessionId || null;
         transcriptEntries = []; markers = []; interimTranscript = null; error = ''; notice = '';
@@ -148,6 +169,7 @@ export function initRealtimeContext() {
     ipcRenderer.on('save-session-context', reset);
     return () => {
         generation++; clearTimeout(persistTimer);
+        acknowledged = null;
         resolvingSession = null;
         ipcRenderer.removeListener('live-transcript', handleTranscript);
         ipcRenderer.removeListener('save-session-context', reset);

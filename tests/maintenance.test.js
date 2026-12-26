@@ -75,7 +75,7 @@ test('Smart keeps technical continuations and lets unrelated questions change to
 test('FreeAI preserves advertised vision output ceilings through the actual request composer', async t => {
     let body;
     const f = geminiFixture({ preferences: { usageGuard: true, freeaiRoute:'smart', freeaiVisionModel:'v/test' },
-        catalog: async () => ({ vision:[{ id:'v/test', maxOutputTokens:512 }] }),
+        catalog: async () => ({ vision:[{ id:ROUTES.coding, maxOutputTokens:512 }] }),
         fetch: async (_, init) => { body = JSON.parse(init.body); return stream(); } });
     t.after(() => f.close());
     await f.start('freeai', { screenOnly: true });
@@ -118,7 +118,7 @@ test('native and fallback encoding preserve every audio and screen byte across c
     assert.equal(nativeCalls, 4);
 });
 
-test('an expired FreeAI selection can only recheck the current model and never replays the image', async t => {
+test('an optional FreeAI check can only return Coding limits and never replays an image', async t => {
     let fresh = false, checks = 0, sends = 0;
     const f = geminiFixture({ preferences: { freeaiRoute: 'smart', freeaiVisionModel: 'v/test' },
         catalog: async (provider, key, options) => {
@@ -127,20 +127,20 @@ test('an expired FreeAI selection can only recheck the current model and never r
                 fresh = true;
                 checks++;
             }
-            return { vision: fresh ? [{ id: 'v/test' }, { id: 'v/other' }] : [], stale: !fresh };
+            return { vision: fresh ? [{ id: ROUTES.coding }, { id: 'v/other' }] : [], stale: !fresh };
         },
         fetch: async () => { sends++; return stream(); } });
     t.after(() => f.close());
     await f.start('freeai', { screenOnly: true });
     const request = () => f.call('send-image-content', { data: jpeg, prompt: 'Read' });
-    assert.equal((await request()).success, false);
+    assert.equal((await request()).success, true);
     assert.equal(checks, 0);
     const result = await f.api.recheckFreeAiVision();
     assert.equal(checks, 1);
-    assert.deepEqual(Array.from(result.vision, entry => entry.id), ['v/test']);
-    assert.equal(sends, 0);
-    assert.equal((await request()).success, true);
+    assert.deepEqual(Array.from(result.vision, entry => entry.id), [ROUTES.coding]);
     assert.equal(sends, 1);
+    assert.equal((await request()).success, true);
+    assert.equal(sends, 2);
 });
 
 test('a reviewed correction sends exactly once as literal text and expires at session end', async t => {
@@ -286,4 +286,170 @@ test('a known wrong Groq role never sends a question or screenshot even with the
     assert.equal((await f.call('send-text-message', 'Question')).success, false);
     assert.equal((await f.call('send-image-content', { data: jpeg, prompt: 'Read' })).success, false);
     assert.equal(calls, 0);
+});
+
+test('a stalled stream flushes the latest useful snapshot within 50 ms and cancels stale timers', async t => {
+    const { resetSessionRequests, closeSessionRequests, publishResponse, getRequestMetadata, cancelSessionRequests } = require('../src/utils/sessionRequests');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 1;
+    t.mock.method(performance, 'now', () => now);
+    const step = ms => { now += ms; t.mock.timers.tick(ms); };
+    resetSessionRequests();
+    t.after(closeSessionRequests);
+    const sent = [];
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const work = runSessionRequest('text', async () => {
+        const emit = (name, value, incomplete = true) => publishResponse(name, { requestId: 'id', incomplete },
+            () => sent.push([getRequestMetadata()?.requestId, value]));
+        emit('new-response', 'A');
+        step(11);
+        emit('update-response', 'AB');
+        step(20);
+        emit('update-response', 'ABC');
+        ready.resolve(emit);
+        await release.promise;
+    }, { requestId: 'id' });
+    await ready.promise;
+    step(18);
+    assert.deepEqual(sent, [['id', 'A']]);
+    step(1);
+    assert.deepEqual(sent, [['id', 'A'], ['id', 'ABC']]);
+    release.resolve();
+    await work;
+    step(100);
+    assert.equal(sent.length, 2);
+    for (const kind of ['screen', 'voice']) {
+        const resume = Promise.withResolvers();
+        const queued = Promise.withResolvers();
+        const current = runSessionRequest(kind, async () => {
+            publishResponse('new-response', { requestId: kind }, () => sent.push(kind));
+            publishResponse('update-response', { requestId: kind }, () => sent.push('discard'));
+            if (kind === 'screen') publishResponse('update-response', { requestId: kind, incomplete: false }, () => sent.push('done'));
+            queued.resolve();
+            await resume.promise;
+        }, { requestId: kind });
+        await queued.promise;
+        if (kind === 'voice') cancelSessionRequests(kind, kind);
+        step(100);
+        resume.resolve();
+        if (kind === 'voice') await assert.rejects(current, { name: 'AbortError' });
+        else await current;
+    }
+    assert.deepEqual(sent.slice(2), ['screen', 'done', 'voice']);
+});
+
+test('Home and preview state that images use Coding in every FreeAI answer mode, with text review separate', () => {
+    const { Target: Home } = componentClass('src/components/views/MainView.js', 'MainView');
+    const { Target: Hud } = componentClass('src/components/views/AssistantView.js', 'AssistantView');
+    for (const route of ['chat', 'reasoning', 'smart', 'coding']) {
+        const home = Object.assign(Object.create(Home.prototype), { _freeaiRoute: route, _freeaiSpeech: 'groq',
+            _savedKeys: {}, _freeaiVisionModel: 'vendor/legacy', _freeaiVision: [] });
+        const settings = home._renderFreeAiSettings();
+        assert.match(settings, /Screenshots always use Coding/);
+        assert.doesNotMatch(settings, /vendor\/legacy|id="freeai-vision"/);
+        const view = Object.assign(Object.create(Hud.prototype), { freeaiRoute: route, draft: 'What is this?',
+            freeaiVision: 'vendor/legacy', preview: { canvas: { width: 170, height: 100 }, provider: 'freeai' } });
+        assert.match(view.renderPreview(), /Send to FreeAI Coding/);
+        view.ocr = { text: 'Reviewed' };
+        assert.match(view.renderPreview(), /Send text to FreeAI/);
+        assert.doesNotMatch(view.renderPreview(), /vendor\/legacy/);
+    }
+});
+
+test('screen context can be cleared without erasing History and a stale dismissal cannot hide the next ticket', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { app, context } = appFixture({ mode: 'freeai' });
+    Object.assign(app, { sessionActive: true, _uiSessionEpoch: 4 });
+    const wait = Promise.withResolvers();
+    context.window.electronAPI.invoke = (channel, payload) => {
+        assert.equal(channel, 'clear-screen-follow-up');
+        assert.equal(payload.requestId, 'first');
+        assert.equal(payload.uiEpoch, 4);
+        return wait.promise;
+    };
+    const ticket = id => ({ id, expiresAt: Date.now() + 10000 });
+    app.setScreenFollowUp(ticket('old'), { uiEpoch: 3 });
+    assert.ok(!app.screenFollowUp);
+    app.setScreenFollowUp(ticket('first'), { uiEpoch: 4 });
+    assert.equal(app.screenFollowUp.id, 'first');
+    const pending = app.dismissScreenFollowUp();
+    app.setScreenFollowUp(ticket('new'), { uiEpoch: 4 });
+    wait.resolve({ success: true });
+    await pending;
+    assert.equal(app.screenFollowUp.id, 'new');
+    t.mock.timers.tick(10001);
+    assert.ok(!app.screenFollowUp);
+});
+
+test('Home shows effective routing, speech review and style even in screen-only sessions', () => {
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
+        getRealtimeState: () => ({ responseMode: 'instant' }),
+    });
+    const view = Object.assign(Object.create(Target.prototype), { _mode: 'freeai', _freeaiRoute: 'smart',
+        _freeaiSpeech: 'local', _freeaiReviewSpeech: true, _audioMode: 'speaker_only' });
+    assert.match(view._sessionSummary(), /Smart.*Instant.*local Whisper.*review.*Coding/i);
+    view.sessionActive = true;
+    view.screenOnly = true;
+    assert.match(view._sessionSummary(), /audio off/i);
+    assert.doesNotMatch(view._sessionSummary(), /whisper|review/i);
+    view._mode = 'mistral';
+    assert.doesNotMatch(view._sessionSummary(), /Coding|Whisper/);
+    view._mistralModel = 'mistral-small-2603';
+    assert.match(view._sessionSummary(), /mistral-small-2603/);
+    Object.assign(view, { _mode: 'byok', _geminiLiveModel: 'live-a', _geminiHttpModel: 'text-b', _geminiScreenModel: 'screen-c' });
+    assert.match(view._sessionSummary(), /text-b.*screen-c/);
+    assert.doesNotMatch(view._sessionSummary(), /live-a/);
+    view.screenOnly = false;
+    view._geminiScreenModel = 'same-as-text';
+    assert.match(view._sessionSummary(), /text-b.*live-a/);
+    assert.doesNotMatch(view._sessionSummary(), /same-as-text/);
+    Object.assign(view, { _mode: 'groq', _groqModel: 'groq-answer', _groqImageModel: 'groq-vision', _groqTranscriptionModel: 'groq-audio' });
+    assert.match(view._sessionSummary(), /groq-answer.*groq-vision.*groq-audio/);
+    view._mode = 'local';
+    view._localLlmModel = 'C:/private/file.gguf';
+    assert.doesNotMatch(view._sessionSummary(), /private|gguf/);
+    view._localLlmModel = 'unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M';
+    assert.match(view._sessionSummary(), /Qwen 3.5 0.8B Q4/);
+});
+
+test('the HUD keeps the actual model selection with each answer, even on interleaved updates', async t => {
+    const { app } = appFixture({ mode: 'groq' });
+    const f = geminiFixture({ config: { groqModel: 'openai/gpt-oss-20b', groqImageModel: 'qwen/qwen3.8-27b' },
+        fetch: async () => stream() });
+    t.after(() => f.close());
+    await f.start('groq', { screenOnly: true, uiEpoch: 7 });
+    app._uiSessionEpoch = 7;
+    await f.call('send-text-message', 'Explain this');
+    await f.call('send-image-content', { data: jpeg, prompt: 'Read' });
+    const cards = f.events.filter(([channel]) => channel === 'new-response');
+    assert.equal(cards.length, 2);
+    for (const [, answer, meta] of cards) app.addNewResponse(answer, meta);
+    app.updateCurrentResponse('more', { requestId: cards[0][2].requestId, uiEpoch: 7 });
+    assert.equal(app._responseRoutes[0]?.requestedModel, 'openai/gpt-oss-20b');
+    assert.equal(app._responseRoutes[1]?.requestedModel, 'qwen/qwen3.8-27b');
+    assert.equal(app._responseRoutes[1]?.reportedModel, undefined);
+    app.addNewResponse('Local', { requestId: 'local', model: 'C:\\private\\file' });
+    assert.ok(!app._responseRoutes[2], 'never display a private native path as a model label');
+});
+
+test('response style is saved before start and rejects changes in active, loading and starting sessions', async () => {
+    let saved = 'balanced';
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView', {
+        getRealtimeState: () => ({ responseMode: saved }), setResponseMode: async value => { saved = value; },
+    });
+    const view = Object.assign(Object.create(Target.prototype), {
+        _configurationWrites: Promise.resolve(), _configurationVersion: 0, _failedConfigurationWrites: new Map(),
+    });
+    const select = { value: 'instant' };
+    await view._changeResponseMode(select);
+    assert.equal(saved, 'instant');
+    for (const flag of ['sessionActive', 'isInitializing', '_startPending', '_configurationLoading']) {
+        view[flag] = true;
+        select.value = 'detailed';
+        await view._changeResponseMode(select);
+        assert.equal(saved, 'instant');
+        assert.equal(select.value, 'instant');
+        view[flag] = false;
+    }
 });

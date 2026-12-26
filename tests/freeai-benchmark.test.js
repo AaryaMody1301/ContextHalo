@@ -28,21 +28,22 @@ function answer(i) {
         choices: [{ delta: { content }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n');
 }
 
-test('explicit FreeAI benchmark sends three synthetic text tasks and one verified invoice, with no raw answers in the report', async t => {
+test('explicit FreeAI benchmark sends three synthetic text tasks and one Coding invoice, with no raw answers in the report', async t => {
     const { calls, checks, rows } = await run(t, answer);
-    assert.deepEqual(calls.map(c => c.model), ['auto/chat:free', 'auto/coding:free', 'auto/reasoning:free', 'vendor/verified']);
-    assert.equal(checks, 1);
+    assert.deepEqual(calls.map(c => c.model), ['auto/chat:free', 'auto/coding:free', 'auto/reasoning:free', 'auto/coding:free']);
+    assert.equal(checks, 0);
     assert.equal(calls.filter(c => JSON.stringify(c).includes('synthetic-invoice')).length, 1);
     assert.ok(calls.every(c => c.max_tokens <= 1024));
     assert.ok(rows.every(r => r.fixturePassed && r.reportedModel === 'actual/fixture' && r.usage.total_tokens === 12
         && Number.isFinite(r.firstTextMs) && r.totalMs >= r.firstTextMs && !r.answer));
 });
 
-test('benchmark skips an unverified image destination without falling back', async t => {
-    const { calls, checks, rows } = await run(t, answer, 'vendor/unavailable');
-    assert.equal(calls.length, 3);
-    assert.equal(checks, 1);
-    assert.equal(rows[3].status, 'blocked');
+test('the benchmark keeps Coding for images when a legacy selection is missing', async t => {
+    const { calls, checks, rows } = await run(t, answer, '');
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].model, 'auto/coding:free');
+    assert.equal(checks, 0);
+    assert.equal(rows[3].status, 'completed');
 });
 
 test('benchmark stops on 429 without a catalog call or retry', async t => {

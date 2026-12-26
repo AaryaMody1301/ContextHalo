@@ -29,6 +29,7 @@ export class ContextHaloApp extends LitElement {
         startTime: { type: Number },
         isRecording: { type: Boolean },
         pendingSpeech: { state: true },
+        screenFollowUp: { state: true },
         sessionActive: { type: Boolean },
         isInitializing: { type: Boolean },
         lifecycleState: { state: true },
@@ -177,6 +178,7 @@ export class ContextHaloApp extends LitElement {
 
         const ipcRenderer = window.electronAPI;
         const listen = (channel, handler) => { ipcRenderer.on(channel, handler); this._ipcSubscriptions.push([channel, handler]); };
+        listen('screen-follow-up', (_, ticket, metadata) => this.setScreenFollowUp(ticket, metadata));
         listen('freeai-transcript-review', (_, data, metadata) => this.holdSpeech(data, metadata));
         listen('new-response', (_, response, metadata) => this.addNewResponse(response, metadata));
         listen('update-response', (_, response, metadata) => this.updateCurrentResponse(response, metadata));
@@ -471,6 +473,30 @@ export class ContextHaloApp extends LitElement {
         return this._incompleteResponses.has(this._responseIds[this.currentResponseIndex]);
     }
 
+    setScreenFollowUp(ticket, metadata) {
+        if (metadata?.uiEpoch !== this._uiSessionEpoch) return;
+        clearTimeout(this._screenFollowUpTimer);
+        this.screenFollowUp = null;
+        if (!ticket?.id || ticket.expiresAt <= Date.now()) return;
+        this.screenFollowUp = ticket;
+        this._screenFollowUpTimer = setTimeout(() => {
+            if (this.screenFollowUp === ticket) this.screenFollowUp = null;
+        }, ticket.expiresAt - Date.now());
+    }
+
+    async dismissScreenFollowUp() {
+        const ticket = this.screenFollowUp;
+        if (!ticket) return;
+        const uiEpoch = this._uiSessionEpoch;
+        try {
+            const result = await window.electronAPI.invoke('clear-screen-follow-up', { requestId: ticket.id, uiEpoch });
+            if (!result?.success) throw new Error();
+            if (this.screenFollowUp === ticket) this.setScreenFollowUp(null, { uiEpoch });
+        } catch {
+            if (this.screenFollowUp === ticket) this.setStatus('Could not clear the screen answer. Try again or end the session.');
+        }
+    }
+
     holdSpeech(data, metadata) {
         if ((!this.sessionActive && this.lifecycleState !== 'preparing-capture') || this.providerMode !== 'freeai' || !this._freeaiReviewSpeech
             || metadata?.uiEpoch !== this._uiSessionEpoch || typeof data?.text !== 'string' || !data.text.trim()) return;
@@ -556,6 +582,8 @@ export class ContextHaloApp extends LitElement {
         this.closeSessionDetails();
         this.shadowRoot?.querySelector('.phase4-overlay')?.close();
         this._uiSessionEpoch += 1;
+        clearTimeout(this._screenFollowUpTimer);
+        this.screenFollowUp = null;
         this.pendingSpeech = null;
         this.capturePaused = false;
         this.voiceError = null;
@@ -567,7 +595,7 @@ export class ContextHaloApp extends LitElement {
         contextHalo.stopCapture();
         const operation = (async () => {
             const results = await Promise.allSettled([
-                Promise.resolve().then(() => flushSessionContext()),
+                Promise.resolve().then(() => flushSessionContext({ finalize: true })),
                 window.electronAPI.invoke('cancel-local-initialization'),
                 window.electronAPI.invoke('close-session'),
             ]);
@@ -593,7 +621,7 @@ export class ContextHaloApp extends LitElement {
 
     async retrySave() {
         try {
-            await flushSessionContext();
+            await flushSessionContext({ finalize: true });
             this._unsavedSession = false;
             this.startError = this._needsRestart ? 'Provider cleanup failed. Restart ContextHalo before another session.' : '';
             this.requestUpdate();
@@ -649,7 +677,7 @@ export class ContextHaloApp extends LitElement {
         this._setLifecycle('preparing', 'Loading saved session settings...');
         try {
             if (this._unsavedSession) {
-                await this._awaitStart(flushSessionContext(), epoch);
+                await this._awaitStart(flushSessionContext({ finalize: true }), epoch);
                 this._unsavedSession = false;
             }
             await this._awaitStart(Promise.resolve(saveSessionPack()), epoch);
@@ -662,7 +690,6 @@ export class ContextHaloApp extends LitElement {
             this._freeaiSpeech = this.providerMode === 'freeai' && !this._screenOnly && prefs.audioMode !== 'off' ? prefs.freeaiSpeech || 'local' : null;
             this._freeaiReviewSpeech = prefs.freeaiReviewSpeech === true;
             this._freeaiRoute = prefs.freeaiRoute || 'coding';
-            this._freeaiVision = prefs.freeaiVisionModel || '';
             this.pendingSpeech = null;
             this._freeaiShareContext = prefs.freeaiShareContext === true;
             if (this.providerMode !== 'local') {
@@ -908,6 +935,7 @@ export class ContextHaloApp extends LitElement {
             case 'main':
                 return html`
                     <main-view
+                        .screenOnly=${this._screenOnly}
                         .sessionActive=${this.sessionActive}
                         .onOpenSettings=${() => this.navigate('customize')}
                         .unsavedSession=${this._unsavedSession}
@@ -990,7 +1018,8 @@ export class ContextHaloApp extends LitElement {
                         .providerMode=${this.providerMode}
                         .answerRoute=${this._responseRoutes?.[this.currentResponseIndex]}
                         .freeaiRoute=${this._freeaiRoute}
-                        .freeaiVision=${this._freeaiVision}
+                        .screenFollowUp=${this.screenFollowUp}
+                        .onDismissScreen=${() => this.dismissScreenFollowUp()}
                         .pendingSpeech=${this.pendingSpeech}
                         .onDismissSpeech=${held => this.dismissSpeech(held)}
                         .freeaiShareContext=${this._freeaiShareContext}

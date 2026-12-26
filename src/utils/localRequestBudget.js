@@ -1,3 +1,5 @@
+const { localEvidenceHint } = require('./localFollowUp');
+
 // Fit composed text using the running model's tokenizer. Reserve space for chat
 // framing and image embeddings; the runner remains authoritative for vision size.
 async function fitLocalRequest(request, originalMessages, contextTokens, tokenize, alternatives = []) {
@@ -11,10 +13,14 @@ async function fitLocalRequest(request, originalMessages, contextTokens, tokeniz
     const available = contextTokens - 512 - imageCount * 2048;
     const minOutput = imageCount ? Math.min(maxOutput, 256) : maxOutput;
     async function fit() {
-        const text = messages.map(message => message.role + ': ' + (typeof message.content === 'string' ? message.content
+        // Re-evaluate against exactly the facts still in this candidate. The
+        // original user entry, saved transcript and future history stay intact.
+        const hint = imageCount ? '' : localEvidenceHint(messages);
+        const candidate = hint ? [...messages.slice(0, -1), { ...user, content: user.content + hint }] : messages;
+        const text = candidate.map(message => message.role + ': ' + (typeof message.content === 'string' ? message.content
             : message.content.filter(part => part.type === 'text').map(part => part.text).join('\n'))).join('\n');
         const remaining = available - await tokenize(text);
-        if (remaining >= minOutput) return { ...request, messages, max_tokens: Math.min(maxOutput, remaining) };
+        if (remaining >= minOutput) return { ...request, messages: candidate, max_tokens: Math.min(maxOutput, remaining) };
     }
 
     while (available >= minOutput) {

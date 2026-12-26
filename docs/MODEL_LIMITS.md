@@ -1,6 +1,6 @@
 # Model compatibility and limits
 
-Reviewed 25 December 2026 for ContextHalo 1.1.1. The table describes supported tasks, published limits and app policy. Account permissions, availability and model retirement can change independently. A listing or simulated test cannot establish live access or latency.
+Provider documentation reviewed 25 December 2026. Routing updated for ContextHalo 1.1.2. The table describes supported tasks, published limits and app policy. Account permissions, availability and model retirement can change independently. A listing or simulated test cannot establish live access or latency.
 
 ## Choose for the task
 
@@ -16,19 +16,19 @@ Reviewed 25 December 2026 for ContextHalo 1.1.1. The table describes supported t
 | Groq Whisper Large V3 and V3 Turbo | No | No | Transcription only | Audio limits apply |
 | Mistral Ministral 3 (3B, 8B, 14B) and Mistral Small 4 | Yes | Yes | Disabled | 128,000 context |
 | Mistral Large 4 | Yes | Yes | Disabled | 256,000 context |
-| FreeAI Auto Chat, Coding and Reasoning | Yes | Verified free vision model preferred | Local or Groq Whisper transcript | 128,000 listed context on the Auto routes |
+| FreeAI Auto Chat, Coding and Reasoning | Yes | Coding route in every answer mode | Local or Groq Whisper transcript | 128,000 listed context on the Auto routes |
 | Local AI | Yes | Requires the matching vision projector | Local Whisper | Model and runtime dependent |
 
 Gemini Live produces spoken-answer transcripts. For exact formatting, try a supported HTTP model. Carbon and Neon require paid access. Deprecated Gemini 4 Argon, 3.7 Flash and 3.5 Flash are omitted from current recommendations. Native Audio has a scheduled shutdown on 31 March 2027. Consult the provider before relying on a legacy choice.
 
 Groq account catalogs may retain older Qwen 3.6 or Llama entries for eligible accounts. These are unavailable on some plans. ContextHalo does not infer image, speech or text capability from a model name. Unknown models, safety classifiers, speech generators and retired systems are excluded from task recommendations. Existing IDs remain visible for correction. Refresh Home after a key or permission change.
 
-FreeAI Smart classifies locally. Chat, Smart and Reasoning require a manually verified image model for screen uploads. Coding retains its original image route when no explicit model is selected, so image support can vary. Local OCR can send reviewed text only. FreeAI receives no raw audio. Groq receives the speech clip when selected.
+FreeAI Smart classifies locally. Chat, Smart, Reasoning and Coding send screenshots through `auto/coding:free`. An optional catalog check can lower the output cap without selecting another route. A successful catalog check cannot establish live image access. Local OCR can send reviewed text only. FreeAI receives no raw audio. Groq receives the speech clip when selected.
 
 ## Latency and quotas
 
 - Start in Instant mode for concise answers. Gemini Live and Groq transcription use a 1,000 ms speech-ending threshold in Instant and 1,600 ms otherwise. Shorter detection can split a long pause. Local Whisper uses 60 consecutive 20 ms silent frames. These intervals precede some or all of transcription, network processing and answer generation. They do not predict time to first text.
-- A streamed request displays its first useful text immediately. Further snapshots are batched over 50 ms. Concurrent requests keep separate buffers and completed answers flush before return.
+- A streamed request displays its first useful text immediately. Pending text is due within 50 ms of the previous snapshot, even during an upstream pause. Event loop delays can affect display time. Concurrent requests keep separate buffers and completed answers flush before return.
 - FreeAI documents no daily or per-minute request limit and a two-active-task limit. Availability and upstream constraints still apply. ContextHalo caps output at 1,024 tokens with Usage Guard or Instant, 2,048 in Balanced and 4,096 in Detailed. Smaller verified vision output ceilings win. A manual catalog check lasts up to six hours.
 - Gemini limits apply by project and model. Check AI Studio for the active tier. Groq limits vary by account and model. Its published developer limits are not guaranteed free quotas. With Usage Guard on, ContextHalo allows up to 10 Groq requests per minute, 100 per day, 3 images per minute, 1,800 seconds of audio per hour and 7,200 per day, tracked per model in the running process. Clips are limited to two minutes. The provider can block earlier.
 - Mistral sets throughput and token limits by workspace. Its models are disabled by Usage Guard. ContextHalo caps smaller models at 2,048 output tokens or the smaller mode budget. Large 4 receives an 8,192-token reasoning and answer budget.

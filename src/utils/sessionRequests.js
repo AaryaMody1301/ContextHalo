@@ -1,7 +1,9 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID } = require('node:crypto');
 
+const { createScreenFollowUp } = require('./screenFollowUp');
 const context = new AsyncLocalStorage();
+const screenFollowUp = createScreenFollowUp(() => context.getStore());
 let epoch = 0;
 let active = false;
 let pendingPreview = null;
@@ -70,6 +72,7 @@ function resetQueues() {
 
 function closeSessionRequests() {
     active = false;
+    screenFollowUp.reset();
     speechReviewId = null;
     pendingPreview = null;
     epoch += 1;
@@ -133,17 +136,28 @@ function bindRequestCallback(callback) {
     });
 }
 
-// Keep one growing snapshot per request. Do not share state between an
-// overlapping screen and text request, or schedule timers beyond the owner.
+// Each request owns one growing snapshot and at most one timer. A pause
+// in the provider stream must not hold useful text until the next chunk.
+const RESPONSE_INTERVAL_MS = 50;
+
+function clearResponse(request) {
+    clearTimeout(request.responseTimer);
+    request.responseTimer = null;
+    request.pendingResponse = null;
+}
+
 function publishResponse(channel, metadata, send) {
     const request = context.getStore();
     if (!request || request.requestId !== metadata?.requestId) return send();
+    if (!requestIsCurrent()) return;
     const now = performance.now();
-    if (channel === 'update-response' && metadata.incomplete !== false && now - request.lastPublished < 50) {
+    const remaining = RESPONSE_INTERVAL_MS - (now - request.lastPublished);
+    if (channel === 'update-response' && metadata.incomplete !== false && remaining > 0) {
         request.pendingResponse = send;
+        request.responseTimer ??= setTimeout(() => context.run(request, flushResponse), Math.ceil(remaining));
         return;
     }
-    request.pendingResponse = null;
+    clearResponse(request);
     request.lastPublished = now;
     send();
 }
@@ -152,8 +166,10 @@ function flushResponse() {
     const request = context.getStore();
     const pending = request?.pendingResponse;
     if (!pending) return;
-    request.pendingResponse = null;
-    if (requestIsCurrent()) pending();
+    clearResponse(request);
+    if (!requestIsCurrent()) return;
+    request.lastPublished = performance.now();
+    pending();
 }
 
 function markFirstResponse() {
@@ -204,7 +220,10 @@ function runSessionRequest(kind, work, options = {}) {
     let timer;
     let onAbort;
     const interrupted = new Promise((_, reject) => {
-        onAbort = () => reject(controller.signal.reason || abortError('Request cancelled'));
+        onAbort = () => {
+            clearResponse(request);
+            reject(controller.signal.reason || abortError('Request cancelled'));
+        };
         controller.signal.addEventListener('abort', onAbort, { once: true });
         timer = setTimeout(() => controller.abort(abortError(`${kind} request timed out. Try again.`)), timeoutMs);
     });
@@ -234,7 +253,7 @@ function runSessionRequest(kind, work, options = {}) {
 }
 
 module.exports = {
-    recordKnowledgeSources, setReviewedExcerpt, reviewedScreenInstruction,
+    screenFollowUp, recordKnowledgeSources, setReviewedExcerpt, reviewedScreenInstruction,
     publishResponse, flushResponse, holdSpeechReview, speechReviewPending, clearSpeechReview,
     issueScreenPreview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,

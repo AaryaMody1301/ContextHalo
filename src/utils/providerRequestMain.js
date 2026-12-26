@@ -1,6 +1,7 @@
 const storage = require('../storage');
 const { isReviewedScreen, recordKnowledgeSources, markContextTrimmed } = require('./sessionRequests');
 const { createGroqBudget } = require('./usageGuard');
+const { explicitCalculation, followUpCalculation } = require('./localFollowUp');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
 const { formatGroqMessages } = require('./groqRequestPolicy');
@@ -60,6 +61,17 @@ function addLocalRules(messages) {
     if (typeof system?.content !== 'string') return;
     system.content += '\n\nFollow the explicit output format in the latest question even if the default style differs. For a number-only answer, give only the number. '
         + 'Use supplied facts and the prior exchange for follow-ups. Apply the latest change once. Identify missing facts as unknown.';
+    const previous = messages.at(-2);
+    const question = messages.at(-1);
+    if (question?.role !== 'user') return;
+    const explicit = explicitCalculation(question.content);
+    if (explicit) {
+        system.content += '\nChecked arithmetic: ' + explicit + '. Use this result.';
+        return;
+    }
+    if (previous?.role !== 'assistant' || system.content.includes('Most recent screen analysis')) return;
+    const calculation = followUpCalculation(question.content, previous.content);
+    if (calculation) system.content += '\nCalculated update from the last answer: ' + calculation + '. Use this result without repeating the operation.';
 }
 
 // Recompose whole optional sections. Never parse prompt text for delimiters or
@@ -91,6 +103,7 @@ function composeChatRequest(kind, init, body, preferences) {
         messages = appendPackToMessages(messages, scope, preferences);
     }
     const request = tuneChatRequestBody({ ...body, messages }, preferences.responseMode);
+    if (kind === 'local-text' || kind === 'local-image') request.temperature = 0;
     if (kind === 'local-text') addLocalRules(request.messages);
 
     if (freeai) {

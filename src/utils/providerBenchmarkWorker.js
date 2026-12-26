@@ -5,7 +5,7 @@ process.parentPort.once('message', async event => {
     try {
         const { config, keys, image, directory, localEnv } = event.data;
         const options = event.data.freeaiOnly === true
-            ? freeAiBenchmarkOptions(event.data.key, event.data.screen)
+            ? freeAiBenchmarkOptions(event.data.key)
             : { providers: providersFromConfig(config, keys, localEnv) };
         const report = await writeProviderBenchmark({ ...options, image, directory });
         process.parentPort.postMessage({ success: true, directory, completed: report.results.filter(row => row.status === 'completed').length,

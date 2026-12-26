@@ -77,6 +77,13 @@ test('Local AI text and vision use successful history only and forward cancellat
     assert.doesNotMatch(JSON.stringify(failedScreen), /private response body/);
     status=200;assert.equal((await requests.runSessionRequest('screen',()=>api.sendLocalImage('aW1hZ2U=','screen question'))).success,true);
     assert.equal(turns.length,1);assert.deepEqual(screens,[['screen question','Local answer','existing-model']]);assert.equal(JSON.stringify(bodies.at(-1)).includes('failed'),false);assert.equal(JSON.stringify(bodies.at(-1)).includes('first'),true);
+    const before = bodies.length;
+    const clarification = await run(() => api.sendLocalText('How many passes are left if I remove from 19?'));
+    assert.equal(clarification.success, true);
+    assert.equal(clarification.model, undefined);
+    assert.match(clarification.text, /how many.*removed/i);
+    assert.equal(bodies.length, before, 'incomplete quantity prompts do not call the model');
+    assert.equal(turns.at(-1)[1], clarification.text);
     requests.closeSessionRequests();api.closeLocalSession();assert.equal(api.isLocalSessionActive(),false);assert.equal(stopped.length,2);
 });
 
@@ -110,12 +117,14 @@ test('concurrent Local AI text and screen requests retain both successful turns'
         startNativeServer: () => ({}), stopNativeServer() {}, waitForServer: async () => {} };
     const api = loadMain('src/utils/localai.js', {
         fs: { existsSync: () => true }, './native-ai-runtime': native, './sessionRequests': requests,
-        './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests(), saveConversationTurn() {}, saveScreenAnalysis() {} },
+        './gemini': { sendToRenderer() {}, initializeNewSession: () => requests.resetSessionRequests(), saveConversationTurn() {},
+            saveScreenAnalysis(prompt, response) { requests.screenFollowUp.remember({ timestamp: Date.now(), prompt, response }); } },
     }, { console: { log() {}, warn() {} }, fetch: async (_url, init) => {
         const body = JSON.parse(init.body); bodies.push(body);
         const question = body.messages.at(-1).content;
-        if (question !== 'follow-up') await new Promise(resolve => pending.set(Array.isArray(question) ? 'screen' : 'text', resolve));
-        return new Response('data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+        if (question !== 'follow-up' && question !== 'New topic. Discuss DNS.') await new Promise(resolve => pending.set(Array.isArray(question) ? 'screen' : 'text', resolve));
+        const content = Array.isArray(question) ? 'Image answer ' + bodies.length : question === 'follow-up' ? 'Echo from image' : 'Typed answer';
+        return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n');
     } });
     t.after(() => { requests.closeSessionRequests(); api.closeLocalSession(); });
     assert.equal(await api.initializeLocalSession('model', 'tiny.en', 'interview', '', 'en-US'), true);
@@ -125,7 +134,8 @@ test('concurrent Local AI text and screen requests retain both successful turns'
     pending.get('screen')(); assert.equal((await screen).success, true);
     pending.get('text')(); assert.equal((await text).success, true);
     assert.equal((await requests.runSessionRequest('text', () => api.sendLocalText('follow-up'))).success, true);
-    assert.ok(bodies.at(-1).messages.some(message => message.content === 'screen question'));
+    assert.match(bodies.at(-1).messages[0].content, /Image answer 2/);
+    assert.doesNotMatch(JSON.stringify(bodies.at(-1).messages.slice(1)), /screen question|Image answer|image_url|Echo from image/);
     assert.ok(bodies.at(-1).messages.some(message => message.content === 'typed question'));
     const secondText = requests.runSessionRequest('text', () => api.sendLocalText('second typed question'));
     const secondScreen = requests.runSessionRequest('screen', () => api.sendLocalImage('aW1hZ2U=', 'second screen question'));
@@ -134,7 +144,9 @@ test('concurrent Local AI text and screen requests retain both successful turns'
     pending.get('screen')(); assert.equal((await secondScreen).success, true);
     await requests.runSessionRequest('text', () => api.sendLocalText('follow-up'));
     assert.ok(bodies.at(-1).messages.some(message => message.content === 'second typed question'));
-    assert.ok(bodies.at(-1).messages.some(message => message.content === 'second screen question'));
+    assert.match(bodies.at(-1).messages[0].content, /Image answer 5/);
+    await requests.runSessionRequest('text', () => api.sendLocalText('New topic. Discuss DNS.'));
+    assert.doesNotMatch(JSON.stringify(bodies.at(-1).messages), /screen question|Image answer|image_url|Echo from image/);
 });
 
 test('a Vulkan startup failure falls back once to the verified CPU runner without changing the selected model', async t => {
@@ -240,8 +252,8 @@ test('ending the audio stream discards partial local speech without stopping the
     assert.equal(calls.length, 1, 'a stale stop cannot drop speech from a fresh session');
 });
 
-for (const chunkMs of [40, 100]) {
-    test('local speech retains the quiet onset and joins a short pause with ' + chunkMs + ' ms packets', async t => {
+for (const packetBytes of [40 * 48, 100 * 48, 10, 247]) {
+    test('local speech retains the quiet onset and joins a short pause with ' + packetBytes + ' byte packets', async t => {
         const uploads = [];
         const local = loadMain('src/utils/localai.js', {
             fs: { existsSync: () => true },
@@ -264,12 +276,62 @@ for (const chunkMs of [40, 100]) {
             segment(400, 0), segment(80, 1), segment(100, 11), segment(500, 18),
             segment(1000, 0), segment(600, 21), segment(1400, 0),
         ]);
-        for (let at = 0; at < input.length; at += 48 * chunkMs) local.processLocalAudio(input.subarray(at, at + 48 * chunkMs));
+        for (let at = 0; at < input.length; at += packetBytes) local.processLocalAudio(input.subarray(at, at + packetBytes));
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(uploads.length, 1);
         const pcm = Buffer.from(await uploads[0].arrayBuffer()).subarray(44);
+        if (packetBytes % 6 !== 0) {
+            local.resetLocalAudio();
+            local.processLocalAudio(input);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(uploads.length, 2);
+            const full = Buffer.from(await uploads[1].arrayBuffer()).subarray(44);
+            assert.equal(pcm.equals(full), true, 'the same signal must produce identical PCM for any packet boundary');
+        }
         assert.ok(pcm.includes(segment(40, 1)), 'retain low-energy speech before the first loud frame');
         assert.ok(pcm.includes(segment(60, 11)), 'retain the complete first voiced packet');
         assert.ok(pcm.includes(segment(300, 21)), 'the question after the pause belongs to the same utterance');
     });
 }
+
+test('Whisper-only sessions skip noise before review or answer generation and retain quiet speech', async t => {
+    const reviewed = [];
+    const responses = [
+        { text: '[BLANK_AUDIO]' },
+        { text: '(phone ringing)' },
+        { text: 'Uncertain', segments: [{ text: 'Uncertain', no_speech_prob: 0.96, avg_logprob: -1.2 }] },
+        { text: 'Hello', segments: [{ text: '(music)' }, { text: 'Hello', no_speech_prob: 0.81, avg_logprob: -0.4 }] },
+        { text: 'Which (music) file?' },
+    ];
+    const startArgs = [];
+    const formats = [];
+    const local = loadMain('src/utils/localai.js', {
+        fs: { existsSync: () => true },
+        './native-ai-runtime': {
+            ensureNativeBinary: async () => '/runner', ensureWhisperModel: async () => '/whisper',
+            getAvailablePort: async () => 1234,
+            startNativeServer: options => { startArgs.push(options.arguments); return {}; },
+            stopNativeServer() {}, waitForServer: async () => {},
+        },
+        './sessionRequests': requests,
+        './gemini': { sendToRenderer() {} },
+    }, { console: { log() {}, warn() {} }, fetch: async (_url, init) => {
+        formats.push(init.body.get('response_format'));
+        return Response.json(responses.shift());
+    } });
+    t.after(() => { requests.closeSessionRequests(); local.closeLocalSession(); });
+    requests.resetSessionRequests();
+    const start = model => local.initializeLocalSession(null, model, 'assistant', 'Private meeting details', 'en-US',
+        { onTranscript: text => reviewed.push(text) });
+    assert.ok(await start('tiny.en'));
+    for (let count = responses.length; count > 0; count--) {
+        local.processLocalAudio(Buffer.alloc(48000, 15));
+        local.processLocalAudio(Buffer.alloc(48000 * 1.4));
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepEqual(reviewed, ['Hello', 'Which (music) file?']);
+    assert.deepEqual(formats, Array(5).fill('verbose_json'));
+    assert.ok(await start('base.en'));
+    assert.ok(!startArgs.some(args => args.join(' ').includes('Private meeting details')));
+    assert.ok(!startArgs[1].includes('--prompt'));
+});

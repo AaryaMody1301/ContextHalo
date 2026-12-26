@@ -114,7 +114,7 @@ test('FreeAI migrates existing profiles to Coding and rejects malformed routing 
     f.storage.updatePreference('freeaiRoute', 'smart');
     f.storage.updatePreference('freeaiVisionModel', 'vendor/vision');
     f.storage.updatePreference('freeaiReviewSpeech', true);
-    assert.equal(f.storage.getPreferences().freeaiVisionModel, 'vendor/vision');
+    assert.equal(f.storage.getPreferences().freeaiVisionModel, '');
     assert.equal(f.storage.getPreferences().freeaiRoute, 'smart');
     assert.equal(f.storage.getPreferences().freeaiReviewSpeech, true);
     fs.writeFileSync(f.file('preferences.json'), JSON.stringify({
@@ -211,4 +211,113 @@ test('250 sequential history appends stay bounded and retain every entry after r
     assert.equal(storage.getSession('123').conversationHistory.length, 250);
     assert.ok(bytes < 12000000, String(bytes));
     assert.ok(reads < 30, String(reads));
+});
+
+function contextEntry(timestamp, text = 'part ' + timestamp) {
+    return { provider: 'local', timestamp, text, final: true };
+}
+
+test('rolling speech and markers share the atomic tail with answers and survive retry, edits and restart', t => {
+    const { storage, file, boundaryFs } = fixture(t);
+    const base = file('history/123.json');
+    const save = (liveTranscript, markers = []) => storage.saveSession('123', { rollingContext: true, liveTranscript, markers });
+    const marker = { type: 'action', timestamp: 4, transcript: 'Retain' };
+    const first = contextEntry(1), second = contextEntry(2), third = contextEntry(3), fourth = contextEntry(4);
+    assert.ok(save([first]));
+    const checkpoint = fs.readFileSync(base, 'utf8');
+    assert.ok(save([first, second], [marker]));
+    assert.ok(append(storage, 0));
+    assert.ok(save([third]));
+    assert.ok(save([third]));
+    assert.equal(fs.readFileSync(base, 'utf8'), checkpoint);
+    assert.doesNotMatch(fs.readFileSync(base + '.pending', 'utf8'), /part 1/);
+    assert.deepEqual(storage.getSession('123').liveTranscript, [first, second, third]);
+    boundaryFs.renameSync = () => { throw Error('No space'); };
+    assert.equal(save([fourth]), false);
+    assert.deepEqual(storage.getSession('123').liveTranscript, [first, second, third]);
+    boundaryFs.renameSync = fs.renameSync;
+    assert.ok(save([fourth]));
+    const stale = fs.readFileSync(base + '.pending');
+    storage.initializeStorage();
+    assert.equal(fs.existsSync(base + '.pending'), false);
+    fs.writeFileSync(base + '.pending', stale);
+    storage.initializeStorage();
+    const restored = storage.getSession('123');
+    assert.deepEqual(restored.markers, [marker]);
+    assert.equal(restored.conversationHistory.length, 1);
+    assert.deepEqual(restored.liveTranscript, [first, second, third, fourth]);
+    const corrected = contextEntry(2, 'corrected');
+    assert.ok(save([corrected, third, fourth]));
+    assert.deepEqual(storage.getSession('123').liveTranscript, [first, corrected, third, fourth]);
+    assert.ok(save([contextEntry(5)], [{ ...marker, transcript: 'Updated' }]));
+    storage.flushSessionHistory('123');
+    assert.equal(storage.getSession('123').markers[0].transcript, 'Updated');
+    assert.equal(storage.getSession('123').liveTranscript.length, 5);
+});
+
+test('a long rolling transcript with interleaved answers avoids full rewrites and preserves every word', t => {
+    const { storage, boundaryFs } = fixture(t);
+    const entries = [];
+    let bytes = 0;
+    boundaryFs.writeFileSync = (path, data, options) => { bytes += Buffer.byteLength(data); fs.writeFileSync(path, data, options); };
+    for (let i = 0; i < 250; i++) {
+        entries.push(contextEntry(i + 1, 'x'.repeat(124) + i));
+        assert.ok(storage.saveSession('123', { rollingContext: true, liveTranscript: entries, markers: [] }));
+        assert.ok(storage.saveSession('123', { historyEntries: [{ kind: 'turn', index: i, value: { timestamp: i + 1, ai_response: 'a'.repeat(2048) } }] }));
+    }
+    storage.flushSessionHistory('123');
+    const data = storage.getSession('123');
+    assert.deepEqual(data.liveTranscript, entries);
+    assert.equal(data.conversationHistory.length, 250);
+    assert.ok(bytes < 25000000, String(bytes));
+});
+
+test('corrupt context tails, malformed IPC entries and mixed timestamp groups cannot erase acknowledged data', t => {
+    const { storage, file } = fixture(t);
+    const save = (liveTranscript, markers = []) => storage.saveSession('123', { rollingContext: true, liveTranscript, markers });
+    const group = [contextEntry(9, 'A'), contextEntry(9, 'B')];
+    assert.ok(save([group[0]]));
+    assert.ok(save(group));
+    assert.ok(save([contextEntry(10)]));
+    assert.deepEqual(storage.getSession('123').liveTranscript, [...group, contextEntry(10)]);
+    const pending = file('history/123.json.pending');
+    const saved = JSON.parse(fs.readFileSync(pending));
+    assert.throws(() => storage.saveSession('123', { historyEntries: [{ kind: 'context', markers: [], liveTranscript: [] }] }));
+    saved.entries.find(entry => entry.kind === 'context').liveTranscript = 'damaged';
+    const corrupted = JSON.stringify(saved);
+    fs.writeFileSync(pending, corrupted);
+    assert.throws(() => storage.getSession('123'), { code: 'SESSION_UNREADABLE' });
+    assert.throws(() => save([contextEntry(11)]), { code: 'SESSION_UNREADABLE' });
+    assert.equal(fs.readFileSync(pending, 'utf8'), corrupted);
+});
+
+test('rolling updates match full-history merges with partial windows, late changes and restarts', t => {
+    const { storage } = fixture(t);
+    let expected = [], markers = [];
+    for (let i = 1; i <= 145; i++) {
+        const next = [...expected, contextEntry(i + 3)];
+        if (i % 7 === 0) next[next.length - 3] = contextEntry(i + 1, 'updated ' + i);
+        if (i % 5 === 0) markers.push({ timestamp: i, type: 'decision', transcript: 'note ' + i });
+        const payload = { rollingContext: true, liveTranscript: next.slice(i % 7 === 0 ? -4 : i % 3 === 0 ? -1 : -23), markers: markers.slice(-6) };
+        assert.ok(storage.saveSession('123', payload));
+        if (i % 19 === 0) storage.initializeStorage();
+        const restored = storage.getSession('123');
+        assert.deepEqual(restored.liveTranscript, next);
+        assert.deepEqual(restored.markers, markers);
+        expected = next;
+    }
+});
+
+test('late transcript saves after close leave a complete standalone history checkpoint', t => {
+    const { storage, file } = fixture(t);
+    const base = file('history/123.json');
+    assert.ok(storage.saveSession('123', { liveTranscript: [contextEntry(1)] }));
+    assert.ok(append(storage, 0));
+    storage.flushSessionHistory('123');
+    assert.ok(storage.saveSession('123', { rollingContext: true, liveTranscript: [contextEntry(2)], markers: [], finalize: true }));
+    assert.equal(fs.existsSync(base + '.pending'), false);
+    const restored = JSON.parse(fs.readFileSync(base));
+    assert.equal(restored.conversationHistory.length, 1);
+    assert.deepEqual(restored.liveTranscript, [contextEntry(1), contextEntry(2)]);
+    assert.equal(restored.finalize, undefined);
 });
