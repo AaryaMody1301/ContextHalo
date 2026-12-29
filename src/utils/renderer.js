@@ -20,8 +20,6 @@ const REGION_CAPTURE_MAX_WIDTH = 2560;
 const SCREEN_RENDERER_TIMEOUT_MS = 80000; // Kept in sync with geminiScreenReliability by regression test.
 
 let hiddenVideo = null;
-let offscreenCanvas = null;
-let offscreenContext = null;
 let currentImageQuality = 'medium';
 let captureEpoch = 0;
 let captureController = null;
@@ -211,9 +209,15 @@ function waitForFreshVideoFrame(video, signal, timeoutMs = 2200) {
     });
 }
 
+function releaseCanvas(canvas) {
+    // Drop the pixel buffer immediately, before a slow provider can keep it alive.
+    if (canvas) canvas.width = canvas.height = 0;
+}
+
 function canvasLooksBlank(canvas) {
+    let probe;
     try {
-        const probe = document.createElement('canvas');
+        probe = document.createElement('canvas');
         probe.width = 32;
         probe.height = 18;
         const context = probe.getContext('2d', { willReadFrequently: true });
@@ -236,6 +240,8 @@ function canvasLooksBlank(canvas) {
         return mean < 4 && variance < 3;
     } catch {
         return false;
+    } finally {
+        releaseCanvas(probe);
     }
 }
 
@@ -308,16 +314,6 @@ function preferredCaptureSampleRate() {
 
 function preferredAudioChunkDuration() {
     return getPreferencesCache()?.providerMode === 'byok' ? GEMINI_AUDIO_CHUNK_DURATION : AUDIO_CHUNK_DURATION;
-}
-
-function convertFloat32ToInt16(float32Array) {
-    const int16Array = new Int16Array(float32Array.length);
-    for (let i = 0; i < float32Array.length; i++) {
-        // Improved scaling to prevent clipping
-        const s = Math.max(-1, Math.min(1, float32Array[i]));
-        int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    return int16Array;
 }
 
 function arrayBufferToBase64(buffer) {
@@ -637,7 +633,10 @@ async function previewRegion(provider, signal) {
         throw new Error(selected?.error || 'Choose a region on the active display.');
     }
     const canvas = await captureScreenFrame({ stream, signal: combined, check, region, diagnostic: {} });
-    check();
+    if (combined.aborted || mediaStream !== stream) {
+        releaseCanvas(canvas);
+        throw captureAbortError();
+    }
     const preview = { canvas, provider, signal: combined, discard: () => lifetime.abort() };
     if (provider === 'freeai') preview.readText = async () => {
         check();
@@ -657,7 +656,7 @@ async function previewRegion(provider, signal) {
     combined.addEventListener('abort', () => {
         clearTimeout(timer);
         if (activePreview === entry) activePreview = null;
-        canvas.width = canvas.height = 0;
+        releaseCanvas(canvas);
     }, { once: true });
     return preview;
 }
@@ -700,6 +699,7 @@ async function captureManualScreenshot(imageQuality = null, options = {}) {
             if (reviewed && options.preview.signal.aborted) throw captureAbortError();
         } finally {
             if (reviewed) options.preview.discard();
+            else releaseCanvas(canvas);
         }
         check();
         diagnostic.stage = 'request';
@@ -748,7 +748,6 @@ async function captureScreenFrame({ stream, signal, check, region, diagnostic })
     if (region && (!['x', 'y', 'width', 'height'].every(key => Number.isFinite(region[key]))
         || region.x < 0 || region.y < 0 || region.width <= 0 || region.height <= 0
         || region.x + region.width > 1.001 || region.y + region.height > 1.001)) throw new Error('Invalid screen region. Select it again.');
-    let canvas = null;
     diagnostic.stage = 'frame';
     for (let attempt = 0; attempt < 2; attempt++) {
         // Windows capture can stop emitting frames on a static source. Use the
@@ -762,19 +761,23 @@ async function captureScreenFrame({ stream, signal, check, region, diagnostic })
         const sy = region ? Math.round(video.videoHeight * region.y) : 0;
         const sw = region ? Math.max(1, Math.min(video.videoWidth - sx, Math.round(video.videoWidth * region.width))) : video.videoWidth;
         const sh = region ? Math.max(1, Math.min(video.videoHeight - sy, Math.round(video.videoHeight * region.height))) : video.videoHeight;
-        canvas = document.createElement('canvas');
+        const canvas = document.createElement('canvas');
         const maxWidth = region ? REGION_CAPTURE_MAX_WIDTH : FULL_CAPTURE_MAX_WIDTH;
         const scale = Math.min(1, maxWidth / sw, 4096 / sh, Math.sqrt(8_000_000 / (sw * sh)));
         canvas.width = Math.max(1, Math.floor(sw * scale));
         canvas.height = Math.max(1, Math.floor(sh * scale));
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Screen image rendering is unavailable');
-        context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-        if (!canvasLooksBlank(canvas)) break;
-        canvas = null;
+        try {
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Screen image rendering is unavailable');
+            context.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+            if (!canvasLooksBlank(canvas)) return canvas;
+        } catch (error) {
+            releaseCanvas(canvas);
+            throw error;
+        }
+        releaseCanvas(canvas);
     }
-    if (!canvas) throw new Error('Screen capture returned blank frames. Reopen the target window or restart capture, then try Send screen now again.');
-    return canvas;
+    throw new Error('Screen capture returned blank frames. Reopen the target window or restart capture, then try Send screen now again.');
 }
 
 async function encodeScreenImage({ canvas, signal, check, imageQuality, diagnostic }) {
@@ -829,7 +832,6 @@ function stopCapture(warning = '', options = {}) {
         hiddenVideo.srcObject = null;
         hiddenVideo = null;
     }
-    offscreenCanvas = offscreenContext = null;
     publishCaptureState({ state: 'stopped', screen: false, microphone: false, system: false, audioReady: false, warning });
 }
 

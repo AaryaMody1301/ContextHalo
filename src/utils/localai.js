@@ -1,5 +1,4 @@
 const fs = require('fs');
-const path = require('path');
 const { randomBytes } = require('node:crypto');
 const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
@@ -13,7 +12,6 @@ const {
     ensureLlamaModel,
     ensureWhisperModel,
     getAvailablePort,
-    getModelsDirectory,
     startNativeServer,
     stopNativeServer,
     waitForServer,

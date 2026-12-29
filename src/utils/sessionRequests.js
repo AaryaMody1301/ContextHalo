@@ -1,7 +1,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID } = require('node:crypto');
 
-const { createScreenFollowUp } = require('./screenFollowUp');
+const { createScreenFollowUp, SCREEN_CONTEXT_MS } = require('./screenFollowUp');
 const context = new AsyncLocalStorage();
 const screenFollowUp = createScreenFollowUp(() => context.getStore());
 let epoch = 0;
@@ -31,7 +31,7 @@ function clearSpeechReview(id) {
 // Neither the pixels nor the question are needed to authorize a preview.
 function issueScreenPreview(provider) {
     if (!active || !['byok', 'groq', 'mistral', 'freeai', 'local'].includes(provider)) throw new Error('Start a session before attaching an area.');
-    pendingPreview = { id: randomUUID(), provider, expiresAt: Date.now() + 120000 };
+    pendingPreview = { id: randomUUID(), provider, expiresAt: Date.now() + SCREEN_CONTEXT_MS };
     return { ...pendingPreview };
 }
 

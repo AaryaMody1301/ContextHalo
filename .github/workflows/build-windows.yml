@@ -482,6 +482,7 @@ jobs:
           path: release
 
       - name: Verify candidate files and existing tag before publication
+        id: verified_release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -498,7 +499,7 @@ jobs:
           tag_name: ${{ needs.attest-release.outputs.release_tag }}
           name: ContextHalo Windows Portable ${{ needs.attest-release.outputs.release_tag }}
           target_commitish: ${{ needs.attest-release.outputs.release_commit }}
-          body_path: ${{ startsWith(needs.attest-release.outputs.release_tag, 'v1.1.2-portable.') && 'docs/RELEASE_1_1_2.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.1.1-portable.') && 'docs/RELEASE_1_1_1.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.1.0-portable.') && 'docs/RELEASE_1_1.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.0.2-portable.') && 'docs/RELEASE_1_0_2.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.0.1-portable.') && 'docs/RELEASE_1_0_1.md' || startsWith(needs.attest-release.outputs.release_tag, 'v1.0.0-portable.') && 'docs/RELEASE_1_0.md' || startsWith(needs.attest-release.outputs.release_tag, 'v0.9.0-portable.') && 'docs/PHASE_10_V0_9_RELEASE_NOTES.md' || '' }}
+          body_path: ${{ steps.verified_release.outputs.notes }}
           generate_release_notes: true
           draft: true
           overwrite_files: false

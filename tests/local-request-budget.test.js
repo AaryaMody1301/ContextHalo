@@ -246,3 +246,19 @@ test('local follow-ups distinguish a supplied date from a missing amount of chan
         assert.equal(localClarification(q), '', q);
     }
 });
+
+test('cloud profiles preserve user context and exact output requests without fictional examples or conflicting length rules', () => {
+    const { getSystemPrompt, profilePrompts } = require('../src/utils/prompts');
+    const note = 'The reviewer has 2 years of experience. Launch is Wednesday.';
+    for (const profile of Object.keys(profilePrompts)) {
+        const system = getSystemPrompt(profile, note, false);
+        assert.equal(system.split(note).length, 2);
+        assert.match(system, /exact code/i);
+        assert.match(system, /only the requested/i);
+        assert.doesNotMatch(system, /5 years of experience|Examples|75%|\$50K|1-3 sentences|ALWAYS use Google|SEARCH TOOL USAGE/i);
+        assert.match(getSystemPrompt(profile, '', true), /SEARCH TOOL USAGE/);
+        assert.ok(system.length < 1100, profile);
+    }
+    assert.equal(getSystemPrompt('constructor'), getSystemPrompt('interview'));
+    assert.equal(getSystemPrompt('__proto__'), getSystemPrompt('interview'));
+});

@@ -7,6 +7,7 @@ const { ipcMain, nativeImage } = require('electron');
 const { getSystemPrompt } = require('./prompts');
 const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMistralApiKey, getFreeAiApiKey, incrementCharUsage, getConfig, getPreferences, getAudioMode = () => getPreferences().audioMode } = require('../storage');
 const { textRoute } = require('./freeaiRouting');
+const { isRecentContext, RECENT_CONTEXT_CHARS } = require('./screenFollowUp');
 const { FREEAI_MODEL, streamFreeAi, classifyFreeAiFailure, freeAiRetryAt } = require('./freeai');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
@@ -1102,12 +1103,11 @@ function screenSystemInstruction() {
 function screenRequestPrompt(prompt) {
     if (isReviewedScreen()) return prompt;
     const question = conversationHistory.at(-1);
-    const age = Date.now() - question?.timestamp;
-    const recentQuestion = question && screenFollowUp.canReplay(question) && age >= 0 && age < 120000 ? question.transcription : '';
+    const recentQuestion = question && screenFollowUp.canReplay(question) && isRecentContext(question.timestamp, Date.now()) ? question.transcription : '';
     const reviewing = currentProviderMode === 'freeai' && sessionParams?.reviewSpeech;
     const transcript = (!reviewing && getRecentTranscript(currentSessionId)) || recentQuestion || '';
     return prompt
-        + (transcript ? '\nRecent conversation context:\n' + transcript.slice(-6000) : '');
+        + (transcript ? '\nRecent conversation context:\n' + transcript.slice(-RECENT_CONTEXT_CHARS) : '');
 }
 
 function geminiScreenInstruction(mode) {
@@ -1229,8 +1229,8 @@ async function sendTypedGeminiText(text) {
     const now = Date.now();
     const transcript = (getRecentTranscript(currentSessionId, now)
         || (require('../storage').getSession(currentSessionId)?.liveTranscript || []).slice(-12)
-            .filter(item => Number.isFinite(item?.timestamp) && item.timestamp <= now && now - item.timestamp <= 120000 && item.final !== false)
-            .map(item => item.text).join('\n')).slice(-6000);
+            .filter(item => isRecentContext(item?.timestamp, now) && item.final !== false)
+            .map(item => item.text).join('\n')).slice(-RECENT_CONTEXT_CHARS);
     const screen = screenFollowUp.instruction(text);
     const history = conversationHistory.filter(turn => turn?.grounded !== true && screenFollowUp.canReplay(turn)).slice(-6).flatMap(turn => [
         { role: 'user', parts: [{ text: String(turn.transcription || '').slice(-2500) }] },
@@ -1400,6 +1400,15 @@ function reportUserRequestResult(result, operation) {
         const failure = result?.failure || { operation, category: result?.cancelled ? 'cancelled' : 'request-failed',
             message: String(result?.error || 'Request failed. Retry or review provider settings.').slice(0, 4000) };
         result = { ...result, success: false, error: failure.message, failure };
+        if (currentProviderMode === 'freeai' && failure.category !== 'cancelled' && requestIsCurrent()) {
+            if (operation === 'screen') failure.completedScreens = screenAnalysisCount;
+            logTransportEvent('freeai.request.failure', {
+                operation, category: failure.category, status: failure.httpStatus,
+                stage: failure.streamError ? 'stream' : 'request', code: failure.providerCode,
+                retryAfterMs: failure.retryAfterMs, completedScreens: failure.completedScreens,
+                durationMs: getRequestMetrics()?.totalMs,
+            });
+        }
         if (failure.category !== 'cancelled') sendToRenderer('provider-request-error', failure);
     }
     const request = getRequestMetadata();

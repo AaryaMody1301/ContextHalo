@@ -290,3 +290,96 @@ test('a shorter concurrent 429 cannot reopen the FreeAI route early', async t =>
     assert.equal((await f.call('send-text-message', 'Ask again')).failure.retryAt, now + 90000);
     assert.equal(calls, 2);
 });
+
+test('FreeAI keeps only the current image across 12 screen requests while a voice answer is pending', async t => {
+    const voice = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    let screens = 0;
+    const f = await session(t, async (_, init) => {
+        const { messages, model } = JSON.parse(init.body);
+        if (!Array.isArray(messages.at(-1).content)) {
+            ready.resolve();
+            return voice.promise;
+        }
+        screens++;
+        assert.equal(model, 'auto/coding:free');
+        assert.equal(messages.length, 2);
+        assert.equal(messages.flatMap(m => m.content).filter(part => part.type === 'image_url').length, 1);
+        assert.doesNotMatch(JSON.stringify(messages), /old-screen-answer/);
+        if (screens === 10) return new Response(': keepalive\n\ndata: {"error":{"code":"upstream_timeout","message":"private-body"}}\n\n');
+        return new Response(chunk('old-screen-answer-' + screens, 'stop') + done);
+    }, { local: {}, preferences: { freeaiRoute: 'smart' } });
+    const pending = runSessionRequest('voice', () => f.call('send-text-message', 'Voice question'));
+    try {
+        await ready.promise;
+        for (let i = 1; i <= 12; i++) {
+            const result = await f.call('send-image-content', { data: jpeg, prompt: 'Read a synthetic card',
+                request: { requestId: 'serial-' + i, uiEpoch: 1 } });
+            assert.equal(result.success, i !== 10, result.error);
+            if (i === 10) {
+                assert.equal(result.failure.category, 'timeout');
+                assert.equal(result.failure.httpStatus, 200);
+                assert.equal(result.failure.providerCode, 'upstream_timeout');
+                assert.equal(result.failure.streamError, true);
+                assert.equal(result.failure.completedScreens, 9);
+                const diagnostic = f.diagnostics.find(([name]) => name === 'freeai.request.failure')?.[1];
+                assert.equal(diagnostic?.code, 'upstream_timeout');
+                assert.equal(diagnostic.stage, 'stream');
+                assert.equal(diagnostic.completedScreens, 9);
+                assert.doesNotMatch(JSON.stringify(diagnostic), /private-body|synthetic card|image_url|test-key/);
+            }
+        }
+        assert.equal(screens, 12);
+        assert.equal(f.events.filter(([name]) => name === 'save-screen-analysis').length, 11);
+        assert.doesNotMatch(JSON.stringify(f.events), /private-body/);
+    } finally {
+        voice.resolve(complete());
+        await pending;
+    }
+});
+
+test('FreeAI distinguishes cooldowns, capability mismatches and capacity without exposing error bodies', async t => {
+    const cases = [
+        [503, 'no_free_candidates', 'models_on_cooldown', /cooldown/i],
+        [502, 'upstream_error', 'model_capability_mismatch', /vision|image input/i],
+        [200, 'no_free_candidates', 'model_catalog_unavailable', /catalog/i],
+        [200, 'request_too_large', null, /smaller|reduce/i],
+        [200, 'server_error', null, /service|server/i],
+        [503, 'task_limit', null, /capacity/],
+        [200, 'no_free_candidates', 'private-value', /capacity/i],
+        [200, 'private-code', 'private-value', /stream/i],
+    ];
+    let n = 0;
+    const f = await session(t, async () => {
+        const [status, code, reason] = cases[n++];
+        const body = { error: { code, reason, message: 'private-value', param: 'private-input' } };
+        return status === 200 ? new Response('data: ' + JSON.stringify(body) + '\n\n') : Response.json(body, { status });
+    });
+    for (const [status, code, reason, advice] of cases) {
+        const r = await f.call('send-image-content', { data: jpeg, prompt: 'Read a synthetic card' });
+        assert.equal(r.success, false);
+        assert.equal(r.failure.httpStatus, status);
+        assert.match(r.error, advice, code);
+        assert.equal(r.failure.providerCode, ['task_limit', 'private-code'].includes(code) ? undefined : code);
+        assert.equal(r.failure.providerReason, reason && reason !== 'private-value' ? reason : undefined);
+        assert.doesNotMatch(JSON.stringify(r), /private-/);
+    }
+    assert.doesNotMatch(JSON.stringify(f.events), /private-/);
+    assert.equal(n, cases.length);
+});
+
+test('FreeAI respects 503 Retry-After across text and screenshots and permits an explicit request after expiry', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    let calls = 0;
+    const f = await session(t, async () => ++calls === 1 ? Response.json({ error: { code: 'no_free_candidates' } },
+        { status: 503, headers: { 'Retry-After': '12' } }) : complete());
+    const card = { data: jpeg, prompt: 'Read this' };
+    assert.equal((await f.call('send-image-content', card)).failure.retryAfterMs, 12000);
+    const held = await f.call('send-text-message', 'During the pause');
+    assert.equal(held.success, false);
+    assert.equal(held.failure.httpStatus, 503);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(12001);
+    assert.equal((await f.call('send-image-content', card)).success, true);
+    assert.equal(calls, 2);
+});

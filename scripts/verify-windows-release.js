@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { createReadStream, readFileSync, writeFileSync, appendFileSync } = require('node:fs');
+const { createReadStream, readFileSync, writeFileSync, appendFileSync, existsSync } = require('node:fs');
 const path = require('node:path');
 
 const ASSETS = ['ContextHalo-Windows-x64.exe', 'SHA256SUMS.txt'];
@@ -11,6 +11,18 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const PORTABLE_TAG = /^v\d+\.\d+\.\d+-portable\.(\d+)$/;
 const REPOSITORY = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*$/;
 const readJson = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+
+// Only a validated numeric version may select a path in the checked-out docs.
+// Older minor releases used a shortened file name for their initial patch.
+function releaseNotesPath(tag) {
+    if (typeof tag !== 'string' || !PORTABLE_TAG.test(tag)) throw new Error('Invalid portable release tag');
+    const version = tag.slice(1, tag.indexOf('-'));
+    const parts = version.split('.');
+    const candidates = ['docs/RELEASE_' + parts.join('_') + '.md'];
+    if (parts[2] === '0') candidates.push('docs/RELEASE_' + parts.slice(0, 2).join('_') + '.md');
+    if (version === '0.9.0') candidates.push('docs/PHASE_10_V0_9_RELEASE_NOTES.md');
+    return candidates.find(file => existsSync(path.join(__dirname, '..', file))) || '';
+}
 
 function positiveInteger(value) {
     return Number.isSafeInteger(value) && value > 0;
@@ -214,6 +226,7 @@ async function main([mode, input, evidence, testLog], env = process.env) {
         if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `tag=${candidate.tag}\ncommit=${candidate.commit}\n`);
     } else if (mode === 'preflight') {
         await resolveTag(github(), candidate, true);
+        if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `notes=${releaseNotesPath(candidate.tag)}\n`);
     } else {
         const result = await verifyPublished(candidate);
         console.log(JSON.stringify(result, null, 4));
@@ -223,4 +236,4 @@ async function main([mode, input, evidence, testLog], env = process.env) {
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
 
-module.exports = { recordCandidate, verifyPublished, selectArtifact, main };
+module.exports = { releaseNotesPath, recordCandidate, verifyPublished, selectArtifact, main };

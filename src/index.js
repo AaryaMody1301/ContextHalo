@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, dialog } = require('electron');
+const { app, shell, ipcMain, dialog } = require('electron');
 let benchmarkDirectory = process.argv.includes('--provider-benchmark') && process.env.CONTEXTHALO_BENCHMARK_DIR;
 function recordBenchmarkProgress(stage) {
     if (!benchmarkDirectory) return;
