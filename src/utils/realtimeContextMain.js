@@ -1,4 +1,5 @@
 const { mainRenderer } = require('./mainWindowIpc');
+const { isRecentContext, RECENT_CONTEXT_CHARS } = require('./screenFollowUp');
 const { requestIsCurrent } = require('./sessionRequests');
 const { whisperTranscriptText } = require('./whisperTranscript');
 const {
@@ -22,8 +23,8 @@ function emitLiveTranscript(payload) {
 
 function getRecentTranscript(sessionId, now = Date.now()) {
     if (!sessionId || recentTranscript.sessionId !== sessionId) return '';
-    return recentTranscript.entries.filter(entry => now - entry.timestamp >= 0 && now - entry.timestamp <= 120000)
-        .map(entry => entry.text).join(' ').slice(-6000);
+    return recentTranscript.entries.filter(entry => isRecentContext(entry.timestamp, now))
+        .map(entry => entry.text).join(' ').slice(-RECENT_CONTEXT_CHARS);
 }
 
 function observeTranscriptResponse(response, provider, sessionId, getActiveSessionId) {

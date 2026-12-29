@@ -481,7 +481,6 @@ function updateConfig(key, value) {
     if (key === 'mistralModel' && !MISTRAL_MODELS.some(model => model.id === value)) throw new Error('Choose a supported Mistral model.');
     return setConfig({ [key]: value });
 }
-function getCredentials() { return { ...credentialCache }; }
 function setCredentials(credentials) {
     credentialWriteQueue = credentialWriteQueue.catch(() => {}).then(async () => {
         if (os.platform() === 'win32' && !credentialStorageReady) {

@@ -6,9 +6,13 @@ out/
 dist/
 release/
 coverage/
+ContextHalo-Windows-x64.exe
 
 # Application and diagnostic data
 src/data/
+qa-results/
+QA-home/
+*.json.pending
 logs/
 *.log
 npm-debug.log*
@@ -20,6 +24,9 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 .env
 .env.*
 !.env.example
+credentials.json
+credentials.json.*
+credentials-*.json
 
 # OS and editor files
 .DS_Store

@@ -1,4 +1,9 @@
 // Selection is deterministic and never calls a model to classify another request.
+// These destinations are pinned in main. User preferences and model names
+// must never supply a credential destination.
+const FREEAI_API = 'https://www.freeai.com/api/v1';
+const FREEAI_CHAT_URL = FREEAI_API + '/chat/completions';
+const FREEAI_MODELS_URL = FREEAI_API + '/models';
 const ROUTES = Object.freeze({ chat: 'auto/chat:free', coding: 'auto/coding:free', reasoning: 'auto/reasoning:free' });
 const freeAiModes = ['coding', 'smart', 'chat', 'reasoning'];
 const programming = [
@@ -62,4 +67,4 @@ function validFreeAiSetting(key, value) {
     }
 }
 
-module.exports = { ROUTES, textRoute, validModelId, freeAiVisionCatalog, validFreeAiSetting };
+module.exports = { FREEAI_CHAT_URL, FREEAI_MODELS_URL, ROUTES, textRoute, validModelId, freeAiVisionCatalog, validFreeAiSetting };

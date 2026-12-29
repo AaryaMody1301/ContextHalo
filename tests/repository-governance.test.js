@@ -143,13 +143,8 @@ test('release workflow publishes verified main builds and retains explicit manua
     assert.match(workflow, /name: Attest ContextHalo Windows release/);
     const attest = workflowJob(workflow, 'attest-release');
     const publish = workflowJob(workflow, 'publish-release');
-    assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.1.2-portable.') && 'docs/RELEASE_1_1_2.md'"));
-    assert.match(read('docs/RELEASE_1_1_2.md'), /^# ContextHalo 1\.1\.2 for Windows x64/);
-    assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.1.1-portable.') && 'docs/RELEASE_1_1_1.md'"));
-    assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.1.0-portable.') && 'docs/RELEASE_1_1.md'"));
-    assert.match(read('docs/RELEASE_1_1.md'), /^# ContextHalo 1\.1\.0 for Windows x64/);
-    assert.ok(publish.includes("startsWith(needs.attest-release.outputs.release_tag, 'v1.0.2-portable.') && 'docs/RELEASE_1_0_2.md'"));
-    assert.match(read('docs/RELEASE_1_0_2.md'), /^# ContextHalo 1\.0\.2 for Windows x64/);
+    assert.ok(publish.includes('id: verified_release'));
+    assert.ok(publish.includes('body_path: ${{ steps.verified_release.outputs.notes }}'));
     const build = workflowJob(workflow, 'build');
     assert.match(build, /artifact_id: \$\{\{ steps\.portable_artifact\.outputs\.artifact-id \}\}/);
     assert.match(build, /name: Upload portable EXE artifact\n        if: env\.BUILD_PORTABLE == 'true'\n        id: portable_artifact/);
@@ -194,6 +189,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.equal(allowed({ version: '1.0.0' }), false, 'a 1.0.0 main build awaits physical qualification');
     assert.equal(allowed({ version: '1.0.1' }), false, 'patch releases require explicit promotion');
     assert.equal(allowed({ version: '1.1.2' }), false, '1.1.2 requires explicit promotion');
+    assert.equal(allowed({ version: '1.1.3' }), false, '1.1.3 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.1' }), false, '1.1.1 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.0' }), false, '1.1.0 requires explicit promotion');
     assert.equal(allowed({ version: '1.0.2' }), false, '1.0.2 requires explicit promotion');
@@ -251,4 +247,23 @@ test('electron-builder v27 is evaluated but intentionally excluded from the gove
     assert.match(pkg.devDependencies['electron-builder'], /^\^26\./);
     assert.equal(policy.builderPolicy.evaluatedMajor, '27');
     assert.match(policy.builderPolicy.decision, /dedicated build-system PR/i);
+});
+
+test('verified release notes follow the exact portable version without a per-release workflow edit', () => {
+    const { releaseNotesPath } = require('../scripts/verify-windows-release');
+    for (const [version, file] of [
+        ['0.9.0', 'PHASE_10_V0_9_RELEASE_NOTES'], ['1.0.0', 'RELEASE_1_0'],
+        ['1.0.1', 'RELEASE_1_0_1'], ['1.0.2', 'RELEASE_1_0_2'], ['1.1.0', 'RELEASE_1_1'],
+        ['1.1.1', 'RELEASE_1_1_1'], ['1.1.2', 'RELEASE_1_1_2'], ['1.1.3', 'RELEASE_1_1_3'],
+    ]) {
+        const notes = releaseNotesPath('v' + version + '-portable.571');
+        assert.equal(notes, 'docs/' + file + '.md');
+        if (version.startsWith('1.1.') || version === '1.0.2') {
+            assert.ok(read(notes).startsWith('# ContextHalo ' + version + ' for Windows x64'));
+        }
+    }
+    assert.equal(releaseNotesPath('v1.1.998-portable.925'), '');
+    for (const tag of ['v1.1.2-portable.1\nnotes=other', '../../private', '1.1.2', 'v1.1.2-qa.2']) {
+        assert.throws(() => releaseNotesPath(tag));
+    }
 });

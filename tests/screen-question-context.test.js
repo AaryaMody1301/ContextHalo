@@ -78,6 +78,8 @@ test('screen speech context includes only bounded recent final transcripts from 
     assert.equal(getRecentTranscript('current', now), '');
     emitLiveTranscript({ sessionId: 'current', text: spokenQuestion, final: true, timestamp: now });
     assert.equal(getRecentTranscript('current', now), spokenQuestion);
+    assert.equal(getRecentTranscript('current', now + 119999), spokenQuestion);
+    assert.equal(getRecentTranscript('current', now + 120000), '');
     assert.equal(getRecentTranscript('current', now + 120001), '');
     emitLiveTranscript({ sessionId: 'current', text: 'x'.repeat(8000), final: true, timestamp: now });
     assert.equal(getRecentTranscript('current', now).length, 6000);

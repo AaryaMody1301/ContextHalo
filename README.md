@@ -148,7 +148,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.2 maintenance notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
@@ -167,6 +167,8 @@ Enable **Review speech** to edit or discard each transcript before sending. The 
 For a separate opt-in compatibility check, launch the EXE with `--provider-benchmark --freeai-only`. This uses the saved FreeAI key and up to four synthetic inferences, three typed cases for Chat, Coding and Reasoning plus one synthetic invoice image on Coding. It skips catalog discovery. Access or quota failures stop the run. Reports in the app’s benchmarks directory include timing, fixture correctness, available token counts and model IDs. They omit FreeAI answer bodies. Never run a live benchmark without account approval.
 
 FreeAI [documents a limit of two active tasks](https://www.freeai.com/docs/errors) across the account. ContextHalo serializes voice and text, with one separate screen request. A task limit or HTTP 429 pauses FreeAI requests until the indicated time, or for 30 seconds if there is no delay. Speech captured during the pause is discarded. Repeat your question when the pause ends. A Groq transcription limit alone leaves text and screenshots available.
+
+For FreeAI screenshot failures, open **Resolve issue → Request diagnostics**. Check how many screen answers completed in the session, whether the stream opened and any provider code or reason. FreeAI can send an error after an HTTP 200 response. A temporary server error with a retry delay pauses requests across voice, text and screen. When the wait ends, check the capture source before making a new request. No screenshot is retried automatically. For a capability mismatch, use **Preview area** to review local OCR text or choose a vision provider. Include only the diagnostic category, status and code in bug reports.
 
 Interrupted replies stay marked **Incomplete**. The **Copy response** button is disabled for these fragments. Only completed answers enter History and follow-up context. Retry a typed question from **Session details** or review a fresh crop before sending again.
 

@@ -92,6 +92,7 @@ function rendererFixture(options = {}) {
                     calls.push(['canvas-encoded', canvas.width, canvas.height]);
                     callback(new Blob([Buffer.from(require('./screen-image').jpeg, 'base64')]));
                 };
+                options.onCanvas?.(canvas);
                 return canvas;
             }
             throw new Error('Unexpected element: ' + tag);

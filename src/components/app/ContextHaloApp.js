@@ -4,14 +4,14 @@ import { openPanel, closePanel } from '../../utils/phase4Renderer.js';
 import { html, LitElement } from '../../assets/lit-core-3.3.3.min.js';
 import { contextHaloAppStyles } from './ContextHaloAppStyles.js';
 import { addResponseState, updateResponseState } from './responseStateRenderer.js';
-import { MainView } from '../views/MainView.js';
-import { CustomizeView } from '../views/CustomizeView.js';
-import { HelpView } from '../views/HelpView.js';
-import { HistoryView } from '../views/HistoryView.js';
-import { AssistantView } from '../views/AssistantView.js';
-import { OnboardingView } from '../views/OnboardingView.js';
-import { AICustomizeView } from '../views/AICustomizeView.js';
-import { FeedbackView } from '../views/FeedbackView.js';
+import '../views/MainView.js';
+import '../views/CustomizeView.js';
+import '../views/HelpView.js';
+import '../views/HistoryView.js';
+import '../views/AssistantView.js';
+import '../views/OnboardingView.js';
+import '../views/AICustomizeView.js';
+import '../views/FeedbackView.js';
 import '../WindowResizeHandles.js';
 
 const PROVIDER_NAMES = { byok: 'Gemini', groq: 'Groq', local: 'Local AI', mistral: 'Mistral', freeai: 'FreeAI' };
@@ -1304,7 +1304,10 @@ export class ContextHaloApp extends LitElement {
                     ${this.requestError.model ? html`<p>Model: ${this.requestError.model}</p>` : ''}
                     <p class="request-error-message" role="alert">${this.requestError.message}</p>
                     <details class="error-details"><summary>Request diagnostics</summary><p>${this.requestError.operation} · ${this.requestError.category}${this.requestError.httpStatus ? ` · HTTP ${this.requestError.httpStatus}` : ''}</p>
+                        ${this.requestError.streamError ? html`<p>The provider reported an error after opening the stream.</p>` : ''}
                         ${this.requestError.providerCode ? html`<p>Provider code: ${this.requestError.providerCode}</p>` : ''}
+                        ${this.requestError.providerReason ? html`<p>Provider reason: ${this.requestError.providerReason}</p>` : ''}
+                        ${Number.isSafeInteger(this.requestError.completedScreens) ? html`<p>Screen answers completed this session: ${this.requestError.completedScreens}</p>` : ''}
                         ${this.requestError.providerType ? html`<p>Provider type: ${this.requestError.providerType}</p>` : ''}
                         ${this.requestError.rateLimits?.requestsPerMinute != null ? html`<p>Effective request limit: ${this.requestError.rateLimits.requestsPerMinute}/min</p>` : ''}
                         ${this.requestError.rateLimits?.remainingRequestsPerMinute != null ? html`<p>Remaining requests: ${this.requestError.rateLimits.remainingRequestsPerMinute}/min</p>` : ''}

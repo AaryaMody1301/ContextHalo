@@ -17,7 +17,7 @@ async function* readSseJson(body, signal, errorForCode) {
         try { event = JSON.parse(value); }
         catch { throw new SyntaxError('The provider sent an invalid JSON stream event.'); }
         if (!event || typeof event !== 'object' || Array.isArray(event)) throw new SyntaxError('The provider sent an invalid stream event.');
-        if (event.error) throw errorForCode?.(event.error.code) ?? new Error('The provider reported an error while streaming the answer.');
+        if (event.error) throw errorForCode?.(event.error.code, event.error.reason) ?? new Error('The provider reported an error while streaming the answer.');
         return event;
     };
     const line = value => {

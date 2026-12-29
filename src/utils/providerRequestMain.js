@@ -4,6 +4,7 @@ const { createGroqBudget } = require('./usageGuard');
 const { explicitCalculation, followUpCalculation } = require('./localFollowUp');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
+const { FREEAI_CHAT_URL } = require('./freeaiRouting');
 const { formatGroqMessages } = require('./groqRequestPolicy');
 const { augmentMessages } = require('./knowledgeRagMain');
 const { appendPackToMessages } = require('./sessionPackMain');
@@ -23,7 +24,7 @@ function matchProviderEndpoint(input) {
         if (pathname === '/openai/v1/chat/completions') return 'groq-chat';
         if (pathname === '/openai/v1/audio/transcriptions') return 'groq-transcription';
     }
-    if (origin === 'https://www.freeai.com' && pathname === '/api/v1/chat/completions') return 'freeai-chat';
+    if (origin + pathname === FREEAI_CHAT_URL) return 'freeai-chat';
     if (origin === 'https://api.mistral.ai' && pathname === '/v1/chat/completions') return 'mistral-chat';
     if (origin === 'https://generativelanguage.googleapis.com'
         && /^\/v1(?:beta|alpha)?\/models\/[^/]+:(?:generateContent|streamGenerateContent)$/.test(pathname)) return 'gemini-http';

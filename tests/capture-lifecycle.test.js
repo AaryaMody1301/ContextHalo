@@ -443,3 +443,31 @@ test('FreeAI text review encodes the crop once for local recognition and sends n
     assert.equal(f.calls.filter(([channel]) => channel === 'canvas-encoded').length, 1);
     assert.equal(preview.canvas.width, 0);
 });
+
+test('repeated direct captures release every bitmap before awaiting a provider, including blank retries and encoding failures', async t => {
+    const canvases = [];
+    let samples = 0, failEncode = false, sent = 0;
+    const f = rendererFixture({
+        prefs: { providerMode: 'freeai' }, audioMode: 'off', videoWidth: 3840, videoHeight: 2160,
+        blankFrame: () => samples++ === 0,
+        onCanvas(canvas) {
+            canvases.push(canvas);
+            if (failEncode) canvas.toBlob = callback => callback(null);
+        },
+        image() {
+            assert.ok(canvases.every(canvas => !canvas.width && !canvas.height));
+            return { success: ++sent !== 10 };
+        },
+    });
+    t.after(() => f.api.stopCapture());
+    await f.api.startCapture();
+    for (let i = 1; i <= 12; i++) {
+        assert.equal((await f.api.captureManualScreenshot()).success, i !== 10);
+    }
+    assert.equal(sent, 12);
+    assert.equal(samples, 13);
+    failEncode = true;
+    await assert.rejects(f.api.captureManualScreenshot(), /encode/);
+    assert.ok(canvases.every(canvas => !canvas.width && !canvas.height));
+    assert.equal(sent, 12);
+});

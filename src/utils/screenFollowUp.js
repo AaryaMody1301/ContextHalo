@@ -1,6 +1,12 @@
 const { randomUUID } = require('node:crypto');
 
-const LIFETIME_MS = 120000;
+const SCREEN_CONTEXT_MS = 2 * 60 * 1000;
+const RECENT_CONTEXT_CHARS = 6000;
+
+function isRecentContext(timestamp, now) {
+    return Number.isFinite(timestamp) && timestamp <= now && now - timestamp < SCREEN_CONTEXT_MS;
+}
+
 const switchTopic = /\b(?:new (?:topic|subject|question)|unrelated|switch(?:ing)? (?:topics?|subjects?)|change (?:the )?(?:topic|subject)|forget (?:that|the screen)|ignore (?:that|the (?:screen|image|screenshot)))\b/i;
 const reference = /\b(?:on (?:my |the |this )?screen|(?:this|that|the|last|previous|same) (?:image|picture|crop|screen|screenshot)|(?:this|that|last|previous|same) (?:diagram|chart|invoice|table|error|slide|code snippet))\b/i;
 const continuation = [
@@ -63,17 +69,17 @@ function createScreenFollowUp(request = () => undefined) {
         }
         const text = response.slice(-4000);
         const tokens = (String(prompt || '').slice(0, 500) + ' ' + text).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu);
-        const ticket = { id: randomUUID(), expiresAt: timestamp + LIFETIME_MS };
+        const ticket = { id: randomUUID(), expiresAt: timestamp + SCREEN_CONTEXT_MS };
         reset();
         current = { ...ticket, text, notify, subject: new Set(tokens) };
-        expiry = setTimeout(reset, LIFETIME_MS);
+        expiry = setTimeout(reset, SCREEN_CONTEXT_MS);
         expiry.unref?.();
         notify?.(ticket);
     }
     function instruction(question) {
         if (!current) return '';
         const remaining = current.expiresAt - Date.now();
-        if (remaining <= 0 || remaining > LIFETIME_MS || !isScreenFollowUp(question, current.subject)) {
+        if (remaining <= 0 || remaining > SCREEN_CONTEXT_MS || !isScreenFollowUp(question, current.subject)) {
             clear(current.id);
             return '';
         }
@@ -89,4 +95,4 @@ function createScreenFollowUp(request = () => undefined) {
     return { remember, instruction, clear, reset, link, canReplay };
 }
 
-module.exports = { createScreenFollowUp };
+module.exports = { createScreenFollowUp, SCREEN_CONTEXT_MS, RECENT_CONTEXT_CHARS, isRecentContext };

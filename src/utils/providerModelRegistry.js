@@ -4,7 +4,7 @@ const { GEMINI_SCREEN_MODEL_IDS, GEMINI_LIVE_SELECTABLE_IDS, GEMINI_LIVE_MAPPED_
     geminiModelPolicy, geminiCapabilityLabel } = require('./geminiModelPolicy');
 const { groqModelPolicy, groqCapabilityLabel } = require('./groqModelPolicy');
 
-const { freeAiVisionCatalog } = require('./freeaiRouting');
+const { freeAiVisionCatalog, FREEAI_MODELS_URL } = require('./freeaiRouting');
 const { abortable, readBoundedJson } = require('./requestDeadline');
 
 const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -173,7 +173,7 @@ async function fetchJson(url, options = {}) {
             void response.body?.cancel().catch(() => {});
             throw Object.assign(new Error(`Provider model list returned HTTP ${response.status}`), { status: response.status });
         }
-        if (url === 'https://www.freeai.com/api/v1/models') return await readBoundedJson(response, signal, 2 * 1024 * 1024, 'FreeAI catalog');
+        if (url === FREEAI_MODELS_URL) return await readBoundedJson(response, signal, 2 * 1024 * 1024, 'FreeAI catalog');
         const text = await abortable(() => response.text(), signal);
         return text ? JSON.parse(text) : {};
     } finally {
@@ -219,7 +219,7 @@ async function fetchGroqCatalog(apiKey, signal) {
 }
 
 async function fetchFreeAiCatalog(apiKey, signal) {
-    const body = await fetchJson('https://www.freeai.com/api/v1/models', {
+    const body = await fetchJson(FREEAI_MODELS_URL, {
         signal, redirect: 'error', headers: { Accept: 'application/json', Authorization: 'Bearer ' + apiKey },
     });
     return freeAiVisionCatalog(body);
