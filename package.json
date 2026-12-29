@@ -50,7 +50,7 @@
         "electron": "^45.5.0",
         "electron-builder": "^26.18.0",
         "eslint": "10.16.0",
-        "globals": "17.15.0"
+        "globals": "17.15.1"
     },
     "build": {
         "appId": "com.aaryamody.contexthalo",
