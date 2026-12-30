@@ -3,6 +3,10 @@
 const { freeAiBenchmarkOptions, providersFromConfig, writeProviderBenchmark } = require('./providerBenchmark');
 process.parentPort.once('message', async event => {
     try {
+        // Exercise the packaged native add-on only in the offline CI fixture.
+        if (event.data.fixtureOnly && require('sherpa-onnx-node').version !== require('../../package.json').dependencies['sherpa-onnx-node']) {
+            throw new Error('Unexpected local speech runtime version');
+        }
         const { config, keys, image, directory, localEnv } = event.data;
         const options = event.data.freeaiOnly === true
             ? freeAiBenchmarkOptions(event.data.key, event.data.usageGuard)

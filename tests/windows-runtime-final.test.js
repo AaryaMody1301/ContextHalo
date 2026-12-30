@@ -336,3 +336,26 @@ test('local tokenizer uses the Windows deadline and cancels once without a retry
         resetProviderSession();
     }
 });
+
+test('Groq retries and local health probes do not wait for a stalled error body to close', { timeout: 5000 }, async t => {
+    resetProviderSession();
+    const releases = [];
+    t.after(() => {
+        for (const release of releases) release();
+        setFetchImplementationForTests(global.fetch);
+        resetProviderSession();
+    });
+    let calls = 0;
+    setFetchImplementationForTests(async () => {
+        if (++calls === 2) return new Response('ok');
+        return new Response(new ReadableStream({
+            cancel() { return new Promise(resolve => releases.push(resolve)); },
+        }), { status: calls === 1 ? 503 : 200, headers: { 'retry-after': '0' } });
+    });
+    const limit = AbortSignal.timeout(3000);
+    const groq = await boundedFetch('https://api.groq.com/openai/v1/chat/completions', { signal: limit });
+    assert.equal(await groq.text(), 'ok');
+    const health = await boundedFetch('http://127.0.0.1:5000/health', { signal: limit });
+    assert.equal(health.status, 200);
+    assert.equal(releases.length, 2);
+});

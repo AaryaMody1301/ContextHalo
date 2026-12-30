@@ -1331,7 +1331,14 @@ async function sendToFreeAi(text, image, reviewedText, approvedSpeech = false) {
     return { success: true, ...result };
 }
 
-async function answerWhisperTranscript(text) {
+// Parakeet returns text over a private port instead of the loopback HTTP
+// observer. Keep unapproved speech out of the live transcript and history.
+function publishLocalTranscript(text) {
+    if (currentProviderMode === 'freeai' && sessionParams?.reviewSpeech) return;
+    emitLiveTranscript({ provider: 'local', text, final: true, timestamp: Date.now(), sessionId: getActiveSessionId() });
+}
+
+async function answerLocalTranscript(text) {
     assertCurrentRequest();
     try { reportUserRequestResult(await sendToFreeAi(text), 'text'); }
     catch (error) {
@@ -1421,12 +1428,12 @@ function reportUserRequestResult(result, operation) {
     return { ...result, request, metrics: getRequestMetrics() };
 }
 
-function usesLocalWhisper() {
+function usesLocalSpeech() {
     return currentProviderMode === 'local' || (currentProviderMode === 'freeai' && sessionParams?.speech === 'local');
 }
 
 let lastWhisperCooldown = 0;
-function processWhisperAudio(data, mimeType) {
+function processLocalSpeech(data, mimeType) {
     try {
         const local = getLocalAi();
         if (speechReviewPending()) return { success: true, ignored: true };
@@ -1446,7 +1453,7 @@ function processWhisperAudio(data, mimeType) {
 }
 
 async function closeActiveProviderSession(geminiSessionRef) {
-    const stopLocal = usesLocalWhisper();
+    const stopLocal = usesLocalSpeech();
     liveGeneration += 1;
     liveController.abort(Object.assign(new Error('Session ended'), { name: 'AbortError' }));
     isInitializingSession = false;
@@ -1512,7 +1519,7 @@ function isProviderBusy() {
 }
 
 function isLocalProviderBusy() {
-    return usesLocalWhisper() && isProviderBusy();
+    return usesLocalSpeech() && isProviderBusy();
 }
 
 function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
@@ -1621,7 +1628,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             const voice = !screenOnlySession && preferences.audioMode !== 'off';
             const speech = voice ? preferences.freeaiSpeech || 'local' : null;
             if (speech === 'groq') {
-                if (!hasGroqKey()) return { success: false, error: 'Save a Groq key for speech or select local Whisper.' };
+                if (!hasGroqKey()) return { success: false, error: 'Save a Groq key for speech or select on-device speech.' };
                 const error = preferences.usageGuard === true && groqVoiceError(getConfig(true), true);
                 if (error) return { success: false, error };
             } else if (voice && speech !== 'local') return { success: false, error: 'Select a FreeAI speech option.' };
@@ -1636,16 +1643,17 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
             if (speech === 'local') {
                 const generation = liveGeneration;
                 const ready = await getLocalAi().initializeLocalSession(null, preferences.whisperModel || 'tiny.en', profile, '', language,
-                    { onTranscript: answerWhisperTranscript });
+                    { onTranscript: answerLocalTranscript, responseMode: preferences.responseMode });
                 if (generation !== liveGeneration) return { success: false, error: 'Session start cancelled' };
                 if (!ready) {
                     const failure = getLocalAi().getLocalInitializationFailure?.();
-                    return { success: false, failure, error: failure?.message || 'Local Whisper setup cancelled. Try a screen-only session.' };
+                    return { success: false, failure, error: failure?.message || 'Local speech setup cancelled. Try a screen-only session.' };
                 }
             }
             initializeNewSession(profile, prompt);
             require('./runtimeHardeningMain').prepareRuntimeProvider('freeai', providerUiEpoch, !voice, speech);
-            sendToRenderer('update-status', voice ? 'FreeAI ready with ' + (speech === 'groq' ? 'Groq speech' : 'local Whisper') : 'FreeAI ready · screenshots use Coding');
+            const speechName = preferences.whisperModel === 'parakeet-v3' ? 'local Parakeet' : 'local Whisper';
+            sendToRenderer('update-status', voice ? 'FreeAI ready with ' + (speech === 'groq' ? 'Groq speech' : speechName) : 'FreeAI ready · screenshots use Coding');
             publishProviderState('ready');
             return { success: true, provider: 'freeai', audioReady: voice, speech, search: { ...searchState } };
         }
@@ -1724,7 +1732,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         configureSearch('local');
         currentProviderMode = 'local';
         const success = await getLocalAi().initializeLocalSession(localLlmModel, whisperModel, profile, customPrompt, language, {
-            offline: isOfflineMode(), cpuOnly: preferences.localBackend === 'cpu', audioEnabled,
+            offline: isOfflineMode(), responseMode: preferences.responseMode, cpuOnly: preferences.localBackend === 'cpu', audioEnabled,
         });
         const failure = success ? null : getLocalAi().getLocalInitializationFailure?.();
         if (failure) publishProviderState('failed', failure);
@@ -1741,7 +1749,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (usesLocalWhisper()) return processWhisperAudio(data, mimeType);
+        if (usesLocalSpeech()) return processLocalSpeech(data, mimeType);
         if (currentProviderMode === 'groq') {
             // The installed runtime wrapper owns Groq VAD and transcription.
             return { success: false, error: 'Groq audio capture is not initialized' };
@@ -1765,7 +1773,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         if (typeof data !== 'string' || data.length > 262144 || !/^audio\/pcm;rate=(16000|24000|48000)$/.test(mimeType || '')) {
             return { success: false, error: 'Invalid PCM audio payload' };
         }
-        if (usesLocalWhisper()) return processWhisperAudio(data, mimeType);
+        if (usesLocalSpeech()) return processLocalSpeech(data, mimeType);
         // Groq microphone capture is also owned by the runtime VAD wrapper.
         if (currentProviderMode === 'groq') return { success: false, error: 'Groq audio capture is not initialized' };
         if (!geminiSessionRef.current) return { success: false, error: 'No active Gemini session' };
@@ -1781,7 +1789,7 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
     });
 
     register('audio-stream-end', async () => {
-        if (usesLocalWhisper()) {
+        if (usesLocalSpeech()) {
             getLocalAi().resetLocalAudio();
             return { success: true };
         }
@@ -1981,6 +1989,7 @@ module.exports = {
     saveScreenAnalysis,
     getCurrentSessionData,
     getActiveSessionId,
+    publishLocalTranscript,
     sendAudioToGemini,
     parsePcmSampleRate,
     resamplePcm16Mono,

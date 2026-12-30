@@ -287,7 +287,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerError || this.providerState === 'failed') return `${provider} needs attention`;
         if (this.providerState !== 'ready') return `${provider} ${this.providerState || 'unavailable'}`;
         if (this.providerMode === 'byok') return this._screenOnly || this.captureState.audioMode === 'off' ? 'Gemini ready' : 'Gemini Live connected';
-        if (this.providerMode === 'freeai' && this._freeaiSpeech) return 'FreeAI · ' + (this._freeaiSpeech === 'groq' ? 'Groq speech' : 'local Whisper');
+        if (this.providerMode === 'freeai' && this._freeaiSpeech) return 'FreeAI · ' + (this._freeaiSpeech === 'groq' ? 'Groq speech' : this._parakeet ? 'local Parakeet' : 'local Whisper');
         return this.providerMode === 'local' ? 'Local AI ready' : `${provider} session active`;
     }
 
@@ -727,6 +727,7 @@ export class ContextHaloApp extends LitElement {
             this._usageGuard = prefs.usageGuard === true;
             this.providerMode = prefs.providerMode || 'groq';
             if (!Object.hasOwn(PROVIDER_NAMES, this.providerMode)) throw new Error('Choose Gemini, Groq, FreeAI, Mistral or Local AI in provider settings.');
+            this._parakeet = prefs.whisperModel === 'parakeet-v3';
             this._freeaiSpeech = this.providerMode === 'freeai' && !this._screenOnly && prefs.audioMode !== 'off' ? prefs.freeaiSpeech || 'local' : null;
             this._freeaiReviewSpeech = prefs.freeaiReviewSpeech === true;
             this._freeaiRoute = prefs.freeaiRoute || 'coding';
@@ -736,7 +737,7 @@ export class ContextHaloApp extends LitElement {
                 const credentials = await this._awaitStart(contextHalo.storage.getCredentialStatus(), epoch);
                 const provider = this.providerMode === 'byok' ? 'gemini' : this.providerMode;
                 const hasKey = credentials?.[provider] === true;
-                if (this._usesGroqSpeech() && !credentials?.groq) throw new Error('Save a Groq API key for speech or select local Whisper.');
+                if (this._usesGroqSpeech() && !credentials?.groq) throw new Error('Save a Groq API key for speech or select on-device speech.');
                 if (!hasKey) throw new Error(`No ${{ gemini: 'Gemini', groq: 'Groq', mistral: 'Mistral', freeai: 'FreeAI' }[provider]} API key configured. Open provider settings.`);
             }
             this.providerState = 'connecting';

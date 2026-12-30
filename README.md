@@ -14,7 +14,7 @@ ContextHalo is an open-source, context-aware AI desktop assistant for Windows. I
 - Low-latency Windows system-audio loopback and microphone capture
 - Protected Windows Live HUD with always-on-top, click-through, taskbar hiding, and capture protection
 - Adjustable HUD background opacity with opaque text and controls
-- Live transcript context across Gemini, Groq Whisper, and local whisper.cpp paths
+- Live transcript context across Gemini, Groq Whisper, local Whisper and Parakeet
 - Instant, Balanced, and Detailed response modes plus Important/Decision/Action/Question markers
 - Multi-monitor/window capture selection, protected region analysis, and explicit copied-text context
 - Session Packs for goals, notes, and reusable session context
@@ -87,9 +87,9 @@ ContextHalo currently ships as a portable Windows executable. Packaged releases 
 
 The portable app does not silently download, replace, or execute an update. Replace the executable manually after verifying the release/checksum. Release builds embed the exact portable SemVer (for example, `0.8.0-portable.372` for tag `v0.8.0-portable.372`) and the source commit used to build them. A future installer-based auto-update channel requires a signed Windows distribution identity and separate validation before it can replace this portable/manual path.
 
-The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **Version 1.0 and later require manual publication.** A merge builds a candidate. Verify the exact main build against the [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and the repository governance requirements before publishing it. Pull request builds are for testing only.
+The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **The main branch transition from 1.1.5 to 1.1.6 publishes automatically** once source, packaging and protected capture checks pass. The workflow attests the tested artifact, publishes it and verifies the downloaded files. PR builds only test. Later pushes at the same version skip publication.
 
-To publish a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and enter the successful **candidate_run_id**. The workflow attests and publishes the previously tested artifact and verifies the tag and downloaded files. Only 0.x builds retain automatic publication. See the [1.1 release notes](docs/RELEASE_1_1.md).
+For manual promotion of a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and supply its successful **candidate_run_id**. Other 1.x transitions remain manual. The [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and repository governance checks remain separate from automated validation.
 
 Release artifacts receive GitHub artifact provenance attestations. With the GitHub CLI installed, a downloaded executable can be checked against this repository with:
 
@@ -138,7 +138,9 @@ Groq waits for 1.6 seconds of silence before transcribing, or 1 second when star
 
 ### Local AI
 
-Uses native whisper.cpp and llama.cpp runners with downloadable GGUF models. No cloud API key is required.
+Uses llama.cpp with downloadable GGUF models and either Whisper or Parakeet for speech. No cloud API key is required.
+
+For Local AI or FreeAI with **On this PC**, choose **On-device speech model** on Home. Whisper Tiny is the default. **Parakeet v3** recognizes 25 languages on CPU and detects the spoken language automatically. Its first online voice session downloads 672 MB of checksum-verified files. Allow roughly 1 GB of extra RAM while it runs. Starting without audio skips speech setup. See [local model comparisons](docs/PERFORMANCE_1_1_6.md).
 
 Setup verifies both the language model and its matching vision projector before starting. Interrupted setup retains its immutable model revision and verified cached files for retry. A stalled download fails after 30 seconds without data; startup errors identify the failing stage. Vulkan startup can fall back to the verified CPU runner with the same model.
 
@@ -148,13 +150,15 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.5 FreeAI screen fix](docs/RELEASE_1_1_5.md) · [1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.6 speed and speech changes](docs/RELEASE_1_1_6.md) · [1.1.5 FreeAI screen fix](docs/RELEASE_1_1_5.md) · [1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
-- **Local Whisper** is the default. Audio stays on this PC. First use can download the verified Whisper runner and selected English model. This mode skips the local language model and vision projector. FreeAI receives transcripts for answers unless you hold them for review.
+- **On this PC** keeps audio local with Whisper or Parakeet. Only the selected speech model and its runtime are needed. FreeAI receives the transcript for answers unless you hold it for review.
 - **Groq Whisper** sends speech clips to Groq with the saved Groq key and transcription model. Select Groq API to configure these, then return to FreeAI. Groq only transcribes. Both cloud steps make one attempt each.
 - **Ask about my screen** starts without speech, a Groq key or native downloads. **Preview area** lets you review and mask the selected image before sending it.
+
+Use **Instant** for shorter pauses. In Instant and Balanced, short questions to Chat or Coding ask for a direct reply. For complex questions use **Reasoning** or **Detailed**. Screenshots always keep the provider’s default reasoning behavior.
 
 **Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local programming cues and the latest successful topic for short follow-ups to choose Coding or Chat. In Smart, start one typed question with `/code`, `/chat` or `/reason` to choose that route. Spoken commands stay text. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
 

@@ -112,7 +112,8 @@ test('source and dependency checks gate the Windows build for pushes and PRs', (
     assert.match(sourceCheck, /^        run: node --test tests\/repository-provenance\.test\.js$/m);
     assert.match(sourceCheck, /^        run: npm run check$/m);
     assert.match(sourceCheck, /scope: \$\{\{ steps\.scope\.outputs\.scope \}\}/);
-    assert.match(sourceCheck, /fetch-depth: 2/);
+    assert.ok(sourceCheck.includes("fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}"));
+    assert.ok(sourceCheck.includes('PUSH_BASE_SHA: ${{ github.event.before }}'));
     assert.match(sourceCheck, /run: node scripts\/pr-validation-scope\.js/);
 
     const build = workflowJob(workflow, 'build');
@@ -178,9 +179,9 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     const workflow = read('.github/workflows/build-windows.yml').replace(/\r\n/g, '\n');
     const expression = workflowCondition(workflow, 'attest-release');
     const allowed = ({ event = 'push', repository = 'AaryaMody1301/ContextHalo', ref = 'refs/heads/main',
-        source = 'success', build = 'success', capture = 'success', artifact = '88', version = '0.9.0', publish = false, cancelled = false } = {}) => {
+        source = 'success', build = 'success', capture = 'success', artifact = '88', previous = '', version = '0.9.0', publish = false, cancelled = false } = {}) => {
         return vm.runInNewContext(expression, { github: { event_name: event, repository, ref }, inputs: { publish }, startsWith: (value, prefix) => value.startsWith(prefix),
-            needs: { 'source-check': { result: source }, build: { result: build, outputs: { artifact_id: artifact, version } }, 'capture-exclusion': { result: capture } },
+            needs: { 'source-check': { result: source, outputs: { previous } }, build: { result: build, outputs: { artifact_id: artifact, version } }, 'capture-exclusion': { result: capture } },
             cancelled: () => cancelled });
     };
     assert.equal(allowed(), true, 'a successful maintenance push publishes its own tested artifact');
@@ -191,6 +192,12 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.equal(allowed({ version: '1.1.2' }), false, '1.1.2 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.4' }), false, '1.1.4 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.5' }), false, '1.1.5 requires explicit promotion');
+    const merge = { previous: '1.1.5', version: '1.1.6' };
+    assert.equal(allowed(merge), true);
+    assert.equal(allowed({ ...merge, previous: '1.1.6' }), false, 'later pushes must not republish');
+    assert.equal(allowed({ ...merge, previous: '' }), false);
+    assert.equal(allowed({ ...merge, version: '1.1.7' }), false);
+    assert.ok(workflowJob(workflow, 'source-check').includes('previous: ${{ steps.scope.outputs.previous }}'));
     assert.equal(allowed({ version: '1.1.3' }), false, '1.1.3 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.1' }), false, '1.1.1 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.0' }), false, '1.1.0 requires explicit promotion');
@@ -200,6 +207,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
         { source: 'failure' }, { capture: 'failure' }, { capture: 'skipped' }, { capture: 'cancelled' }, { build: 'failure' }, { build: 'cancelled' }, { build: 'skipped' },
         { artifact: '' }, { cancelled: true }, { event: 'workflow_dispatch', build: 'skipped' }]) {
         assert.equal(allowed(options), false, JSON.stringify(options));
+        assert.equal(allowed({ ...merge, ...options }), false, JSON.stringify(options));
     }
     assert.equal(allowed({ event: 'workflow_dispatch', build: 'skipped', publish: true, artifact: '' }), true,
         'manual publication validates the selected completed main run');
@@ -257,7 +265,7 @@ test('verified release notes follow the exact portable version without a per-rel
         ['0.9.0', 'PHASE_10_V0_9_RELEASE_NOTES'], ['1.0.0', 'RELEASE_1_0'],
         ['1.0.1', 'RELEASE_1_0_1'], ['1.0.2', 'RELEASE_1_0_2'], ['1.1.0', 'RELEASE_1_1'],
         ['1.1.1', 'RELEASE_1_1_1'], ['1.1.2', 'RELEASE_1_1_2'], ['1.1.3', 'RELEASE_1_1_3'], ['1.1.4', 'RELEASE_1_1_4'],
-        ['1.1.5', 'RELEASE_1_1_5'],
+        ['1.1.5', 'RELEASE_1_1_5'], ['1.1.6', 'RELEASE_1_1_6'],
     ]) {
         const notes = releaseNotesPath('v' + version + '-portable.571');
         assert.equal(notes, 'docs/' + file + '.md');
@@ -268,5 +276,21 @@ test('verified release notes follow the exact portable version without a per-rel
     assert.equal(releaseNotesPath('v1.1.998-portable.925'), '');
     for (const tag of ['v1.1.2-portable.1\nnotes=other', '../../private', '1.1.2', 'v1.1.2-qa.2']) {
         assert.throws(() => releaseNotesPath(tag));
+    }
+});
+
+test('one-time publication reads only a real push base version', () => {
+    const { previousVersion } = require('../scripts/pr-validation-scope');
+    const base = 'a'.repeat(40);
+    const readPackage = revision => {
+        assert.equal(revision, base);
+        return '{"version":"1.1.5"}';
+    };
+    assert.equal(previousVersion('push', base, readPackage), '1.1.5');
+    assert.equal(previousVersion('push', base, () => '{"version":"1.1.6"}'), '1.1.6');
+    assert.equal(previousVersion('push', base, () => '{"version":"1.1.5 invalid"}'), '');
+    assert.equal(previousVersion('push', base, () => { throw new Error('missing'); }), '');
+    for (const [event, sha] of [['pull_request', base], ['workflow_dispatch', base], ['push', '--help']]) {
+        assert.equal(previousVersion(event, sha, readPackage), '');
     }
 });

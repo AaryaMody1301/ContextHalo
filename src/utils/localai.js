@@ -1,12 +1,13 @@
 const fs = require('fs');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
-const { screenFollowUp, isReviewedScreen, reviewedScreenInstruction, runSessionRequest, assertCurrentRequest, requestIsCurrent, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
+const { screenFollowUp, isReviewedScreen, reviewedScreenInstruction, runSessionRequest, cancelSessionRequests, assertCurrentRequest, requestIsCurrent, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
+const parakeetModel = require('./parakeetModel.json');
 const { whisperTranscriptText } = require('./whisperTranscript');
 const { localClarification } = require('./localFollowUp');
 const { getLocalSystemPrompt } = require('./prompts');
-const { sendToRenderer, initializeNewSession, saveConversationTurn, saveScreenAnalysis } = require('./gemini');
+const { sendToRenderer, publishLocalTranscript, initializeNewSession, saveConversationTurn, saveScreenAnalysis } = require('./gemini');
 const {
     ensureNativeBinary,
     ensureLlamaModel,
@@ -23,6 +24,10 @@ let llamaApiKey = null;
 let llamaModel = null;
 let whisperProcess = null;
 let whisperBaseUrl = null;
+let parakeet = null;
+let speechModel = '';
+let instantVoice = false;
+const pendingTranscriptions = new Set();
 let localConversationHistory = [];
 let currentSystemPrompt = null;
 let currentLanguage = 'en';
@@ -52,6 +57,7 @@ const VAD_FRAME_BYTES = 320 * 2;
 const ONSET_FRAMES = 6;
 const LEAD_IN_FRAMES = 15;
 const END_SILENCE_FRAMES = 60;
+const INSTANT_SILENCE_FRAMES = 50;
 const SPEECH_LIMIT_BYTES = 16000 * 2 * 35;
 let leadIn = [];
 let vadRemainder = Buffer.alloc(0);
@@ -95,6 +101,10 @@ function resetUtterance() {
 }
 
 function resetLocalAudio() {
+    // Pause drops queued and in-flight speech. Answers already submitted
+    // (including approved speech) and typed questions must keep streaming.
+    for (const requestId of pendingTranscriptions) cancelSessionRequests('voice', requestId);
+    pendingTranscriptions.clear();
     resetUtterance();
     vadRemainder = Buffer.alloc(0);
     resampleRemainder = Buffer.alloc(0);
@@ -118,7 +128,7 @@ function processVad(frame) {
     }
 
     silenceFrameCount = isVoice ? 0 : silenceFrameCount + 1;
-    if (silenceFrameCount < END_SILENCE_FRAMES && speechBytes < SPEECH_LIMIT_BYTES) return;
+    if (silenceFrameCount < (instantVoice ? INSTANT_SILENCE_FRAMES : END_SILENCE_FRAMES) && speechBytes < SPEECH_LIMIT_BYTES) return;
 
     // Keep a short tail for Whisper without transcribing a long stretch of silence.
     // Preserve at least 500 ms, including padding, for very short questions.
@@ -151,6 +161,7 @@ function createWavBuffer(pcm16Buffer) {
 }
 
 async function transcribeAudio(pcm16kBuffer) {
+    if (parakeet) return parakeet.transcribe(pcm16kBuffer, getRequestSignal());
     if (!whisperBaseUrl) {
         throw new Error('Whisper server is not running');
     }
@@ -160,6 +171,11 @@ async function transcribeAudio(pcm16kBuffer) {
     formData.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'speech.wav');
     formData.append('response_format', 'verbose_json');
     formData.append('temperature', '0.0');
+    // The pinned server otherwise encodes 30 seconds even for a short question.
+    // Keep ample silence after the spoken tail and reset the option on long turns.
+    if (instantVoice && speechModel === 'base.en') {
+        formData.append('audio_ctx', pcm16kBuffer.length <= 4 * 32000 ? '384' : '0');
+    }
     formData.append('language', currentLanguage || 'en');
 
     const response = await fetch(`${whisperBaseUrl}/inference`, {
@@ -176,12 +192,14 @@ async function transcribeAudio(pcm16kBuffer) {
 }
 
 function handleSpeechEnd(audioData) {
-    return runSessionRequest('voice', () => handleSpeechEndNow(audioData), { timeoutMs: 180000 }).catch(error => {
+    const requestId = randomUUID();
+    pendingTranscriptions.add(requestId);
+    return runSessionRequest('voice', () => handleSpeechEndNow(audioData, requestId), { requestId, timeoutMs: 180000 }).catch(error => {
         if (error.name !== 'AbortError') sendToRenderer('update-status', error.message);
-    });
+    }).finally(() => pendingTranscriptions.delete(requestId));
 }
 
-async function handleSpeechEndNow(audioData) {
+async function handleSpeechEndNow(audioData, requestId) {
     if (!isLocalActive) return;
 
     if (audioData.length < 16000) {
@@ -200,10 +218,13 @@ async function handleSpeechEndNow(audioData) {
             return;
         }
 
+        pendingTranscriptions.delete(requestId);
+        if (parakeet) publishLocalTranscript(transcription);
         sendToRenderer('update-status', 'Generating response...');
         if (transcriptHandler) await transcriptHandler(transcription);
         else await sendToLlama(transcription);
     } catch (error) {
+        if (!requestIsCurrent()) return;
         console.warn('[LocalAI] Transcription error:');
         sendToRenderer('update-status', 'Transcription error: ' + error.message);
     }
@@ -269,7 +290,7 @@ async function requestLlama(messages, onText) {
     });
 
     if (!response.ok || !response.body) {
-        await response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => {});
         throw Object.assign(new Error('Llama server returned HTTP ' + response.status + '. Check the local runner and retry.'),
             { code: 'LOCAL_RUNNER', httpStatus: response.status });
     }
@@ -333,7 +354,7 @@ function sendDownloadProgress(label, progress = null) {
     });
 }
 
-async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onStage, runtimeOptions, audioEnabled, whisperOnly) {
+async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onStage, runtimeOptions, audioEnabled, speechOnly) {
     const binaryProgress = label => progress => {
         signal.throwIfAborted();
         onStage(label);
@@ -342,7 +363,7 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
     };
 
     let llamaBinaryPath;
-    if (!whisperOnly) {
+    if (!speechOnly) {
         sendDownloadProgress('Checking Llama runner');
         onStage('Llama runner');
         llamaBinaryPath = await ensureNativeBinary('llama', binaryProgress('Llama runner'), signal, runtimeOptions);
@@ -351,7 +372,14 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
 
     let whisperBinaryPath;
     let whisperModelPath;
-    if (audioEnabled) {
+    let parakeetPaths;
+    if (audioEnabled && whisperModel === parakeetModel.id) {
+        const stage = 'Parakeet v3 model';
+        sendDownloadProgress(stage);
+        onStage(stage);
+        parakeetPaths = await require('./parakeet').prepareParakeet(signal, runtimeOptions.offline, binaryProgress(stage));
+        signal.throwIfAborted();
+    } else if (audioEnabled) {
         sendDownloadProgress('Checking Whisper runner');
         onStage('Whisper runner');
         whisperBinaryPath = await ensureNativeBinary('whisper', binaryProgress('Whisper runner'), signal, runtimeOptions);
@@ -368,7 +396,7 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
         signal.throwIfAborted();
     }
 
-    if (whisperOnly) return { whisperBinaryPath, whisperModelPath };
+    if (speechOnly) return { whisperBinaryPath, whisperModelPath, parakeetPaths };
     sendDownloadProgress('Checking language model');
     onStage('Language model');
     const llamaFiles = await ensureLlamaModel(llamaModelReference, binaryProgress('Language model'), binaryProgress('Vision model'), signal, runtimeOptions);
@@ -376,18 +404,19 @@ async function prepareNativeFiles(llamaModelReference, whisperModel, signal, onS
         llamaBinaryPath,
         whisperBinaryPath,
         whisperModelPath,
+        parakeetPaths,
         llamaModelPath: llamaFiles.modelPath,
         projectorPath: llamaFiles.projectorPath,
     };
 }
 
-function validatePreparedNativeFiles(nativeFiles, audioEnabled, whisperOnly) {
-    const requiredFiles = whisperOnly ? [] : [
+function validatePreparedNativeFiles(nativeFiles, audioEnabled, speechOnly) {
+    const requiredFiles = speechOnly ? [] : [
         ['Llama runner', nativeFiles.llamaBinaryPath],
         ['Language model', nativeFiles.llamaModelPath],
         ['Vision model', nativeFiles.projectorPath],
     ];
-    if (audioEnabled) {
+    if (audioEnabled && !nativeFiles.parakeetPaths) {
         requiredFiles.push(['Whisper runner', nativeFiles.whisperBinaryPath], ['Whisper model', nativeFiles.whisperModelPath]);
     }
 
@@ -467,8 +496,8 @@ function initializeLocalSession(...args) {
     return work;
 }
 
-async function runLocalInitialization(model, whisperModel, profile, customPrompt, language = 'en-US', { offline = false, cpuOnly = false, audioEnabled = true, onTranscript = null } = {}) {
-    const whisperOnly = audioEnabled && typeof onTranscript === 'function';
+async function runLocalInitialization(model, whisperModel, profile, customPrompt, language = 'en-US', { offline = false, cpuOnly = false, audioEnabled = true, onTranscript = null, responseMode = 'balanced' } = {}) {
+    const speechOnly = audioEnabled && typeof onTranscript === 'function';
     console.log('[LocalAI] Initializing native local session:', { model, whisperModel, profile, language: currentLanguage });
     sendToRenderer('session-initializing', true);
     closeLocalSession();
@@ -478,16 +507,28 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
     let stage = 'Configuration';
 
     try {
-        currentLanguage = String(language || 'en').split('-')[0] || 'en';
+        currentLanguage = String(language || 'en').split('-')[0].toLowerCase() || 'en';
+        speechModel = whisperModel;
+        instantVoice = responseMode === 'instant';
+        if (audioEnabled && whisperModel === parakeetModel.id && !parakeetModel.languages.includes(currentLanguage)) {
+            throw new Error('Unsupported Parakeet language');
+        }
         if (audioEnabled && /\.en$/.test(whisperModel) && currentLanguage !== 'en') throw new Error('The selected local Whisper model is English-only. Select English or use Gemini/Groq for this language.');
         currentSystemPrompt = getLocalSystemPrompt(profile, customPrompt);
         llamaModel = model;
 
-        const nativeFiles = await prepareNativeFiles(model, whisperModel, controller.signal, value => { stage = value; }, { offline, cpuOnly }, audioEnabled, whisperOnly);
+        const nativeFiles = await prepareNativeFiles(model, whisperModel, controller.signal, value => { stage = value; }, { offline, cpuOnly }, audioEnabled, speechOnly);
         controller.signal.throwIfAborted();
-        validatePreparedNativeFiles(nativeFiles, audioEnabled, whisperOnly);
+        validatePreparedNativeFiles(nativeFiles, audioEnabled, speechOnly);
 
-        if (audioEnabled) {
+        if (nativeFiles.parakeetPaths) {
+            stage = 'Parakeet v3 startup';
+            sendDownloadProgress(stage);
+            sendToRenderer('update-status', 'Starting Parakeet v3...');
+            parakeet = require('./parakeet').createParakeet();
+            await parakeet.load(nativeFiles.parakeetPaths, controller.signal);
+            controller.signal.throwIfAborted();
+        } else if (audioEnabled) {
             sendToRenderer('update-status', 'Starting Whisper...');
             stage = 'Whisper startup';
             sendDownloadProgress('Starting Whisper');
@@ -495,7 +536,7 @@ async function runLocalInitialization(model, whisperModel, profile, customPrompt
             controller.signal.throwIfAborted();
         }
 
-        if (whisperOnly) {
+        if (speechOnly) {
             transcriptHandler = onTranscript;
             isLocalActive = true;
             initializationController = null;
@@ -572,7 +613,9 @@ function localInitializationFailure(error, stage) {
             message: `Local AI - ${stage}: ${error.message}` };
     }
     let reason = 'Setup could not finish. Retry setup; verified cached files are retained.';
-    if (/English-only/.test(text)) reason = 'The selected Whisper model is English-only. Select English or a compatible transcription model.';
+    if (text === 'Unsupported Parakeet language') reason = 'Parakeet v3 does not support this language. Select a supported language or switch speech models.';
+    else if (stage === 'Parakeet v3 startup') reason = 'The Parakeet runtime could not start. Check available memory or select Whisper.';
+    else if (/English-only/.test(text)) reason = 'The selected Whisper model is English-only. Select English or a compatible transcription model.';
     else if (/out of memory|bad_alloc|not enough memory|failed to allocate/i.test(text)) reason = 'Not enough memory. Close other applications or explicitly select a smaller local model.';
     else if (exitCode !== null) reason = `The native runner exited (0x${(exitCode >>> 0).toString(16).padStart(8, '0')}). Check the verified runner bundle and available memory.`;
     else if (/checksum/i.test(text)) reason = 'A model or runner failed checksum verification. Retry setup to replace the invalid file.';
@@ -585,7 +628,7 @@ function localInitializationFailure(error, stage) {
 }
 
 function processLocalAudio(monoChunk24k) {
-    if (!isLocalActive || !whisperBaseUrl) return;
+    if (!isLocalActive || (!whisperBaseUrl && !parakeet)) return;
 
     const samples = resample24kTo16k(monoChunk24k);
     const pcm = vadRemainder.length ? Buffer.concat([vadRemainder, samples]) : samples;
@@ -619,6 +662,15 @@ function closeLocalSession() {
     initializationController = null;
     stopLocalRunner(llamaProcess);
     stopLocalRunner(whisperProcess);
+    if (parakeet) {
+        const { closed } = parakeet;
+        stoppingRunners.add(closed);
+        void closed.then(() => stoppingRunners.delete(closed));
+        parakeet.close();
+        parakeet = null;
+    }
+    speechModel = '';
+    instantVoice = false;
     llamaProcess = null;
     whisperProcess = null;
     llamaBaseUrl = null;

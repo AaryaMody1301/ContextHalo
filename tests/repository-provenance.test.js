@@ -92,10 +92,21 @@ test('vendored and native provenance records point to owned artifacts', () => {
         assert.ok(nativeRuntime.includes(item.revision), item.revision + ' must match the runtime download revision');
     }
 
+    const speech = JSON.parse(read(provenance.parakeetModel.manifest));
+    assert.equal(speech.license, provenance.parakeetModel.license);
+    assert.match(speech.revision, /^[a-f0-9]{40}$/);
+    assert.ok(notices.includes(provenance.parakeetModel.source));
+    assert.ok(notices.includes(speech.repository + '/tree/' + speech.revision));
+    for (const item of Object.values(speech.files)) {
+        assert.match(item.sha256, /^[a-f0-9]{64}$/);
+        assert.match(item.name, /^[a-z0-9-]+(?:\.int8)?\.(?:onnx|txt)$/);
+        assert.ok(Number.isSafeInteger(item.bytes) && item.bytes > 0);
+    }
     assert.match(notices, /GPL-3\.0/);
     assert.match(notices, /Lit 3\.3\.3/);
     const lock = JSON.parse(read('package-lock.json'));
-    for (const [component, name] of [['Electron', 'electron'], ['@google/genai', '@google/genai'], ['Marked', 'marked']]) {
+    for (const [component, name] of [['Electron', 'electron'], ['@google/genai', '@google/genai'], ['Marked', 'marked'],
+        ['sherpa-onnx-node and sherpa-onnx-win-x64', 'sherpa-onnx-node']]) {
         const version = lock.packages[`node_modules/${name}`].version;
         assert.ok(notices.includes(`${component} | ${version} locked`), `Update THIRD_PARTY_NOTICES.md for ${component} ${version}.`);
     }
