@@ -221,7 +221,6 @@ export class AssistantView extends LitElement {
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: color var(--transition);
         }
 
         .nav-btn:hover:not(:disabled) {

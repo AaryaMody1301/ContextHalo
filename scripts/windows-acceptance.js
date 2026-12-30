@@ -94,6 +94,16 @@ async function extendedWindowsAcceptance(window, directory) {
     await key('Escape');
     verify(await evaluate(`(()=>{const root=document.querySelector('context-halo-app').shadowRoot.querySelector('main-view').shadowRoot;return !root.querySelector('dialog').open && root.activeElement?.textContent.trim()==='Local AI setup help';})()`), 'Escape closes Local help and returns focus to its opener');
 
+    // Check immediately. Waiting for the theme to settle hides low-contrast frames.
+    verify(await evaluate(`(() => {
+        const app = document.querySelector('context-halo-app').shadowRoot;
+        const home = app.querySelector('main-view').shadowRoot;
+        const controls = [...app.querySelectorAll('.nav-item'), ...home.querySelectorAll('.mode-link')];
+        contextHalo.theme.apply('light', 0.5);
+        return controls.length > 0 && controls.every(node => !node.getAnimations().some(animation =>
+            ['color', 'background-color'].includes(animation.transitionProperty)));
+    })()`), 'Theme changes update navigation text and backgrounds in the same frame');
+
     // Capture clean and saved setup at the same actual window size as baseline.
     for (const theme of ['dark','light']) {
         await evaluate(`(async()=>{const app=document.querySelector('context-halo-app');await contextHalo.storage.updatePreference('theme',${JSON.stringify(theme)});contextHalo.theme.apply(${JSON.stringify(theme)},0.5);app.layoutMode='normal';app.navigate('main');await app.updateComplete;const view=app.shadowRoot.querySelector('main-view');await view.updateComplete;})()`);

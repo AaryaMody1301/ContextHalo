@@ -255,9 +255,6 @@ export const contextHaloAppStyles = css`
             font-size: var(--font-size-sm);
             font-weight: var(--font-weight-medium);
             cursor: pointer;
-            transition:
-                color var(--transition),
-                background var(--transition);
             border: none;
             background: none;
             width: 100%;

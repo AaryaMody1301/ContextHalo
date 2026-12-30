@@ -436,7 +436,6 @@ export class MainView extends LitElement {
             background: none;
             border: none;
             padding: 0;
-            transition: color var(--transition);
         }
 
         .mode-link:hover {
@@ -460,9 +459,7 @@ export class MainView extends LitElement {
             border: 1px solid var(--border);
             background: var(--bg-elevated);
             cursor: pointer;
-            transition:
-                border-color 0.2s,
-                background 0.2s;
+            transition: border-color 0.2s;
         }
 
         .mode-card:hover {
@@ -502,7 +499,6 @@ export class MainView extends LitElement {
             cursor: pointer;
             padding: 4px;
             border-radius: var(--radius-sm);
-            transition: color 0.2s;
             display: flex;
             align-items: center;
         }
