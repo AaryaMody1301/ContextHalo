@@ -20,7 +20,7 @@ export const unifiedPageStyles = css`
         height: auto;
         overflow: visible;
         padding: 58px var(--space-lg) var(--space-lg);
-        background: var(--bg-app);
+        background: transparent;
     }
 
     .unified-wrap {
@@ -45,8 +45,14 @@ export const unifiedPageStyles = css`
         font-size: var(--font-size-sm);
     }
 
-    @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+    /* Only exposed text needs a backing. The window and page keep the chosen opacity. */
+    .unified-wrap > :is(.page-title, .page-subtitle, .form-label, .save-feedback, p[role="status"]) {
+        align-self: flex-start;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        background: var(--bg-app);
+        border-radius: var(--radius-sm);
+        box-shadow: 0 0 0 3px var(--bg-app);
     }
 
     .surface {
