@@ -115,9 +115,9 @@ function wrapResponseBody(response, controller, timer, idleMs, requestLabel) {
                 streamController.error(error);
             }
         },
-        async cancel(reason) {
+        cancel(reason) {
             try {
-                await reader.cancel(reason);
+                void reader.cancel(reason).catch(() => {});
             } finally {
                 if (!controller.signal.aborted) controller.abort(reason || createAbortError(`${requestLabel} cancelled`));
                 finish();
@@ -207,7 +207,7 @@ async function boundedFetch(input, requestInit = {}, kind = classifyProviderRequ
                 // If Retry-After is larger than the remaining request budget, return
                 // the real provider response so the normal UI can display the quota error.
                 if (waitMs < remainingAfterResponse) {
-                    try { await response.body?.cancel(); } catch {}
+                    try { void response.body?.cancel().catch(() => {}); } catch {}
                     cleanupResponseController(controller, timer);
                     await delay(waitMs, undefined, { signal });
                     continue;
@@ -216,7 +216,7 @@ async function boundedFetch(input, requestInit = {}, kind = classifyProviderRequ
 
             // Health checks only need the status code and are not streamed by callers.
             if (kind === 'local-health') {
-                try { await response.body?.cancel(); } catch {}
+                try { void response.body?.cancel().catch(() => {}); } catch {}
                 cleanupResponseController(controller, timer);
                 return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers });
             }

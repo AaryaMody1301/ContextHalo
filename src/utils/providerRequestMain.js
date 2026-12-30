@@ -107,7 +107,7 @@ function composeChatRequest(kind, init, body, preferences) {
     if (kind === 'local-text' || kind === 'local-image') request.temperature = 0;
     if (kind === 'local-text') addLocalRules(request.messages);
 
-    if (freeai) applyFreeAiOutputPolicy(request, preferences.usageGuard, init.contextHaloOutputLimit);
+    if (freeai) applyFreeAiOutputPolicy(request, preferences.usageGuard, init.contextHaloOutputLimit, preferences.responseMode);
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);
@@ -141,7 +141,7 @@ function createProviderFetch(send, getActiveSessionId = () => null, reserve = cr
                     body: JSON.stringify({ content, add_special: true }),
                 }, 'local-tokenize');
                 if (!response.ok) {
-                    await response.body?.cancel().catch(() => {});
+                    void response.body?.cancel().catch(() => {});
                     throw Object.assign(new Error('The local tokenizer is unavailable. Restart Local AI and retry.'),
                         { code: 'LOCAL_TOKENIZER', httpStatus: response.status });
                 }

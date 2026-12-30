@@ -1,7 +1,7 @@
 {
     "name": "context-halo",
     "productName": "ContextHalo",
-    "version": "1.1.5",
+    "version": "1.1.6",
     "description": "A context-aware Windows desktop AI assistant for screen, audio, meetings, development, presentations, and productivity workflows.",
     "homepage": "https://github.com/AaryaMody1301/ContextHalo#readme",
     "repository": {
@@ -44,7 +44,8 @@
     "license": "GPL-3.0",
     "dependencies": {
         "@google/genai": "3.7.0",
-        "marked": "18.3.0"
+        "marked": "18.3.0",
+        "sherpa-onnx-node": "2.0.4"
     },
     "devDependencies": {
         "electron": "^45.5.0",
@@ -88,6 +89,10 @@
             "LICENSE",
             "CREDITS.md",
             "THIRD_PARTY_NOTICES.md"
+        ],
+        "asarUnpack": [
+            "node_modules/sherpa-onnx-win-x64/*.node",
+            "node_modules/sherpa-onnx-win-x64/*.dll"
         ]
     },
     "overrides": {

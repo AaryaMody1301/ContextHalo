@@ -4,6 +4,7 @@ import { RESPONSE_MODES, getRealtimeState, setResponseMode } from '../../utils/r
 import { loadContextState, getContextState, selectionKey, refreshCaptureSources, setCaptureSource, setPackField, captureClipboardText, clearClipboardContext, setCloudContextSharing } from '../../utils/contextCaptureRenderer.js';
 import { GEMINI_DEFAULTS, GROQ_DEFAULTS, renderModelPicker } from '../../utils/dynamicModelRegistryRenderer.js';
 import { html, css, LitElement } from '../../assets/lit-core-3.3.3.min.js';
+import PARAKEET from '../../utils/parakeetModel.json' with { type: 'json' };
 import MISTRAL_MODELS from '../../utils/mistralModels.json' with { type: 'json' };
 
 const LOCAL_LLM_PRESETS = [
@@ -1181,7 +1182,7 @@ export class MainView extends LitElement {
         await Promise.all([this._keySavePromise, this._configurationWrites]);
         if (this._saveError || this._keyError || this.isInitializing) { this._setupOpen = true; return; }
         if (this._missingSpeechKey(screenOnly)) {
-            this.startError = 'Save a key under Groq API or choose local Whisper for speech.';
+            this.startError = 'Save a key under Groq API or choose on-device speech.';
             this._setupOpen = true;
             return;
         }
@@ -1210,9 +1211,14 @@ export class MainView extends LitElement {
     }
 
     _localLanguageError() {
-        return (this._mode === 'local' || (this._mode === 'freeai' && this._freeaiSpeech === 'local'))
-            && this._audioMode !== 'off' && /\.en$/.test(this._whisperModel) && !/^en(?:-|$)/i.test(this.selectedLanguage || 'en-US')
-            ? 'The selected local Whisper model is English-only. Select English in Settings or use Gemini/Groq for this language.' : '';
+        const local = this._mode === 'local' || (this._mode === 'freeai' && this._freeaiSpeech === 'local');
+        if (!local || this._audioMode === 'off') return '';
+        const language = (this.selectedLanguage || 'en-US').split('-')[0].toLowerCase();
+        if (this._whisperModel === PARAKEET.id && !PARAKEET.languages.includes(language)) {
+            return 'Parakeet v3 does not support this language. Change the language in Settings or select another speech model.';
+        }
+        return /\.en$/.test(this._whisperModel) && language !== 'en'
+            ? 'The selected local Whisper model is English-only. Select English in Settings or use a compatible speech model.' : '';
     }
 
     _missingSpeechKey(screenOnly = false) {
@@ -1240,7 +1246,7 @@ export class MainView extends LitElement {
             return 'Meeting audio is off. To capture other participants, choose Speaker Only under Settings → Audio Input.';
         }
         if (this._mode === 'freeai') {
-            const speech = this._freeaiSpeech === 'groq' ? 'Groq receives speech clips.' : 'Whisper runs on this PC.';
+            const speech = this._freeaiSpeech === 'groq' ? 'Groq receives speech clips.' : this._whisperModel === PARAKEET.id ? 'Parakeet runs on this PC.' : 'Whisper runs on this PC.';
             const transcripts = this._freeaiReviewSpeech ? 'transcripts you approve' : 'transcripts';
             return speech + ' FreeAI receives ' + transcripts + ', questions and requested screenshots.';
         }
@@ -1256,7 +1262,7 @@ export class MainView extends LitElement {
         let speech = { byok: 'Gemini Live', local: 'Local Whisper', groq: 'Groq Whisper' }[this._mode];
         if (this._mode === 'freeai') {
             const route = { smart: 'Smart', chat: 'Chat', reasoning: 'Reasoning' }[this._freeaiRoute] || 'Coding';
-            speech = this._freeaiSpeech === 'groq' ? 'Groq Whisper' : 'Local Whisper';
+            speech = this._freeaiSpeech === 'groq' ? 'Groq Whisper' : this._whisperModel === PARAKEET.id ? 'Local Parakeet v3' : 'Local Whisper';
             if (this._freeaiReviewSpeech) speech += ' with review';
             return `FreeAI ${route} · ${style} · ${silent ? 'Audio off' : speech} · Screens use Coding`;
         }
@@ -1274,7 +1280,7 @@ export class MainView extends LitElement {
         } else if (this._mode === 'local') {
             const preset = LOCAL_LLM_PRESETS.find(item => item.value === this._localLlmModel);
             const label = preset?.label.split(' — ')[0] || 'Custom model';
-            return [provider, label, style, silent ? 'Audio off' : 'Whisper ' + (this._whisperModel || '')].join(' · ');
+            return [provider, label, style, silent ? 'Audio off' : this._whisperModel === PARAKEET.id ? 'Parakeet v3' : 'Whisper ' + (this._whisperModel || '')].join(' · ');
         }
         const models = [displayModelId(text), screen && screen !== text && displayModelId(screen) && 'Screen ' + screen];
         return [provider, ...models, style, silent ? 'Audio off' : 'Voice ' + speech].filter(Boolean).join(' · ');
@@ -1424,7 +1430,7 @@ export class MainView extends LitElement {
         return html`<div class="primary-action">
             <button type="button" class="start-button" aria-describedby="start-shortcut launch-readiness"
                 ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._startPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
-                @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? (this._mode === 'freeai' ? 'Preparing Whisper...' : 'Preparing local AI...') : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
+                @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? (this._mode === 'freeai' ? 'Preparing local speech...' : 'Preparing local AI...') : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>
             ${downloading ? html`<div class="download-controls"><span>${this.downloadProgress.label || 'Downloading local AI files'}${Number.isFinite(this.downloadProgress.percentage) ? `: ${this.downloadProgress.percentage}%` : ''}</span>
                 <button type="button" class="download-cancel" @click=${this.onCancelDownload}>Cancel download</button></div>` : ''}
@@ -1448,15 +1454,17 @@ export class MainView extends LitElement {
     _renderWhisperPicker() {
         return html`
             <div class="whisper-label-row">
-                <label class="form-label" for="whisper-model">Whisper model</label>
+                <label class="form-label" for="whisper-model">On-device speech model</label>
                 ${this.whisperDownloading ? html`<div class="whisper-spinner"></div>` : ''}
             </div>
             <select id="whisper-model" .value=${this._whisperModel} @change=${e => this._saveWhisperModel(e.target.value)}>
-                <option value="tiny.en" ?selected=${this._whisperModel === 'tiny.en'}>Tiny English (75 MB, fastest)</option>
-                <option value="base.en" ?selected=${this._whisperModel === 'base.en'}>Base English (142 MB)</option>
-                <option value="small.en" ?selected=${this._whisperModel === 'small.en'}>Small English (466 MB, most accurate)</option>
+                <option value="tiny.en" ?selected=${this._whisperModel === 'tiny.en'}>Whisper Tiny · English (75 MB)</option>
+                <option value="base.en" ?selected=${this._whisperModel === 'base.en'}>Whisper Base · English (142 MB)</option>
+                <option value="small.en" ?selected=${this._whisperModel === 'small.en'}>Whisper Small · English (466 MB)</option>
+                <option value="parakeet-v3" ?selected=${this._whisperModel === PARAKEET.id}>Parakeet v3 · 25 languages (672 MB)</option>
             </select>
-            ${this._whisperModel === 'tiny.en' ? html`<div class="form-hint">Tiny is fastest. Check names and numbers. Base or Small can improve accuracy and may take longer.</div>` : ''}
+            ${this._whisperModel === 'tiny.en' ? html`<div class="form-hint">Tiny has the smallest download. Check names and numbers. Base or Small can improve accuracy.</div>` : ''}
+            ${this._whisperModel === PARAKEET.id ? html`<p class="form-hint">Parakeet detects the spoken language automatically. It uses the CPU and needs about 1 GB of available memory.</p>` : ''}
             <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._mode === 'local' && this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>`;
     }
 
@@ -1513,6 +1521,7 @@ export class MainView extends LitElement {
                 <option value="reasoning" ?selected=${route === 'reasoning'}>Reasoning · auto/reasoning:free</option>
             </select>
             ${route === 'smart' ? html`<p class="form-hint">Smart uses Chat for conversation and Coding for programming. Start a typed question with /chat, /code or /reason to choose its route once.</p>` : ''}
+            <p class="form-hint">${route === 'reasoning' ? 'Reasoning can take longer before the first word. Choose Chat or Smart for quick replies.' : 'Instant and Balanced request fast replies for short questions. For complex tasks, use Detailed or Reasoning.'}</p>
             <p class="form-hint">Screenshots always use Coding (auto/coding:free). Text, speech and reviewed OCR text use your answer setting.</p>
             ${this.sessionActive ? '' : this._renderVisionCheck()}
             <label class="form-label" for="freeai-speech">Transcribe audio with</label>
@@ -1521,12 +1530,12 @@ export class MainView extends LitElement {
                 this.startError = '';
                 void this._persistConfiguration('preference', 'freeaiSpeech', this._freeaiSpeech);
             }}>
-                <option value="local" ?selected=${!groq}>Local Whisper (on this PC)</option>
+                <option value="local" ?selected=${!groq}>On this PC · Whisper or Parakeet</option>
                 <option value="groq" ?selected=${groq}>Groq Whisper (cloud)</option>
             </select>
             ${groq ? html`<p class="form-hint">Groq receives speech clips using ${this._groqTranscriptionModel}. Its own usage limits apply.
                 ${this._savedKeys.groq ? 'Groq key saved.' : 'Select Groq API above to save its key, then return to FreeAI.'}</p>`
-                : html`<p class="form-hint">Audio stays on this PC. First use may download a verified Whisper runner and model.</p>${this._renderWhisperPicker()}`}
+                : html`<p class="form-hint">Audio stays on this PC. The first voice session downloads the selected model if needed.</p>${this._renderWhisperPicker()}`}
             <label><input id="freeai-review" type="checkbox" .checked=${this._freeaiReviewSpeech} @change=${event => {
                 this._freeaiReviewSpeech = event.target.checked;
                 void this._persistConfiguration('preference', 'freeaiReviewSpeech', this._freeaiReviewSpeech);
@@ -1678,7 +1687,7 @@ export class MainView extends LitElement {
                 <summary class="config-summary">
                     <span class="config-summary-text">
                         <span class="config-summary-title">Transcription</span>
-                        <span class="config-summary-description">Whisper speech-to-text model</span>
+                        <span class="config-summary-description">On-device speech model</span>
                     </span>
                     ${this._renderConfigChevron()}
                 </summary>
@@ -1772,9 +1781,9 @@ export class MainView extends LitElement {
                         </div>
 
                         <div class="help-section">
-                            <div class="help-section-title">Whisper</div>
+                            <div class="help-section-title">Local transcription</div>
                             <div class="help-section-text">
-                                The selected whisper.cpp model is downloaded automatically once and kept in the config directory.
+                                Whisper and Parakeet run on this PC. Start a voice session online once to download and verify the selected model before using Offline.
                             </div>
                         </div>
 

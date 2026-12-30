@@ -56,12 +56,26 @@ function freeAiVisionCatalog(body) {
     return { provider: 'freeai', vision };
 }
 
+// An extra reasoning pass dominated time to first text on short FreeAI
+// questions. It helped with word problems and implementation tasks. Keep
+// those, visual inputs and explicit reasoning requests on provider defaults.
+const needsReasoning = /\b(?:calculate|compute|how many|how much|percent(?:age)?|subtract|remaining|implement|debug|optimi[sz]e|solve|prove|derive|step.by.step|reason through|write (?:the |a )?(?:function|code|query|program))\b|```|%/i;
+
+function preferDirectReply(request, responseMode) {
+    if (responseMode !== 'instant' && responseMode !== 'balanced') return false;
+    if (request.model !== ROUTES.chat && request.model !== ROUTES.coding) return false;
+    const prompt = request.messages?.at(-1)?.content;
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 480 || needsReasoning.test(prompt)) return false;
+    return true;
+}
+
 // FreeAI shares one output budget between internal reasoning and visible text.
 // Omit both fields unless the user opted into a cap. The benchmark runs outside
 // the app's fetch middleware and uses the same policy.
-function applyFreeAiOutputPolicy(request, usageGuard, catalogLimit) {
+function applyFreeAiOutputPolicy(request, usageGuard, catalogLimit, responseMode) {
     delete request.max_tokens;
     delete request.max_completion_tokens;
+    if (preferDirectReply(request, responseMode)) request.reasoning = { enabled: false };
     if (usageGuard === true) {
         const cap = 1024;
         request.max_tokens = Number.isSafeInteger(catalogLimit) && catalogLimit > 0 ? Math.min(cap, catalogLimit) : cap;

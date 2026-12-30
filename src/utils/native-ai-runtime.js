@@ -76,7 +76,7 @@ async function fileMatchesChecksum(filePath, expectedSha256, signal) {
     return actualSha256 === expectedSha256;
 }
 
-async function downloadFile(url, destinationPath, onProgress, signal) {
+async function downloadFile(url, destinationPath, onProgress, signal, maxBytes = Infinity) {
     const temporaryPath = `${destinationPath}.download-${process.pid}-${Date.now()}`;
     const timeout = AbortSignal.timeout(30 * 60 * 1000);
     const idle = new AbortController();
@@ -104,6 +104,7 @@ async function downloadFile(url, destinationPath, onProgress, signal) {
         const progressStream = new Transform({
             transform(chunk, encoding, callback) {
                 downloadedBytes += chunk.length;
+                if (downloadedBytes > maxBytes) return callback(new Error('Download exceeded the verified file size'));
                 resetIdle();
                 onProgress?.({ downloadedBytes, expectedBytes });
                 callback(null, chunk);
@@ -125,12 +126,12 @@ function offlineCacheError(artifact) {
         { code: 'OFFLINE_CACHE_MISSING' });
 }
 
-async function installVerifiedFile({ url, destinationPath, sha256, onProgress, signal, offline = false, artifact = 'Local AI files' }) {
+async function installVerifiedFile({ url, destinationPath, sha256, onProgress, signal, offline = false, artifact = 'Local AI files', maxBytes }) {
     if (await fileMatchesChecksum(destinationPath, sha256, signal)) return destinationPath;
     if (offline) throw offlineCacheError(artifact);
     fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
 
-    const temporaryPath = await downloadFile(url, destinationPath, onProgress, signal);
+    const temporaryPath = await downloadFile(url, destinationPath, onProgress, signal, maxBytes);
     try {
         const downloadedSha256 = await calculateSha256(temporaryPath, signal);
     

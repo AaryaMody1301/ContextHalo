@@ -143,7 +143,7 @@ app.whenReady().then(async () => {
             localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
         worker.on('message', message => {
             if (message.type === 'ready') {
-                clearTimeout(benchmarkStartupGuard); recordBenchmarkProgress('worker-ready'); worker.postMessage(payload); return;
+                clearTimeout(benchmarkStartupGuard); recordBenchmarkProgress('worker-ready'); worker.postMessage({ ...payload, fixtureOnly }); return;
             }
             recordBenchmarkProgress('worker-result');
             finished = true; clearTimeout(guard);

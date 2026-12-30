@@ -32,12 +32,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      previous: ${{ steps.scope.outputs.previous }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # The previous main commit can be several parents back on a rebase merge.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -47,6 +49,7 @@ jobs:
       - name: Determine pull request validation scope
         id: scope
         env:
+          PUSH_BASE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node scripts/pr-validation-scope.js
 
@@ -393,7 +396,9 @@ jobs:
       !cancelled() && github.repository == 'AaryaMody1301/ContextHalo' && github.ref == 'refs/heads/main' &&
       needs.source-check.result == 'success' &&
       ((github.event_name == 'push' && needs.build.result == 'success' && needs.capture-exclusion.result == 'success' &&
-      needs.build.outputs.artifact_id != '' && needs.build.outputs.version != '' && startsWith(needs.build.outputs.version, '0.')) ||
+      needs.build.outputs.artifact_id != '' && needs.build.outputs.version != '' &&
+      (startsWith(needs.build.outputs.version, '0.') ||
+      (needs.source-check.outputs.previous == '1.1.5' && needs.build.outputs.version == '1.1.6'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish == true && needs.build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10

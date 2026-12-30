@@ -396,3 +396,38 @@ test('the FreeAI policy clears both legacy caps even when a catalog ceiling is c
     applyFreeAiOutputPolicy(body, false);
     assert.deepEqual(body, { model: 'auto/coding:free' });
 });
+
+test('FreeAI requests direct replies for routine typed and spoken turns without changing routes or output budgets', async t => {
+    const calls = [];
+    const f = geminiFixture({ preferences: { freeaiRoute: 'smart' },
+        fetch: async (_, init) => { calls.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    for (const [responseMode, prompt, route, direct] of [
+        ['instant', 'Where is the review?', 'chat', true],
+        ['balanced', 'What is a database index?', 'coding', true],
+        ['balanced', '/code Explain a queue.', 'coding', true],
+        ['detailed', 'Where is the review?', 'chat', false],
+        ['instant', '/reason Where is the review?', 'reasoning', false],
+        ['instant', '73 boxes were packed. Two were withheld. How many ship?', 'chat', false],
+        ['balanced', 'Calculate the change in revenue.', 'chat', false],
+        ['balanced', 'Implement binary search in Python', 'coding', false],
+        ['balanced', 'Prove that it is optimal.', 'chat', false],
+    ]) {
+        f.preferences.responseMode = responseMode;
+        assert.equal((await f.call('send-text-message', prompt)).success, true);
+        const request = calls.at(-1);
+        assert.equal(request.model, 'auto/' + route + ':free', prompt);
+        assert.deepEqual(request.reasoning, direct ? { enabled: false } : undefined, prompt);
+        for (const field of ['reasoning_effort', 'max_tokens', 'max_completion_tokens']) assert.equal(Object.hasOwn(request, field), false);
+    }
+    await runSessionRequest('voice', () => f.call('send-text-message', 'Explain a queue.'));
+    assert.deepEqual(calls.at(-1).reasoning, { enabled: false });
+    await f.call('send-image-content', card);
+    assert.equal(calls.at(-1).reasoning, undefined, 'image tasks keep their reasoning budget');
+    f.preferences.usageGuard = true;
+    await f.call('send-text-message', 'What is a sprint?');
+    assert.deepEqual(calls.at(-1).reasoning, { enabled: false });
+    assert.equal(calls.at(-1).max_tokens, 1024);
+    assert.equal(calls.length, 12);
+});

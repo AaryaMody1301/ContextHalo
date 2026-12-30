@@ -289,6 +289,16 @@ async function rendererBehaviorSmoke() {
         const guardPanel = home.shadowRoot.querySelector('.usage-guard');
         verify(guardPanel && getComputedStyle(guardPanel).backgroundColor === getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim(),
             'Cloud usage guidance retains a readable backing on transparent Home');
+        const speechPicker = home.shadowRoot.querySelector('#whisper-model');
+        const originalSpeech = speechPicker.value;
+        speechPicker.value = 'parakeet-v3';
+        speechPicker.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites; await settle(home);
+        verify((await api.storage.getPreferences()).whisperModel === 'parakeet-v3'
+            && home.shadowRoot.textContent.includes('672 MB'), 'Parakeet is an explicit, persisted selection before download');
+        speechPicker.value = originalSpeech;
+        speechPicker.dispatchEvent(new Event('change', { bubbles: true }));
+        await home._configurationWrites; await settle(home);
         const routing = home.shadowRoot.querySelector('#freeai-route');
         const review = home.shadowRoot.querySelector('#freeai-review');
         verify(routing?.value === 'coding' && !review?.checked, 'FreeAI preserves Coding and the existing speech default');

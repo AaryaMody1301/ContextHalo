@@ -317,6 +317,70 @@
       "optional": false
     },
     {
+      "package": "sherpa-onnx-darwin-arm64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-darwin-arm64/-/sherpa-onnx-darwin-arm64-2.0.4.tgz",
+      "integrity": "sha512-s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-darwin-x64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-darwin-x64/-/sherpa-onnx-darwin-x64-2.0.4.tgz",
+      "integrity": "sha512-5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-linux-arm64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-linux-arm64/-/sherpa-onnx-linux-arm64-2.0.4.tgz",
+      "integrity": "sha512-iou2bxfwlEhQ+mx5D44dBL3RtpkZGdPmpFUrNEy2wORZRVJHZKSI4o+GyafWw/IkCpRF9eCGGZtFM0K1Nx6eMA==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-linux-x64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-2.0.4.tgz",
+      "integrity": "sha512-jN2ZD8zg7WNLJtE9+qBytyQ6okyppEEfnjOZYE2dRQL1fLlfCwpA94y2W1RoF99dI6KxYHanvWILIqs0jsRSBQ==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-node",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-node/-/sherpa-onnx-node-2.0.4.tgz",
+      "integrity": "sha512-VAwp1vsgjFH7k9OyLiAldKujzEGW7fUqXxBLgYfxIA4nQoJL5sHbpuMA+xfT0bo6XIIlOMPQUMTHaVR96++BhA==",
+      "optional": false
+    },
+    {
+      "package": "sherpa-onnx-win-arm64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-win-arm64/-/sherpa-onnx-win-arm64-2.0.4.tgz",
+      "integrity": "sha512-kYLuNMj2Gl+smZhqwrxeVa1t+TyM4Q/flcQ05aAWgt9xZp82augzRZCOozrROZ+Ez/z4teI1d92KmNp5tB/lww==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-win-ia32",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-win-ia32/-/sherpa-onnx-win-ia32-2.0.4.tgz",
+      "integrity": "sha512-Iv1TkWJw1VAtI8+9mPHvzRFLJiwOnhL+qXlTfvyf/vcbx96saGWGoWD4yiQF/q4OZMg10JZXAtgZsKGFib8Wig==",
+      "optional": true
+    },
+    {
+      "package": "sherpa-onnx-win-x64",
+      "version": "2.0.4",
+      "license": "Apache-2.0",
+      "resolved": "https://registry.npmjs.org/sherpa-onnx-win-x64/-/sherpa-onnx-win-x64-2.0.4.tgz",
+      "integrity": "sha512-Lf1A2KpglbuiGpGDZYmZmsCmo52VzpKJD/3UU2ZGbva1vx2SdrOy6regSTJEJ5+qLS+eyJTYZ6O78gwWNFPR3g==",
+      "optional": true
+    },
+    {
       "package": "undici-types",
       "version": "6.21.0",
       "license": "MIT",
@@ -421,5 +485,11 @@
     "integrity": "LFS SHA-256 OID / Xet ETag verified before atomic install",
     "persistence": "persist repository revision, quant, model/projector paths and SHA-256 values in .source-{quant}.json",
     "openRisk": "model licenses remain repository-specific and must be reviewed for any new default model"
+  },
+  "parakeetModel": {
+    "manifest": "src/utils/parakeetModel.json",
+    "source": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+    "license": "CC-BY-4.0",
+    "format": "INT8 ONNX export by sherpa-onnx"
   }
 }
