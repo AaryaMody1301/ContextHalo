@@ -170,6 +170,10 @@ export class ContextHaloApp extends LitElement {
 
     connectedCallback() {
         super.connectedCallback();
+        this._composition = event => { this._composing = event.type === 'compositionstart'; };
+        window.addEventListener('compositionstart', this._composition, true);
+        window.addEventListener('compositionend', this._composition, true);
+        window.addEventListener('blur', this._composition);
         this._disposeRealtime = initRealtimeContext();
         this._captureSourceChanged = () => { if (this.sessionActive) void this.restartCapture(); };
         void Promise.all([loadContextState(), refreshPreferences()]).catch(() => { this.startError = 'Session context could not be loaded.'; });
@@ -203,7 +207,7 @@ export class ContextHaloApp extends LitElement {
             const reason = detail?.reason;
             const disconnected = reason === 'selected-display-unavailable';
             if (disconnected || reason === 'selected-display-restored') void refreshCaptureSources();
-            if (this.lifecycleState === 'stopping' || !['active-display-changed', 'primary-display-changed', 'selection-changed',
+            if (this.lifecycleState === 'stopping' || !['active-display-changed', 'primary-display-changed', 'display-geometry-changed', 'selection-changed',
                 'selected-display-unavailable', 'selected-display-restored'].includes(reason)) return;
 
             this._captureSourceRevision++;
@@ -226,6 +230,9 @@ export class ContextHaloApp extends LitElement {
 
     disconnectedCallback() {
         super.disconnectedCallback();
+        window.removeEventListener('compositionstart', this._composition, true);
+        window.removeEventListener('compositionend', this._composition, true);
+        window.removeEventListener('blur', this._composition);
         this._stopTimer();
         clearTimeout(this._recoveryTimer);
         window.removeEventListener('capture-state-changed', this._captureStateListener);
@@ -443,7 +450,8 @@ export class ContextHaloApp extends LitElement {
             if (this.pendingSpeech?.requestId === owner.retry.speech) view?.shadowRoot?.querySelector('#held-speech')?.focus();
             return;
         }
-        if (owner.operation === 'screen' && owner.retry?.reviewed) return view?.attachArea();
+        if (owner.operation === 'screen' && this.captureBlocked) return;
+        if (owner.operation === 'screen' && this.needsNewArea(owner)) return view?.attachArea();
         if (owner.operation === 'screen') return view?.handleScreenAnswer(owner.retry);
         return view?.handleSendText({ retryText: owner.retry.text });
     }
@@ -875,8 +883,23 @@ export class ContextHaloApp extends LitElement {
         } catch { return { success: false, error: 'Message cancellation failed. Try again.' }; }
     }
 
+    get captureBlocked() {
+        return Boolean(this.capturePaused || this.isInitializing || !this.captureState.screen);
+    }
+
+    captureIdentity() {
+        return `${this._captureSourceRevision}:${contextHalo.captureIdentity?.() || ''}`;
+    }
+
+    needsNewArea(owner) {
+        const retry = owner?.retry;
+        return retry?.reviewed || (retry?.identity !== undefined && retry.identity !== this.captureIdentity());
+    }
+
     async handleAnalyzeScreen(options = {}) {
+        if (this.captureBlocked || !this.sessionActive) return { success: false, cancelled: true };
         const retry = options.preview ? { reviewed: true } : options.region ? { region: { ...options.region } } : {};
+        retry.identity = this.captureIdentity();
         const owner = this._beginRequest('screen', retry);
         let result;
         try {
@@ -1007,6 +1030,7 @@ export class ContextHaloApp extends LitElement {
                         .grounding=${this._responseGrounding[this.currentResponseIndex]}
                         .retryBlocked=${this.requestRetryAt > Date.now()}
                         .shortcut=${this.shortcut}
+                        .captureBlocked=${this.captureBlocked}
                         .incomplete=${this.currentResponseIncomplete}
                         .receiving=${this.currentResponseIncomplete && Object.values(this._requestOwners).some(owner =>
                             owner.requestId === this._responseIds[this.currentResponseIndex] && !owner.outcome)}
@@ -1194,6 +1218,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerState !== 'ready' || this.providerError) return this._providerStatus();
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
         if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen || this.captureState.stallWarning) return this._captureStatus();
+        if (this.pendingSpeech) return 'Review speech · transcription paused until you send or discard';
         if (this.providerMode === 'freeai' && this.requestRetryAt > Date.now()) {
             return `FreeAI paused until ${new Date(this.requestRetryAt).toLocaleTimeString()}`;
         }

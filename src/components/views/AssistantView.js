@@ -496,6 +496,7 @@ export class AssistantView extends LitElement {
         copyStatus: { state: true },
         analysisError: { state: true },
         grounding: { type: Object },
+        captureBlocked: { type: Boolean },
         retryBlocked: { type: Boolean },
         shortcut: { type: String },
     };
@@ -704,7 +705,7 @@ export class AssistantView extends LitElement {
     }
 
     handleTextKeydown(event) {
-        if (event.isComposing || event.keyCode === 229) return;
+        if (event.repeat || event.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
             void this.handleSendText();
@@ -776,7 +777,7 @@ export class AssistantView extends LitElement {
     }
 
     async attachArea() {
-        if (this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
+        if (this.captureBlocked || this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
         const selection = new AbortController();
         this._previewSelection = selection;
         this.regionSelecting = true;
@@ -902,7 +903,7 @@ export class AssistantView extends LitElement {
     }
 
     async handleScreenAnswer(options = {}) {
-        if (this.preview || this._previewSelection) return { success: false, cancelled: true };
+        if (this.captureBlocked || this.preview || this._previewSelection) return { success: false, cancelled: true };
         if (this.isAnalyzing || this.retryBlocked) return { success: false, error: 'Screen analysis is already running' };
         const controller = new AbortController();
         this._analysisController = controller;
@@ -1061,7 +1062,7 @@ export class AssistantView extends LitElement {
                     </section>
                 ` : html`
                     <p class="context-source">Selected capture: ${captureState?.label || 'Display hosting ContextHalo'}</p>
-                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
+                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.captureBlocked || this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
                     <h3>Quick requests</h3><p>These do not replace the draft in your composer.</p>
                     <div class="secondary-controls" role="group" aria-label="Quick requests">${[['/say', 'What to say'], ['/shorter', 'Shorter'], ['/explain', 'Explain'], ['/recap', 'Recap'], ['/actions', 'Actions'], ['/decisions', 'Decisions'], ['/questions', 'Questions']].map(([command, label]) => html`
                         <button type="button" ?disabled=${this.sending || this.retryBlocked} @click=${() => this.runQuickCommand(command)}>${label}</button>`)}</div>
@@ -1101,11 +1102,11 @@ export class AssistantView extends LitElement {
                 </div>
             ` : ''}
                 <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
-                    ?disabled=${this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
+                    ?disabled=${this.captureBlocked || this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
                     @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
+                    <button type="button" class="analyze-btn" ?disabled=${this.captureBlocked || this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
                 <button class="copy-btn" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 

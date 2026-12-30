@@ -280,6 +280,7 @@ function selectRegion(mainWindow) {
 
 function installCaptureDisplayWatcher(mainWindow) {
     let lastDisplayId = null;
+    let lastGeometry = null;
     let timer = null;
     const evaluate = (reset = false) => {
         clearTimeout(timer);
@@ -288,11 +289,14 @@ function installCaptureDisplayWatcher(mainWindow) {
         const selection = getStoredSelection();
         const display = selection.kind === 'window' ? null : getDisplayForSelection(mainWindow, selection);
         const displayId = display ? String(display.id) : null;
-        const changed = lastDisplayId !== displayId;
+        const geometry = display && JSON.stringify([display.bounds, display.scaleFactor, display.rotation]);
+        const metricsChanged = display && displayId === lastDisplayId && geometry !== lastGeometry;
+        const changed = lastDisplayId !== displayId || metricsChanged;
+        lastGeometry = geometry;
         lastDisplayId = displayId;
         if (reset || !changed) return;
 
-        const reason = selection.kind === 'screen'
+        const reason = metricsChanged ? 'display-geometry-changed' : selection.kind === 'screen'
             ? (displayId ? 'selected-display-restored' : 'selected-display-unavailable')
             : selection.kind === 'primary-display' ? 'primary-display-changed' : 'active-display-changed';
         cancelRegionSelection();

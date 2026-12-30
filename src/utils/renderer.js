@@ -896,15 +896,20 @@ ipcRenderer.on('stop-capture-for-erase', () => stopCapture());
 
 // Handle shortcuts based on current view
 function handleShortcut(shortcutKey) {
-    const currentView = contextHaloApp.currentView;
-
-    if (shortcutKey === 'ctrl+enter' || shortcutKey === 'cmd+enter') {
-        if (currentView === 'main') {
-            void contextHaloApp.shadowRoot?.querySelector('main-view')?._handleStart();
-        } else if (currentView === 'assistant') {
-            void contextHaloApp.shadowRoot?.querySelector('assistant-view')?.handleScreenAnswer();
-        }
-    }
+    if (!['ctrl+enter', 'cmd+enter'].includes(shortcutKey)) return;
+    const app = contextHaloApp;
+    const root = app.shadowRoot;
+    if (!root || app.isInitializing || app._composing || app.workspaceTab || root.querySelector('dialog[open]')) return;
+    if (!['main', 'assistant'].includes(app.currentView)) return;
+    const view = root.querySelector(`${app.currentView}-view`);
+    if (!view || view.regionSelecting || view.preview || view.toolsOpen || view.shadowRoot?.querySelector('dialog[open]')) return;
+    // Electron forwards the same action for the default and remapped accelerator.
+    const now = performance.now();
+    const previous = app._lastPrimaryKey;
+    app._lastPrimaryKey = now;
+    if (now - previous < 250) return;
+    if (app.currentView === 'main') void view._handleStart({ fromShortcut: true });
+    else if (!app.capturePaused) void view.handleScreenAnswer();
 }
 
 // Create reference to the main app element
@@ -932,6 +937,11 @@ const contextHalo = {
     stopCapture,
     inputDiagnostics,
     checkInputs,
+    captureIdentity: () => {
+        const track = mediaStream?.getVideoTracks()[0];
+        const { width, height } = track?.getSettings?.() || {};
+        return [captureEpoch, track?.id, width, height].join(':');
+    },
     getCaptureState: () => ({ ...captureState }),
     previewRegion,
     captureManualScreenshot,

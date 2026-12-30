@@ -164,7 +164,8 @@ export async function clearClipboardContext() {
     await saveSessionPack();
 }
 export async function selectAndAnalyzeRegion(assistant) {
-    if (!assistant || assistant.isAnalyzing || assistant.regionSelecting) return { success: false, cancelled: true };
+    if (!assistant || assistant.captureBlocked || assistant.retryBlocked || assistant.isAnalyzing || assistant.regionSelecting) return { success: false, cancelled: true };
+    const generation = window.contextHalo?.captureIdentity?.();
     assistant.regionSelecting = true; assistant.analysisError = '';
     try {
         const result = await ipcRenderer.invoke('context-capture:select-region');
@@ -172,7 +173,7 @@ export async function selectAndAnalyzeRegion(assistant) {
             if (!result?.cancelled) assistant.analysisError = result?.error || 'Region selection failed.';
             return result;
         }
-        if (!assistant.isConnected) return { success: false, cancelled: true };
+        if (!assistant.isConnected || generation !== window.contextHalo?.captureIdentity?.()) return { success: false, cancelled: true };
         return await assistant.handleScreenAnswer({ region: result.region });
     } catch {
         assistant.analysisError = 'Region selection failed. Retry or choose a different screen in Home.';
