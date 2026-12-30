@@ -236,3 +236,16 @@ test('FreeAI can cite a shared source only with both sharing switches and never 
         await f.close();
     }
 });
+
+test('Home explains who sets the FreeAI budget before and after an optional catalog check', () => {
+    const { componentClass } = require('./helpers/component-fixture');
+    const { Target } = componentClass('src/components/views/MainView.js', 'MainView');
+    const view = Object.create(Target.prototype);
+    for (const entry of [null, false, { maxOutputTokens: 512 }]) {
+        view._freeaiVision = entry;
+        view._usageGuard = false;
+        assert.match(view._renderVisionCheck(), /FreeAI sets the output limit/);
+        view._usageGuard = true;
+        assert.match(view._renderVisionCheck(), /1,024/);
+    }
+});

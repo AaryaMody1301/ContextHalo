@@ -27,6 +27,7 @@ export class MainView extends LitElement {
         .preparation textarea, .preparation select, .preparation input { width: 100%; font: inherit; }
         .preparation input[type=checkbox] { width: auto; }
         .cloud-context, .usage-guard { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); }
+        .usage-guard { background: var(--bg-app); border-radius: var(--radius-md); }
         .preparation textarea { min-height: 72px; padding: 8px; resize: vertical; background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; }
         .preparation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
         .preparation button { background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border); padding: 7px 10px; border-radius: 6px; cursor: pointer; }
@@ -1487,12 +1488,14 @@ export class MainView extends LitElement {
     _renderVisionCheck() {
         const limit = this._freeaiVision?.maxOutputTokens;
         const until = Number.isFinite(this._visionExpiresAt) ? new Date(this._visionExpiresAt).toLocaleString() : '';
+        const budget = this._usageGuard ? 'Limit cloud usage caps output at 1,024 tokens or a lower verified limit.'
+            : 'FreeAI sets the output limit, including reasoning.';
         const status = this._freeaiVision == null ? 'Optional. Checks the FreeAI catalog without sending a screenshot.'
-            : !limit ? 'No additional Coding limit was listed. Your usual output budget applies.'
+            : !limit ? 'No additional Coding limit was listed.'
                 : `Coding lists up to ${limit} output tokens. Check expires ${until}.`;
         return html`<button id="freeai-refresh" class="mode-link" type="button" ?disabled=${this._checkingVision || this.isInitializing || this._configurationLoading}
             @click=${this._checkFreeAiVision}>${this._checkingVision ? 'Checking…' : 'Check Coding limits'}</button>
-            <p class="form-hint" role="status">${this._visionError || status}</p>`;
+            <p class="form-hint" role="status">${budget} ${this._visionError || status}</p>`;
     }
 
     _renderFreeAiSettings() {
@@ -1723,7 +1726,7 @@ export class MainView extends LitElement {
                     this._usageGuard = event.target.checked;
                     void this._persistConfiguration('preference', 'usageGuard', this._usageGuard);
                 }} /> Limit cloud usage</label>
-                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests. FreeAI is limited to 1,024 output tokens including reasoning. Complex screenshots can reach this limit before any answer appears.
+                <p class="form-hint">When enabled, this restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests. The 1,024-token FreeAI cap includes reasoning, which can leave no room for a visible answer.
                 Account charges can still apply. Use Local AI with Offline for no API usage.</p>
                 <details><summary>View limits</summary><p class="form-hint">Gemini 4 Live, 3.8 Flash and 4 Hydrogen only.
                 Groq supports GPT-OSS, Qwen 3.8 and Whisper v3. Each Groq model allows up to 10 requests per minute and 100 per day.

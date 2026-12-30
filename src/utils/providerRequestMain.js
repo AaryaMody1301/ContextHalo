@@ -4,11 +4,11 @@ const { createGroqBudget } = require('./usageGuard');
 const { explicitCalculation, followUpCalculation } = require('./localFollowUp');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
-const { FREEAI_CHAT_URL } = require('./freeaiRouting');
+const { FREEAI_CHAT_URL, applyFreeAiOutputPolicy } = require('./freeaiRouting');
 const { formatGroqMessages } = require('./groqRequestPolicy');
 const { augmentMessages } = require('./knowledgeRagMain');
 const { appendPackToMessages } = require('./sessionPackMain');
-const { tuneChatRequestBody, normalizeResponseMode } = require('./realtimeContextCore');
+const { tuneChatRequestBody } = require('./realtimeContextCore');
 const { observeTranscriptResponse } = require('./realtimeContextMain');
 
 function matchProviderEndpoint(input) {
@@ -88,11 +88,6 @@ function localFallbacks(kind, messages, preferences) {
     });
 }
 
-// FreeAI counts internal reasoning against max_tokens. A coding screenshot can
-// consume 2,048 tokens before any visible text. These are ceilings, not targets.
-const FREEAI_IMAGE_BUDGETS = { instant: 4096, balanced: 8192, detailed: 16000 };
-const FREEAI_TEXT_BUDGETS = { instant: 1024, balanced: 2048, detailed: 4096 };
-
 function composeChatRequest(kind, init, body, preferences) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return init;
 
@@ -112,15 +107,7 @@ function composeChatRequest(kind, init, body, preferences) {
     if (kind === 'local-text' || kind === 'local-image') request.temperature = 0;
     if (kind === 'local-text') addLocalRules(request.messages);
 
-    if (freeai) {
-        const mode = normalizeResponseMode(preferences.responseMode);
-        const budgets = kind === 'freeai-image' ? FREEAI_IMAGE_BUDGETS : FREEAI_TEXT_BUDGETS;
-        const guarded = preferences.usageGuard === true;
-        const budget = guarded ? 1024 : budgets[mode];
-        const limit = init.contextHaloOutputLimit;
-        request.max_tokens = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, budget) : budget;
-        if ((guarded || mode === 'instant') && request.model === 'auto/reasoning:free') request.reasoning_effort = 'low';
-    }
+    if (freeai) applyFreeAiOutputPolicy(request, preferences.usageGuard, init.contextHaloOutputLimit);
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);

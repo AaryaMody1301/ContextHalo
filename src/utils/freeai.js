@@ -3,7 +3,7 @@ const { deadlineSignal, parseRetryAfterMs, readBoundedJson } = require('./reques
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
 const { recordRequestUsage } = require('./sessionRequests');
 
-const { ROUTES, validModelId, FREEAI_CHAT_URL } = require('./freeaiRouting');
+const { ROUTES, validModelId, FREEAI_CHAT_URL, applyFreeAiOutputPolicy } = require('./freeaiRouting');
 const FREEAI_MODEL = ROUTES.coding;
 
 class FreeAiError extends Error {
@@ -150,7 +150,7 @@ async function streamFreeAi(options) {
     }
 }
 
-async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImpl, onUsage, modelLimits }, requestedModel) {
+async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImpl, onUsage, modelLimits, usageGuard }, requestedModel) {
     if (!apiKey) throw new FreeAiError('Save a FreeAI key before asking a question.', 'authentication');
     const cooling = freeAiCooldown();
     if (cooling) throw cooling;
@@ -160,7 +160,7 @@ async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImp
         method: 'POST', signal, redirect: 'error',
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
         ...(maxOutput ? { contextHaloOutputLimit: maxOutput } : {}),
-        body: JSON.stringify({ model: requestedModel, messages, stream: true, max_tokens: Math.min(1024, maxOutput ?? 1024) }),
+        body: JSON.stringify(applyFreeAiOutputPolicy({ model: requestedModel, messages, stream: true }, usageGuard, maxOutput)),
     });
     if (!response.ok) throw await httpError(response, image, signal);
     let text = '';
@@ -191,7 +191,7 @@ async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImp
     if (finish === 'length' && !text.trim()) {
         const detail = reasoningOnly ? ' Reasoning used all ' + reasoningOnly.toLocaleString('en-US') + ' output tokens.' : '';
         const message = 'FreeAI reached its output limit before returning visible text.' + detail
-            + ' Ask for just the result. For the next session, check “Response style” and “Limit cloud usage” on Home. No answer was saved.';
+            + ' Ask for just the result. If “Limit cloud usage” is on, check that setting on Home before the next session. No answer was saved.';
         throw new FreeAiError(message, 'incomplete', { httpStatus: response.status, streamError: true });
     }
     try { assertChatCompletionOutcome(finish, 'freeai', true); }

@@ -403,7 +403,7 @@ test('a Balanced FreeAI screen can finish after more than 2048 reasoning tokens 
     const f = await session(t, async (_, init) => {
         calls++;
         const cap = JSON.parse(init.body).max_tokens;
-        return cap < 2600 ? reasoningReply({ finish: 'length', output: cap, reasoning: cap })
+        return cap !== undefined && cap < 2600 ? reasoningReply({ finish: 'length', output: cap, reasoning: cap })
             : reasoningReply({ finish: 'stop', text: '24', output: 2600, reasoning: 2599 });
     });
     const result = await f.call('send-image-content', { data: jpeg, prompt: 'Solve the example.' });

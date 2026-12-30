@@ -285,6 +285,7 @@ test('FreeAI with guarded Groq speech sends audio only to Groq and the resulting
     assert.ok(calls[0].init.body.get('file'));
     assert.equal(calls[1].url, 'https://www.freeai.com/api/v1/chat/completions');
     assert.match(calls[1].init.body, /six plus six/);
+    assert.equal(JSON.parse(calls[1].init.body).max_tokens, 1024);
     assert.doesNotMatch(calls[1].init.body, /groq-test-key|audio\/wav/);
     assert.equal(f.api.getCurrentSessionData().history.length, 1);
 });

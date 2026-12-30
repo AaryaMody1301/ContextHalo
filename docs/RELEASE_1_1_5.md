@@ -1,15 +1,11 @@
 # ContextHalo 1.1.5 for Windows x64
 
-## FreeAI screen answers
+## FreeAI answers
 
-Complex screenshots could use all 2,048 Balanced output tokens on reasoning before showing a single word. ContextHalo now allows more room for screenshots and masked image crops in every FreeAI answer mode.
+A complex screenshot could use all 2,048 Balanced output tokens on reasoning before showing a single word.
 
-| Response style | Screenshots and masked images | Typed questions, speech and reviewed OCR text |
-| --- | ---: | ---: |
-| Instant | 4,096 | 1,024 |
-| Balanced | 8,192 | 2,048 |
-| Detailed | 16,000 | 4,096 |
+- **Limit cloud usage off** lets FreeAI set the output limit for screenshots, masked crops, typed questions, speech transcripts and reviewed OCR text. Instant, Balanced and Detailed still guide the style of the answer.
+- **Limit cloud usage on** keeps the 1,024-token cap, including reasoning. A lower verified Coding limit still applies to screenshots.
+- **Session details** shows how many output tokens went to reasoning when FreeAI reports that count. If a request stops before any text appears, the app explains the cutoff.
 
-These are maximum output tokens per request with Usage Guard off. Usage Guard (**Limit cloud usage** on Home) still caps every FreeAI request at 1,024 tokens. Lower verified Coding limits still apply. Longer answers can take more time and use more tokens.
-
-**Session details** shows how many output tokens went to reasoning when FreeAI supplies that count. If the limit is reached before any text appears, ask for just the result or choose a higher response style with Usage Guard off. The app still sends each screenshot once and keeps incomplete answers out of History.
+The optional FreeAI benchmark follows the same setting. Long answers can still reach provider limits or time out. The app sends a screenshot once per action and keeps incomplete answers out of History.
