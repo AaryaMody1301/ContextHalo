@@ -240,12 +240,25 @@ async function renderKnowledge(app, body) {
         } catch (error) { statusLine(body, error.message, true); }
         saveText.disabled = false;
     });
+    let searchRevision = 0;
+    searchInput.addEventListener('input', () => {
+        searchRevision++;
+        searchResults.replaceChildren();
+        searchButton.disabled = false;
+    });
+    searchInput.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        searchButton.click();
+    });
     searchButton.addEventListener('click', async () => {
+        const revision = ++searchRevision;
         searchResults.replaceChildren();
         if (!searchInput.value.trim()) return;
         searchButton.disabled = true;
         try {
             const result = await invoke('knowledge:search', searchInput.value, { limit: 5, maxChars: 7000 });
+            if (revision !== searchRevision || !body.isConnected) return;
             if (!result.data?.length) searchResults.append(el('div', 'phase4-empty', 'No relevant enabled source was found.'));
             for (const item of result.data || []) {
                 const card = el('div', 'phase4-result');
@@ -274,8 +287,11 @@ async function renderKnowledge(app, body) {
                 card.append(source);
                 searchResults.append(card);
             }
-        } catch (error) { statusLine(body, error.message, true); }
-        searchButton.disabled = false;
+        } catch {
+            if (revision === searchRevision && body.isConnected) statusLine(body, 'Search failed. Retry the knowledge search.', true);
+        } finally {
+            if (revision === searchRevision) searchButton.disabled = false;
+        }
     });
 
     await redraw();

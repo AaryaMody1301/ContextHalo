@@ -263,6 +263,8 @@ export class HistoryView extends LitElement {
     ];
 
     static properties = {
+        unsaved: { type: Boolean },
+        onRetrySave: { attribute: false },
         sessions: { type: Array },
         selectedSession: { type: Object },
         selectedSessionId: { type: String },
@@ -315,13 +317,13 @@ export class HistoryView extends LitElement {
         const epoch = ++this._detailEpoch;
         this._retrySessionId = sessionId;
         this._listScroll = this.parentElement?.scrollTop || 0;
-        this._listIndex = this.getFilteredSessions().findIndex(row => row.sessionId === sessionId);
         this.openingSession = sessionId;
         this.detailError = '';
         try {
             const session = await contextHalo.storage.getSession(sessionId);
             if (epoch !== this._detailEpoch) return false;
             if (!session) throw new Error('Missing session');
+            this._listIndex = this.getFilteredSessions().findIndex(row => row.sessionId === sessionId);
             this.selectedSession = session;
             this.selectedSessionId = sessionId;
             this.activeTab = 'conversation';
@@ -473,7 +475,11 @@ export class HistoryView extends LitElement {
     renderListView() {
         const filteredSessions = this.getFilteredSessions();
         return html`
-            <div class="page-title">History</div>
+            <h1 class="page-title">History</h1>
+            ${this.unsaved ? html`<div class="save-feedback" role="alert">The most recent session has unsaved changes.
+                <button class="control" @click=${async () => {
+                    if ((await this.onRetrySave())?.success) await this.loadSessions();
+                }}>Retry saving History</button></div>` : ''}
 
             <label class="form-label" for="history-search">Search saved titles, profiles or dates</label>
             <div class="search-wrap">

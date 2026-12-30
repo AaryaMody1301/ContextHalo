@@ -125,6 +125,10 @@ test('display changes invalidate the active or pinned source without silently sw
     await handlers.get('context-capture:set-source')(event, {
         kind: 'screen', displayId: '2', sourceId: 'screen:2:0', label: 'Second monitor',
     });
+    displays[1].scaleFactor = 1.5;
+    screen.emit('display-metrics-changed', {}, displays[1], ['scaleFactor']);
+    await sleep(220);
+    assert.deepEqual(sends.at(-1), ['capture-source-invalidated', { reason: 'display-geometry-changed', displayId: '2' }]);
     displays = [{ id: 1 }];
     screen.emit('display-removed', {}, { id: 2 });
     await sleep(220);

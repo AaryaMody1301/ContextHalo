@@ -70,7 +70,7 @@ export class OnboardingView extends LitElement {
                 <div class="actions"><button class="btn-primary" @click=${() => this.goToSlide(1)}>Continue</button><button @click=${this.onClose}>Close app</button></div>
             ` : html`
                 <h1 tabindex="-1">Add optional context</h1>
-                <p id="context-help">Add role requirements or answer preferences. You can skip this and edit custom instructions later in AI Customization. Avoid secrets.</p>
+                <p id="context-help">Add role requirements or answer preferences. Get Started saves these instructions for new sessions. Leave the field blank to skip this step. Avoid secrets.</p>
                 <label for="onboarding-context">Custom instructions (optional)</label>
                 <textarea id="onboarding-context" maxlength="20000" aria-describedby="context-help" .value=${this.contextText} @input=${this.handleContextInput} ?disabled=${this.saving} placeholder="Role, goals or relevant background..."></textarea>
                 <div class="actions"><button class="btn-primary" @click=${this.completeOnboarding} ?disabled=${this.saving}>${this.saving ? 'Saving setup...' : this.saveError ? 'Retry saving setup' : 'Get Started'}</button>

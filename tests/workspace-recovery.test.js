@@ -219,3 +219,28 @@ test('Help describes all registered shortcuts and flags failed registration', as
     assert.match(page, />X</);
     assert.equal((page.match(/class="shortcut-row"/g) || []).length, 12);
 });
+
+test('ending a session keeps the unsent draft but releases modal and request state', async () => {
+    const app = workspace();
+    app.sessionDraft = 'Unsent user draft';
+    app.workspaceTab = 'knowledge';
+    app._detailMessage = { operation: 'text', message: 'Old issue' };
+    assert.match(String(app.renderEndConfirmation()), /unsent/i);
+    await app.endSession();
+    assert.equal(app.sessionDraft, 'Unsent user draft');
+    assert.equal(app.workspaceTab, null);
+    assert.equal(app._detailMessage, null);
+});
+
+test('a failed review cannot be mistaken for a typed message after the user discards it', async () => {
+    const { Target } = componentClass('src/components/views/AssistantView.js', 'AssistantView');
+    const view = new Target();
+    view.pendingSpeech = { text: 'draft', requestId: 'review' };
+    view.onDismissSpeech = () => { view.pendingSpeech = null; };
+    view.onSendText = async () => ({ success: false, error: 'Speech failed' });
+    await view.sendReviewedSpeech();
+    assert.equal(view.sendError, 'Speech failed');
+    await view.discardSpeech(view.pendingSpeech);
+    assert.equal(view.sendError, '');
+    assert.equal(view.pendingSpeech, null);
+});

@@ -44,7 +44,7 @@ function mergeByTimestamp(existing, incoming) {
     // needs only the last entry for deduplication, even hours into a session.
     const entry = incoming.length === 1 && incoming[0];
     const last = existing.at(-1);
-    if (entry && typeof entry.text === 'string' && entry.text.trim() && (!last || entry.timestamp >= last.timestamp)) {
+    if (entry && Number.isFinite(entry.timestamp) && typeof entry.text === 'string' && entry.text.trim() && (!last || entry.timestamp >= last.timestamp)) {
         if (last && last.provider === entry.provider && last.text === entry.text && entry.timestamp - last.timestamp < 2500) return existing;
         return [...existing.slice(-999), entry];
     }

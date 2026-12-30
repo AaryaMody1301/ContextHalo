@@ -537,6 +537,7 @@ export class AssistantView extends LitElement {
         grounding: { type: Object },
         audioOff: { type: Boolean },
         answerId: { type: String },
+        draftEdited: { type: Boolean },
         textFailure: { attribute: false },
         screenFailure: { attribute: false },
         notice: { state: true },
@@ -611,13 +612,17 @@ export class AssistantView extends LitElement {
         const id = this.answerId;
         const text = String(this.getCurrentResponse());
         const write = this._copyWrite = {};
+        clearTimeout(this._copyTimer);
         let status;
         try {
             await navigator.clipboard.writeText(text);
             status = 'Copied';
         } catch { status = 'Copy failed'; }
         if (this._copyWrite === write && this.currentResponseIndex === index && this.answerId === id && !this.incomplete
-            && this.getCurrentResponse() === text) this.copyStatus = status;
+            && this.getCurrentResponse() === text && this.isConnected !== false) {
+            this.copyStatus = status;
+            this._copyTimer = setTimeout(() => { this.copyStatus = ''; }, 1800);
+        }
     }
 
     navigateToPreviousResponse() {
@@ -684,6 +689,8 @@ export class AssistantView extends LitElement {
 
     disconnectedCallback() {
         super.disconnectedCallback();
+        clearTimeout(this._copyTimer);
+        this._copyWrite = null;
         window.removeEventListener('session-context-changed', this._contextChanged);
         window.removeEventListener('realtime-context-changed', this._contextChanged);
         document.removeEventListener('selectionchange', this._selectionChanged);
@@ -701,6 +708,15 @@ export class AssistantView extends LitElement {
         if (this.handleScrollDown) ipcRenderer.removeListener('scroll-response-down', this.handleScrollDown);
     }
 
+    discardSpeech(held) {
+        if (!held || held !== this.pendingSpeech || this.sending) return;
+        if (this._failedReview === held.requestId) {
+            this._failedReview = null;
+            this.sendError = '';
+        }
+        return this.onDismissSpeech(held);
+    }
+
     async sendReviewedSpeech() {
         const held = this.pendingSpeech;
         if (!held?.text.trim() || this.sending || this.retryBlocked) return;
@@ -715,7 +731,10 @@ export class AssistantView extends LitElement {
             else this.sendError = result?.error || 'Speech could not be sent.';
         } catch {
             this.sendError = 'Speech could not be sent.';
-        } finally { this.sending = false; }
+        } finally {
+            this._failedReview = this.sendError ? held.requestId : null;
+            this.sending = false;
+        }
     }
 
     renderSpeechReview() {
@@ -727,7 +746,7 @@ export class AssistantView extends LitElement {
                 @input=${event => { held.text = event.target.value; this.requestUpdate(); }}></textarea>
             <div class="preview-actions">
                 <span class="route-note">Transcription pauses during review.</span>
-                <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.onDismissSpeech(held)}>Discard</button>
+                <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.discardSpeech(held)}>Discard</button>
                 <button class="preview-submit" ?disabled=${this.sending || this.retryBlocked || !held.text.trim()}
                     @click=${this.sendReviewedSpeech}>Send to FreeAI</button>
             </div>
@@ -744,6 +763,7 @@ export class AssistantView extends LitElement {
             input.focus();
             return { success: false, cancelled: true };
         }
+        this._failedReview = null;
         this.notice = '';
         this.sending = true;
         const retry = typeof options.retryText === 'string';
@@ -1114,6 +1134,7 @@ export class AssistantView extends LitElement {
         // Toolbar commands never overwrite a composed draft.
         if (this.sending || this.retryBlocked) return;
         if (this.toolsOpen) this.closeTools();
+        this._failedReview = null;
         this.notice = '';
         this.sending = true; this.sendError = '';
         try {
@@ -1174,9 +1195,11 @@ export class AssistantView extends LitElement {
         const route = this.answerRoute;
         const model = !route ? '' : route.reportedModel !== undefined
             ? `Requested ${route.requestedModel} · Reported ${route.reportedModel || 'undisclosed'}` : `Model · ${route.requestedModel}`;
+        const edited = this.textFailure && this.draftEdited && this.draft.trim();
         const status = this.isAnalyzing ? 'Analyzing screen…' : this.sending ? 'Waiting for answer…'
             : this.notice || (textIssue && screenIssue ? 'Message and screen need attention.'
-                : textIssue ? 'Message not sent. Your draft is kept.' : screenIssue ? 'Screen analysis needs attention.' : this.screenFollowUp
+                : this._failedReview && textIssue ? 'Speech not sent. Review before sending.'
+                    : edited ? 'Draft changed. Send uses the edited message.' : textIssue ? 'Message not sent. Your draft is kept.' : screenIssue ? 'Screen analysis needs attention.' : this.screenFollowUp
                     ? 'Screen context until ' + new Date(this.screenFollowUp.expiresAt).toLocaleTimeString()
                     : 'Enter to send. Shift+Enter for a new line.');
 
@@ -1223,9 +1246,9 @@ export class AssistantView extends LitElement {
                             ? 'Ask Smart or start with /chat, /code or /reason' : 'Ask about this live session...'}
                         .value=${this.draft} @input=${event => { this.draft = event.target.value; this.sendError = this.notice = ''; this._publishDraft(); }}
                         @keydown=${this.handleTextKeydown}></textarea>
-                    <button type="button" class="send-btn" aria-label=${this.sending ? 'Cancel message' : 'Send message'}
+                    <button type="button" class="send-btn" aria-label=${this.sending ? 'Cancel message' : edited ? 'Send edited message' : 'Send message'}
                         ?disabled=${!this.sending && (this.retryBlocked || !this.draft.trim())}
-                        @click=${() => this.sending ? this.cancelMessage() : this.handleSendText()}>${this.sending ? 'Cancel message' : 'Send'}</button>
+                        @click=${() => this.sending ? this.cancelMessage() : this.handleSendText()}>${this.sending ? 'Cancel message' : edited ? 'Send edited' : 'Send'}</button>
                 </div>
             </div>
             <div class="composer-state ${textIssue || screenIssue ? 'error' : ''}">

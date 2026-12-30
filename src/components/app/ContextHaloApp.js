@@ -391,6 +391,7 @@ export class ContextHaloApp extends LitElement {
             sequence: this._requestSequence, retry,
         };
         this._requestOwners[operation] = owner;
+        if (this._detailMessage?.operation === operation) this._detailMessage = null;
         if (this._requestErrors[operation]) {
             delete this._requestErrors[operation];
             this._refreshRequestError();
@@ -610,6 +611,8 @@ export class ContextHaloApp extends LitElement {
         this.shadowRoot?.querySelector('.end-confirmation')?.close();
         this.closeSessionDetails();
         this.shadowRoot?.querySelector('.phase4-overlay')?.close();
+        this.workspaceTab = null;
+        this._detailMessage = null;
         this._uiSessionEpoch += 1;
         clearTimeout(this._screenFollowUpTimer);
         this.screenFollowUp = null;
@@ -1042,7 +1045,7 @@ export class ContextHaloApp extends LitElement {
                         .onLayoutModeChange=${lm => this.handleLayoutModeChange(lm)}
                         .onOpenProviderSettings=${() => this.navigate('main')}
                         .onOpenInstructions=${() => this.navigate('ai-customize')}
-                        @shortcuts-changed=${event => this.refreshShortcuts(event.detail)}
+                        @shortcuts-changed=${event => this.refreshShortcuts(event.detail, event.currentTarget.shortcutConflicts)}
                     ></customize-view>
                 `;
 
@@ -1053,7 +1056,7 @@ export class ContextHaloApp extends LitElement {
                 return html`<help-view .onExternalLinkClick=${url => this.handleExternalLinkClick(url)}></help-view>`;
 
             case 'history':
-                return html`<history-view></history-view>`;
+                return html`<history-view .unsaved=${this._unsavedSession} .onRetrySave=${() => this.retrySave()}></history-view>`;
 
             case 'assistant':
                 return html`
@@ -1064,6 +1067,7 @@ export class ContextHaloApp extends LitElement {
                         .screenBlocked=${this.retryTime('screen') > Date.now()}
                         .audioOff=${this._screenOnly || this.providerMode === 'mistral' || this.captureState.audioMode === 'off'}
                         .answerId=${this._responseIds[this.currentResponseIndex]}
+                        .draftEdited=${this.draftChanged(this._requestOwners.text)}
                         .textFailure=${this._requestErrors.text}
                         .screenFailure=${this._requestErrors.screen}
                         .shortcut=${this.shortcut}
@@ -1258,7 +1262,6 @@ export class ContextHaloApp extends LitElement {
         if (this.providerMode === 'freeai' && this.requestRetryAt > Date.now()) {
             return `FreeAI paused until ${new Date(this.requestRetryAt).toLocaleTimeString()}`;
         }
-        if (this.requestError) return this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention';
         if (this.voiceError?.operation === 'text') return 'Voice answer needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
             ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
@@ -1267,8 +1270,9 @@ export class ContextHaloApp extends LitElement {
         if (this.providerMode === 'mistral' || audioMode === 'off' || this._screenOnly) return `${provider} · audio off`;
         if (!audioReady) return `${provider} · audio stopped`;
         if (this._transcribing || this.statusText === 'Transcribing...') return `${provider} · transcribing`;
-        const sources = [microphone || ['both', 'mic_only'].includes(audioMode) ? 'mic' : '',
-            system || ['both', 'speaker_only'].includes(audioMode) ? 'speakers' : ''].filter(Boolean);
+        // A requested mixed input can degrade to a single physical track.
+        const sources = [(microphone ?? ['both', 'mic_only'].includes(audioMode)) ? 'mic' : '',
+            (system ?? ['both', 'speaker_only'].includes(audioMode)) ? 'speakers' : ''].filter(Boolean);
         return `${provider} · listening to ${sources.join(' + ') || 'audio'}`;
     }
 
@@ -1278,6 +1282,14 @@ export class ContextHaloApp extends LitElement {
         await this.updateComplete;
         const dialog = this.shadowRoot.querySelector('.session-details');
         if (dialog && !dialog.open) dialog.showModal();
+        const recovery = dialog?.querySelector?.('[data-recovery]');
+        if (operation && recovery?.dataset.recovery === operation) {
+            recovery.focus({ preventScroll: true });
+            recovery.scrollIntoView({ block: 'start' });
+        } else {
+            const body = dialog?.querySelector?.('.details-body');
+            if (body) body.scrollTop = 0;
+        }
         if (this._usageGuard && (this.providerMode === 'groq' || this._usesGroqSpeech())) {
             const epoch = this._uiSessionEpoch;
             const result = await window.electronAPI.invoke('usage:groq-limits').catch(() => null);
@@ -1302,7 +1314,9 @@ export class ContextHaloApp extends LitElement {
         return html`<dialog class="end-confirmation" aria-labelledby="end-confirmation-title" aria-describedby="end-confirmation-description">
             <div class="details-header"><h2 id="end-confirmation-title">End session?</h2></div>
             <div class="details-body">
-                <p id="end-confirmation-description">Capture will stop and ContextHalo will save the transcript to History.</p>
+                <p id="end-confirmation-description">Capture will stop and ContextHalo will save the transcript to History.
+                    ${this.sessionDraft.trim() ? 'Your unsent draft stays in this window for the next session.' : ''}
+                    ${this.pendingSpeech ? 'Unapproved speech will be discarded.' : ''}</p>
                 <div class="session-actions">
                     <form method="dialog"><button autofocus>Keep session running</button></form>
                     <button type="button" @click=${this._finishConfirmedSession}>End session</button>
@@ -1339,7 +1353,7 @@ export class ContextHaloApp extends LitElement {
         const label = reselect ? 'Select area again' : operation === 'screen' ? 'Retry analysis'
             : owner?.retry?.speech ? 'Review speech' : edited ? 'Return to draft' : owner?.retry?.quick ? 'Retry quick request' : 'Retry original';
         const retry = withoutSearch => { this.closeSessionDetails(); return this.retryRequest(withoutSearch, operation); };
-        return html`<h3>${failure.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
+        return html`<h3 tabindex="-1" data-recovery=${operation}>${failure.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
             <div class="session-actions" role="group" aria-label="Request recovery">
                 <button @click=${() => retry(false)} ?disabled=${blocked}>${label}</button>
                 ${failure.canDisableSearch && this.searchState.httpEffective && !edited && !reselect ? html`<button @click=${() => retry(true)} ?disabled=${blocked}>Retry request without Search</button>` : ''}
