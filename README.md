@@ -148,7 +148,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
@@ -191,6 +191,14 @@ Gemini, Groq, FreeAI and Mistral screen requests include bounded recent question
 For Gemini typed requests, Groq, FreeAI, Mistral and Local AI, a related follow-up can use the latest screen answer for up to two minutes. ContextHalo sends bounded answer text without the original pixels. Choose **Clear** in the session, change topics or end the session to stop reusing that answer and its related turns. A new screen result replaces the old one. Google Search answers are excluded. This rule governs future requests made by the app. It leaves saved History and requests already sent unchanged.
 
 Choose the response style on Home before starting. The session uses that style for voice and typed requests. End the session to change it. Text appears as soon as available. Each request updates independently while the answer streams.
+
+### Using the answer workspace
+
+The profile sets one shortcut button for the session. Interview and Presentation use **Shorter**, Business Meeting uses **Recap**, Sales Call uses **Questions**, Negotiation uses **Decisions**, and General assistant and Exam Assistant use **Explain**. The screen-only start uses General assistant. **Tools → Actions** has the full list.
+
+**Shorter** and **Explain** use the selected eligible answer. Additional instructions work, for example `/shorter keep both dates`. Recent completed answers with a request ID are eligible within the same session. Screen evidence and its follow-ups still expire together. An unavailable answer requires another selection. Search-grounded answers are excluded.
+
+**Pause capture** stops new screen and audio input. You can still type or copy a completed answer. Resuming does not submit a request. After changing displays, scale or capture sessions, select and review a fresh area before retrying. **Message details** and **Screen details** identify independent failures. Editing a failed question changes what **Send** submits.
 
 ### Request composition
 
