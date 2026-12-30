@@ -73,7 +73,7 @@ export class HelpView extends LitElement {
                 color: var(--text-primary);
                 font-size: var(--font-size-sm);
                 cursor: pointer;
-                transition: border-color var(--transition), color var(--transition), background var(--transition);
+                transition: border-color var(--transition);
             }
 
             .link-button:hover {
@@ -99,6 +99,7 @@ export class HelpView extends LitElement {
         super();
         this.onExternalLinkClick = () => {};
         this.keybinds = this.getDefaultKeybinds();
+        this.shortcutConflicts = {};
         this._loadKeybinds();
     }
 
@@ -106,10 +107,13 @@ export class HelpView extends LitElement {
         try {
             const shortcutState = await contextHalo.storage.getShortcutState();
             if (shortcutState?.success !== true) throw new Error(shortcutState?.error || 'Could not load shortcuts.');
-            this.keybinds = shortcutState.data || this.keybinds;
+            this.keybinds = { ...this.getDefaultKeybinds(), ...shortcutState.data };
+            this.shortcutConflicts = shortcutState.conflicts || {};
+            this.shortcutLoadFailed = false;
             this.requestUpdate();
-        } catch (error) {
-            console.error('Error loading keybinds:', error);
+        } catch {
+            this.shortcutLoadFailed = true;
+            this.requestUpdate();
         }
     }
 
@@ -126,6 +130,7 @@ export class HelpView extends LitElement {
             nextResponse: 'Ctrl+]',
             scrollUp: 'Ctrl+Shift+Up',
             scrollDown: 'Ctrl+Shift+Down',
+            emergencyErase: 'Ctrl+Shift+E',
         };
     }
 
@@ -139,17 +144,18 @@ export class HelpView extends LitElement {
 
     render() {
         const shortcutRows = [
-            ['Move Window Up', this.keybinds.moveUp],
-            ['Move Window Down', this.keybinds.moveDown],
-            ['Move Window Left', this.keybinds.moveLeft],
-            ['Move Window Right', this.keybinds.moveRight],
-            ['Toggle Visibility', this.keybinds.toggleVisibility],
-            ['Toggle Click-through', this.keybinds.toggleClickThrough],
-            ['Start session / Send screen now', this.keybinds.nextStep],
-            ['Previous Response', this.keybinds.previousResponse],
-            ['Next Response', this.keybinds.nextResponse],
-            ['Scroll Response Up', this.keybinds.scrollUp],
-            ['Scroll Response Down', this.keybinds.scrollDown],
+            ['Move Window Up', 'moveUp'],
+            ['Move Window Down', 'moveDown'],
+            ['Move Window Left', 'moveLeft'],
+            ['Move Window Right', 'moveRight'],
+            ['Toggle Visibility', 'toggleVisibility'],
+            ['Toggle Click-through', 'toggleClickThrough'],
+            ['Start session / Send screen now', 'nextStep'],
+            ['Previous Response', 'previousResponse'],
+            ['Next Response', 'nextResponse'],
+            ['Scroll Response Up', 'scrollUp'],
+            ['Scroll Response Down', 'scrollDown'],
+            ['Emergency Erase · deletes personal data immediately', 'emergencyErase'],
         ];
 
         return html`
@@ -168,11 +174,12 @@ export class HelpView extends LitElement {
                     <section class="surface">
                         <h2 class="surface-title">Keyboard Shortcuts</h2>
                         <p class="form-help">Hide keeps capture running. Restore with your visibility shortcut or the ContextHalo notification-area icon. If the icon is unavailable, Hide minimizes to the taskbar. Click-through, Minimize and End are separate actions.</p>
+                        ${this.shortcutLoadFailed ? html`<p role="alert">Could not verify shortcuts. Defaults shown. <button class="link-button" @click=${this._loadKeybinds}>Retry</button></p>` : ''}
                         <div class="shortcut-grid">
-                            ${shortcutRows.map(([label, keys]) => html`
+                            ${shortcutRows.map(([label, action]) => html`
                                 <div class="shortcut-row">
                                     <span class="shortcut-label">${label}</span>
-                                    <span class="shortcut-keys">${this._formatKeybind(keys)}</span>
+                                    <span class="shortcut-keys">${this.shortcutConflicts[action] ? 'Unavailable · ' : ''}${this._formatKeybind(this.keybinds[action])}</span>
                                 </div>
                             `)}
                         </div>

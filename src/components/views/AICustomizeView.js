@@ -1,3 +1,4 @@
+import { PROFILE_LABELS } from '../../utils/workspaceProfilesRenderer.js';
 import { html, css, LitElement } from '../../assets/lit-core-3.3.3.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
 
@@ -59,7 +60,7 @@ export class AICustomizeView extends LitElement {
             <h1 class="page-title">AI Customization</h1>
             <p class="page-subtitle">Shared instructions for new sessions. Current sessions keep their existing context.</p>
             <section class="surface">
-                <div class="actions"><span>Session profile: ${this.selectedProfile}</span><button class="control" @click=${this.onOpenProfile}>Change profile on Home</button></div>
+                <div class="actions"><span>Session profile: ${PROFILE_LABELS[this.selectedProfile] || 'General assistant'}</span><button class="control" @click=${this.onOpenProfile}>Change profile on Home</button></div>
                 <div class="form-group vertical">
                     <label class="form-label" for="instructions">Custom instructions</label>
                     <textarea id="instructions" class="control" maxlength="20000" aria-describedby="instructions-help instructions-state"

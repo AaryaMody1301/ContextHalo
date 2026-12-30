@@ -34,6 +34,7 @@ test('quick commands expand without mutating context; failed pack writes retain 
     await f.api.loadContextState();f.api.setPackField('notes','n'.repeat(7000));
     await assert.rejects(f.api.saveSessionPack(),/save/); assert.equal(f.api.getContextState().sessionPack.notes.length,6000);
     assert.match(f.api.expandQuickCommand('/shorter'),/previous answer/); assert.match(f.api.expandQuickCommand('/translate Hindi'),/Hindi/);
+    assert.match(f.api.expandQuickCommand('/shorter keep both dates'), /keep both dates/);
     assert.equal(f.api.expandQuickCommand('ordinary draft'),null); fail=false;await f.api.saveSessionPack();assert.equal(saves.at(-1).title,'Saved title');
     const assistant={isConnected:true}; const result=await f.api.selectAndAnalyzeRegion(assistant);
     assert.equal(result.success,false); assert.match(assistant.analysisError,/choose a different screen/);assert.equal(assistant.regionSelecting,false);
@@ -381,4 +382,17 @@ test('a final flush asks for a portable checkpoint even after the main process a
         assert.equal(writes[1].finalize, true);
         assert.deepEqual(writes[1].liveTranscript.map(item => item.text), ['At close']);
     } finally { dispose(); }
+});
+
+test('ordered transcript append avoids rescanning previous entries and preserves rolling snapshots', () => {
+    const { api } = rendererModule('src/utils/realtimeContextRenderer.js', ['mergeByTimestamp'], {});
+    const first = Array.from({ length: 1000 }, (_, i) => ({ provider: 'local', text: 'line ' + i, timestamp: i }));
+    const latest = { provider: 'local', text: 'current', timestamp: 5000 };
+    const next = api.mergeByTimestamp(first, [latest]);
+    assert.equal(first[0].timestamp, 0);
+    assert.equal(next[0].timestamp, 1);
+    assert.equal(next.length, 1000);
+    assert.equal(api.mergeByTimestamp(next, [latest]), next);
+    const older = api.mergeByTimestamp(next, [{ ...latest, text: 'late', timestamp: 4500 }]);
+    assert.equal(older.at(-2).text, 'late');
 });

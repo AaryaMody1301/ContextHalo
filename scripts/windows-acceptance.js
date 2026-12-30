@@ -94,6 +94,16 @@ async function extendedWindowsAcceptance(window, directory) {
     await key('Escape');
     verify(await evaluate(`(()=>{const root=document.querySelector('context-halo-app').shadowRoot.querySelector('main-view').shadowRoot;return !root.querySelector('dialog').open && root.activeElement?.textContent.trim()==='Local AI setup help';})()`), 'Escape closes Local help and returns focus to its opener');
 
+    // Check immediately. Waiting for the theme to settle hides low-contrast frames.
+    verify(await evaluate(`(() => {
+        const app = document.querySelector('context-halo-app').shadowRoot;
+        const home = app.querySelector('main-view').shadowRoot;
+        const controls = [...app.querySelectorAll('.nav-item'), ...home.querySelectorAll('.mode-link')];
+        contextHalo.theme.apply('light', 0.5);
+        return controls.length > 0 && controls.every(node => !node.getAnimations().some(animation =>
+            ['color', 'background-color'].includes(animation.transitionProperty)));
+    })()`), 'Theme changes update navigation text and backgrounds in the same frame');
+
     // Capture clean and saved setup at the same actual window size as baseline.
     for (const theme of ['dark','light']) {
         await evaluate(`(async()=>{const app=document.querySelector('context-halo-app');await contextHalo.storage.updatePreference('theme',${JSON.stringify(theme)});contextHalo.theme.apply(${JSON.stringify(theme)},0.5);app.layoutMode='normal';app.navigate('main');await app.updateComplete;const view=app.shadowRoot.querySelector('main-view');await view.updateComplete;})()`);
@@ -104,9 +114,9 @@ async function extendedWindowsAcceptance(window, directory) {
             await evaluate(`(async()=>{const app=document.querySelector('context-halo-app');app.layoutMode=${JSON.stringify(layout)};await app.updateComplete;})()`);
             await capture(`home-${theme}-${layout}`);
             await navigate('customize');
-            const palette = await evaluate(`(async()=>{const view=document.querySelector('context-halo-app').shadowRoot.querySelector('customize-view');for(let n=0;view.settingsLoading&&n<100;n++)await new Promise(r=>setTimeout(r,10));const root=view.shadowRoot;const styles=getComputedStyle(document.documentElement);return {theme:view.theme,pageBackground:getComputedStyle(root.querySelector('.unified-page')).backgroundColor,appBackground:styles.getPropertyValue('--bg-app').trim(),windowBackground:styles.getPropertyValue('--window-background').trim(),text:getComputedStyle(root.querySelector('.page-title')).color,scheme:getComputedStyle(root.querySelector('select')).colorScheme};})()`);
+            const palette = await evaluate(`(async()=>{const view=document.querySelector('context-halo-app').shadowRoot.querySelector('customize-view');for(let n=0;view.settingsLoading&&n<100;n++)await new Promise(r=>setTimeout(r,10));const root=view.shadowRoot;const styles=getComputedStyle(document.documentElement);return {theme:view.theme,pageBackground:getComputedStyle(root.querySelector('.unified-page')).backgroundColor,subtitleBackground:getComputedStyle(root.querySelector('.page-subtitle')).backgroundColor,appBackground:styles.getPropertyValue('--bg-app').trim(),windowBackground:styles.getPropertyValue('--window-background').trim(),text:getComputedStyle(root.querySelector('.page-title')).color,scheme:getComputedStyle(root.querySelector('select')).colorScheme};})()`);
             const expected = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(16, 16, 16)';
-            verify(palette.theme === theme && palette.pageBackground === 'rgba(0, 0, 0, 0)' && palette.appBackground === expected
+            verify(palette.theme === theme && palette.pageBackground === 'rgba(0, 0, 0, 0)' && palette.appBackground === expected && palette.subtitleBackground === expected
                 && palette.windowBackground.startsWith(theme === 'light' ? 'rgba(255, 255, 255,' : 'rgba(16, 16, 16,')
                 && palette.text !== palette.appBackground && palette.scheme === theme,
                 `${theme}/${layout}: persisted Settings hydration keeps transparent window, foreground and native palette consistent`);

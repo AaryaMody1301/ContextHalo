@@ -64,6 +64,7 @@ test('Retry preserves the original operation and respects cooldown and session a
     await app.retryRequest(); assert.equal(calls.length, 0);
     app.requestError.retryAt = 0;
     await app.retryRequest(); assert.equal(calls[0][1].retryText, 'original failed question');
+    app.captureState = { state: 'ready', screen: true };
     const screen = app._beginRequest('screen', { region: { x: 5, y: 7, width: 100, height: 100 } });
     app._finishRequest(screen, { success: false, error: 'Screen failed' });
     await app.retryRequest(); assert.equal(calls[1][0], 'screen'); assert.equal(calls[1][1].region.x, 5);

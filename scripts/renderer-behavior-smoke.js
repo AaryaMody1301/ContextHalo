@@ -56,6 +56,14 @@ async function rendererBehaviorSmoke() {
     verify(input?.tagName==='TEXTAREA' && button,'Multiline composer and Send button render');
     await assistant.openTools(); await settle(assistant);
     verify(root.querySelector('.tools-dialog').open, 'Secondary workspace is a native modal');
+    verify(root.activeElement?.matches('.tools-tab[aria-pressed="true"]'), 'Tools focuses the current tab, keeping End off the Enter path');
+    const beforeShortcut = assistant.handleScreenAnswer;
+    let behindDialog = 0;
+    try {
+        assistant.handleScreenAnswer = () => { behindDialog++; };
+        api.handleShortcut('ctrl+enter');
+        verify(behindDialog === 0, 'Primary shortcut respects modal ownership');
+    } finally { assistant.handleScreenAnswer = beforeShortcut; }
     assistant.toolsTab='actions'; await settle(assistant);
     verify(Boolean(root.querySelector('.phase3-capture-tools')), 'Capture actions remain reachable in their workspace');
     root.querySelector('.phase3-context-toggle').click(); await settle(assistant);
@@ -69,7 +77,31 @@ async function rendererBehaviorSmoke() {
         let release;
         let calls=0;
         api.sendTextMessage=()=>{calls++;return new Promise(resolve=>{release=resolve;});};
-        app.addNewResponse('Earlier answer'); app.addNewResponse('Latest answer');
+        const targets = () => ['.attach-area', '.analyze-btn', '.copy-answer', '.tools-open', '#textInput', '.send-btn'].flatMap(selector => {
+            const box = root.querySelector(selector).getBoundingClientRect();
+            return [box.left + box.width / 2, box.top + box.height / 2];
+        });
+        app.addNewResponse('Earlier answer');
+        await settle(app);
+        const anchors = targets();
+        const provider = app.providerMode;
+        try {
+            app.addNewResponse('Latest answer');
+            app.providerMode = 'freeai';
+            app.pendingSpeech = { requestId: 'held-example', text: 'Synthetic speech for review' };
+            await settle(app);
+            assistant.copyStatus = 'Copy failed';
+            assistant.sending = assistant.isAnalyzing = true;
+            await settle(assistant);
+            verify(targets().every((value, i) => Math.abs(value - anchors[i]) <= 1),
+                'Navigation, speech approval, cancellation and copy feedback preserve control positions');
+        } finally {
+            assistant.copyStatus = '';
+            assistant.sending = assistant.isAnalyzing = false;
+            app.providerMode = provider;
+            app.pendingSpeech = null;
+            await settle(app);
+        }
         app.currentResponseIndex=0;
         await setDraft('First question'); button.click(); await settle(assistant);
         verify(app.currentResponseIndex===app.responses.length-1,'New typed question returns to the newest response');
@@ -503,13 +535,17 @@ async function rendererBehaviorSmoke() {
             await call('knowledge:set-enabled', knowledgeDoc.id, true);
             try {
                 await waitUntil(() => panel.querySelector('[aria-label="Test knowledge retrieval"]'));
-                panel.querySelector('[aria-label="Test knowledge retrieval"]').value = 'idempotent ingestion';
-                button('Search').click();
+                const searchField = panel.querySelector('[aria-label="Test knowledge retrieval"]');
+                searchField.value = 'idempotent ingestion';
+                searchField.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
                 await waitUntil(() => panel.querySelector('.phase4-result summary'));
                 panel.querySelector('.phase4-result summary').click();
                 await waitUntil(() => panel.querySelector('.phase4-result details')?.textContent.includes('saved text · line 1'));
                 verify(panel.querySelector('.phase4-result details .phase4-result-text').textContent === text,
                     'Knowledge search opens the matching span of saved text in the renderer');
+                searchField.value = 'a different query';
+                searchField.dispatchEvent(new Event('input', { bubbles: true }));
+                verify(!panel.querySelector('.phase4-result'), 'Changing the query clears the previous knowledge result');
             } finally {
                 await call('knowledge:set-enabled', knowledgeDoc.id, false);
             }

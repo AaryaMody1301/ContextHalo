@@ -45,6 +45,16 @@ export const unifiedPageStyles = css`
         font-size: var(--font-size-sm);
     }
 
+    /* Only exposed text needs a backing. The window and page keep the chosen opacity. */
+    .unified-wrap > :is(.page-title, .page-subtitle, .form-label, .save-feedback, p[role="status"]) {
+        align-self: flex-start;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        background: var(--bg-app);
+        border-radius: var(--radius-sm);
+        box-shadow: 0 0 0 3px var(--bg-app);
+    }
+
     .surface {
         border: 1px solid var(--border);
         border-radius: var(--radius-md);

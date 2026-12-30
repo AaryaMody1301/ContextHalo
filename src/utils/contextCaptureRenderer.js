@@ -164,7 +164,8 @@ export async function clearClipboardContext() {
     await saveSessionPack();
 }
 export async function selectAndAnalyzeRegion(assistant) {
-    if (!assistant || assistant.isAnalyzing || assistant.regionSelecting) return { success: false, cancelled: true };
+    if (!assistant || assistant.captureBlocked || assistant.screenBlocked || assistant.isAnalyzing || assistant.regionSelecting) return { success: false, cancelled: true };
+    const generation = window.contextHalo?.captureIdentity?.();
     assistant.regionSelecting = true; assistant.analysisError = '';
     try {
         const result = await ipcRenderer.invoke('context-capture:select-region');
@@ -172,7 +173,7 @@ export async function selectAndAnalyzeRegion(assistant) {
             if (!result?.cancelled) assistant.analysisError = result?.error || 'Region selection failed.';
             return result;
         }
-        if (!assistant.isConnected) return { success: false, cancelled: true };
+        if (!assistant.isConnected || generation !== window.contextHalo?.captureIdentity?.()) return { success: false, cancelled: true };
         return await assistant.handleScreenAnswer({ region: result.region });
     } catch {
         assistant.analysisError = 'Region selection failed. Retry or choose a different screen in Home.';
@@ -181,11 +182,14 @@ export async function selectAndAnalyzeRegion(assistant) {
 }
 export function expandQuickCommand(raw) {
     const text = String(raw || '').trim();
-    const space = text.indexOf(' ');
+    const space = text.search(/\s/);
     const command = (space >= 0 ? text.slice(0, space) : text).toLowerCase();
     const argument = space >= 0 ? text.slice(space + 1).trim() : '';
 
-    if (QUICK_COMMANDS.has(command)) return QUICK_COMMANDS.get(command);
+    if (QUICK_COMMANDS.has(command)) {
+        const prompt = QUICK_COMMANDS.get(command);
+        return argument ? `${prompt}\nAdditional instruction: ${argument}` : prompt;
+    }
     if (command === '/translate') {
         const language = argument || 'English';
         return `Translate the latest relevant spoken content into ${language}. Preserve meaning and tone, and output only the translation unless clarification is necessary.`;

@@ -188,6 +188,7 @@ function saveConversationTurn(transcription, aiResponse, grounding, modelParts) 
     };
 
     screenFollowUp.link(conversationTurn);
+    screenFollowUp.rememberAnswer(conversationTurn);
     conversationHistory.push(conversationTurn);
     if (Array.isArray(modelParts) && modelParts.length) {
         geminiTurnModelParts.set(conversationTurn, modelPartsForHistory(modelParts));
@@ -1890,6 +1891,11 @@ function setupGeminiIpcHandlers(geminiSessionRef, isErasing = () => false) {
         const cleanText = text.trim();
         const reviewId = options?.speechReviewId;
         return runSessionRequest('text', async () => {
+            const answerId = options?.answerId;
+            if (answerId !== undefined && (reviewId !== undefined || typeof answerId !== 'string'
+                || !/^[a-zA-Z0-9_-]{1,100}$/.test(answerId) || !screenFollowUp.selectAnswer(answerId))) {
+                return { success: false, error: 'This answer is unavailable for follow-ups. Select a recent completed answer.' };
+            }
             if (reviewId !== undefined && (currentProviderMode !== 'freeai' || !speechReviewPending(reviewId))) {
                 return { success: false, cancelled: true, error: 'Speech review expired.' };
             }

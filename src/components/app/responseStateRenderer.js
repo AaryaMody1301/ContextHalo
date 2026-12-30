@@ -19,6 +19,8 @@ export function addResponseState(host, response, metadata) {
 
     const wasOnLatest = host.currentResponseIndex === host.responses.length - 1;
     const owner = id && Object.values(host._requestOwners || {}).find(request => request?.requestId === id);
+    const selected = owner?.retry?.answerId;
+    const targetingVisibleAnswer = selected && selected === host._responseIds[host.currentResponseIndex];
     const canFollow = owner || host.shadowRoot?.querySelector('assistant-view')?.canFollowResponse?.() !== false;
 
     host.responses = [...host.responses, String(response || '')];
@@ -30,7 +32,7 @@ export function addResponseState(host, response, metadata) {
     // mark a card unconfirmed until the provider validates its final chunk.
     if (owner ? owner.outcome !== 'success' : id && metadata.incomplete === true) host._incompleteResponses.add(id);
     if (id) host._responseRequestIndex.set(id, host.responses.length - 1);
-    if ((wasOnLatest && canFollow) || host.currentResponseIndex === -1) {
+    if ((selected ? targetingVisibleAnswer : wasOnLatest && canFollow) || host.currentResponseIndex === -1) {
         host.currentResponseIndex = host.responses.length - 1;
     }
     host.requestUpdate();

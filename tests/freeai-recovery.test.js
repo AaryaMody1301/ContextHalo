@@ -291,7 +291,7 @@ test('a shorter concurrent 429 cannot reopen the FreeAI route early', async t =>
     assert.equal(calls, 2);
 });
 
-test('FreeAI keeps only the current image across 12 screen requests while a voice answer is pending', async t => {
+test('FreeAI keeps only the current image across 40 screen requests while a voice answer is pending', async t => {
     const voice = Promise.withResolvers();
     const ready = Promise.withResolvers();
     let screens = 0;
@@ -307,15 +307,19 @@ test('FreeAI keeps only the current image across 12 screen requests while a voic
         assert.equal(messages.flatMap(m => m.content).filter(part => part.type === 'image_url').length, 1);
         assert.doesNotMatch(JSON.stringify(messages), /old-screen-answer/);
         if (screens === 10) return new Response(': keepalive\n\ndata: {"error":{"code":"upstream_timeout","message":"private-body"}}\n\n');
+        if (screens === 20) return Response.json({ error: { code: 'no_free_candidates', reason: 'model_capability_mismatch' } }, { status: 503 });
+        if (screens === 30) return new Response(chunk('interrupted partial'));
         return new Response(chunk('old-screen-answer-' + screens, 'stop') + done);
     }, { local: {}, preferences: { freeaiRoute: 'smart' } });
     const pending = runSessionRequest('voice', () => f.call('send-text-message', 'Voice question'));
     try {
         await ready.promise;
-        for (let i = 1; i <= 12; i++) {
+        for (let i = 1; i <= 40; i++) {
             const result = await f.call('send-image-content', { data: jpeg, prompt: 'Read a synthetic card',
                 request: { requestId: 'serial-' + i, uiEpoch: 1 } });
-            assert.equal(result.success, i !== 10, result.error);
+            assert.equal(result.success, ![10, 20, 30].includes(i), result.error);
+            if (i === 20) assert.equal(result.failure.category, 'invalid-configuration');
+            if (i === 30) assert.equal(result.failure.category, 'incomplete');
             if (i === 10) {
                 assert.equal(result.failure.category, 'timeout');
                 assert.equal(result.failure.httpStatus, 200);
@@ -329,8 +333,10 @@ test('FreeAI keeps only the current image across 12 screen requests while a voic
                 assert.doesNotMatch(JSON.stringify(diagnostic), /private-body|synthetic card|image_url|test-key/);
             }
         }
-        assert.equal(screens, 12);
-        assert.equal(f.events.filter(([name]) => name === 'save-screen-analysis').length, 11);
+        assert.equal(screens, 40);
+        const saves = f.events.filter(([name]) => name === 'save-screen-analysis');
+        assert.equal(saves.length, 37);
+        assert.doesNotMatch(JSON.stringify(saves), /interrupted partial/);
         assert.doesNotMatch(JSON.stringify(f.events), /private-body/);
     } finally {
         voice.resolve(complete());

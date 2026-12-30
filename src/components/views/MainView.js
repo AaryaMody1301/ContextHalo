@@ -1,3 +1,4 @@
+import { PROFILE_LABELS } from '../../utils/workspaceProfilesRenderer.js';
 import { displayModelId } from '../app/responseStateRenderer.js';
 import { RESPONSE_MODES, getRealtimeState, setResponseMode } from '../../utils/realtimeContextRenderer.js';
 import { loadContextState, getContextState, selectionKey, refreshCaptureSources, setCaptureSource, setPackField, captureClipboardText, clearClipboardContext, setCloudContextSharing } from '../../utils/contextCaptureRenderer.js';
@@ -435,7 +436,6 @@ export class MainView extends LitElement {
             background: none;
             border: none;
             padding: 0;
-            transition: color var(--transition);
         }
 
         .mode-link:hover {
@@ -459,9 +459,7 @@ export class MainView extends LitElement {
             border: 1px solid var(--border);
             background: var(--bg-elevated);
             cursor: pointer;
-            transition:
-                border-color 0.2s,
-                background 0.2s;
+            transition: border-color 0.2s;
         }
 
         .mode-card:hover {
@@ -501,7 +499,6 @@ export class MainView extends LitElement {
             cursor: pointer;
             padding: 4px;
             border-radius: var(--radius-sm);
-            transition: color 0.2s;
             display: flex;
             align-items: center;
         }
@@ -677,8 +674,10 @@ export class MainView extends LitElement {
         @media (max-height:430px) {
             :host { padding-top:42px; }
             .form-wrapper { gap:8px; }
-            .page-title { margin:4px 0; font-size:17px; }
-            .launch-card { padding:12px; gap:7px; }
+            .page-title { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+            .launch-summary, .readiness, .session-summary { font-size:13px; line-height:1.35; overflow-wrap:anywhere; }
+            .readiness { color:var(--text-primary); }
+            .launch-card { padding:10px; gap:5px; }
             .launch-heading h2 { font-size:16px; }
             .launch-card .form-hint { margin:0; }
         }
@@ -853,6 +852,10 @@ export class MainView extends LitElement {
         } catch {
             this._saveError = 'Configuration could not be loaded. Retry loading before starting.';
         } finally { this._configurationLoading = false; }
+        await this.updateComplete;
+        if (this.isConnected && document.hasFocus?.() && document.activeElement === document.body) {
+            this.shadowRoot.querySelector('.start-button')?.focus({ preventScroll: true });
+        }
     }
 
     connectedCallback() {
@@ -1136,8 +1139,8 @@ export class MainView extends LitElement {
 
     // ── Start ──
 
-    _handleStart() {
-        return this._startWithMode(false);
+    _handleStart(event) {
+        return this._startWithMode(false, event?.fromShortcut === true);
     }
 
     _startScreenHelp() {
@@ -1157,20 +1160,20 @@ export class MainView extends LitElement {
         }
     }
 
-    async _startWithMode(screenOnly) {
+    async _startWithMode(screenOnly, fromShortcut = false) {
         this._deviceCheck?.abort();
         if (this.sessionActive) return screenOnly ? false : this.onStart();
         if (this._configurationLoading || this.isInitializing || this._startPending || this.downloadProgress?.active || this.retryBlocked
             || getContextState().cloudConsentSaving) return false;
         this._startPending = true;
         try {
-            return await this._validateAndStart(screenOnly);
+            return await this._validateAndStart(screenOnly, fromShortcut);
         } finally {
             this._startPending = false;
         }
     }
 
-    async _validateAndStart(screenOnly) {
+    async _validateAndStart(screenOnly, fromShortcut) {
         const provider = this._mode === 'byok' ? 'gemini' : this._mode;
         const draft = this[{ gemini: '_geminiKey', groq: '_groqKey', mistral: '_mistralKey', freeai: '_freeaiKey' }[provider]] || '';
         if (this._mode !== 'local' && this._keyDraftDirty && !this._keyError && draft.trim()) await this._saveProviderKey(provider, draft);
@@ -1201,6 +1204,7 @@ export class MainView extends LitElement {
             }
         }
         if (this._saveError || this._keyError || this.isInitializing || getContextState().cloudConsentSaving || this.isConnected === false) return false;
+        if (fromShortcut) return this.onStart({ fromShortcut: true });
         return screenOnly ? this.onStart({ screenOnly: true }) : this.onStart();
     }
 
@@ -1227,6 +1231,7 @@ export class MainView extends LitElement {
         if (this._configurationLoading) return 'Loading your saved configuration...';
         if (this._saveState === 'saving') return 'Saving configuration. Start will wait for it to finish.';
         if (this._saveError || this._keyError) return 'Resolve the unsaved configuration below before starting.';
+        if (getContextState().captureSourceUnavailable) return 'Selected screen unavailable. Choose a connected source under Session setup.';
         if (this._localLanguageError()) return this._localLanguageError();
         if (this._missingSpeechKey()) return 'Groq speech needs a saved Groq key. You can still ask about your screen with audio off.';
         if (!this._hasConfiguredProvider()) return 'First-time setup: add a provider key below, or choose Local AI.';
@@ -1279,12 +1284,15 @@ export class MainView extends LitElement {
         const audio = this._mode === 'mistral' || (this.sessionActive && this.screenOnly) ? 'Audio off'
             : { off: 'Audio off', speaker_only: 'Speaker audio', mic_only: 'Microphone', both: 'Microphone and speaker audio' }[this._audioMode] || 'Audio input';
         const { captureState, captureSourceUnavailable, sessionPack } = getContextState();
+        const profile = PROFILE_LABELS[this.sessionActive && this.screenOnly ? 'assistant' : this.selectedProfile] || 'General assistant';
         const notes = !sessionPack?.notes?.trim() ? 'No session notes'
             : this._mode === 'local' || (this._mode === 'freeai' && !this._freeaiShareContext)
                 ? 'Notes stay on this PC' : 'Notes shared with ' + provider;
         return html`<section class="launch-card" aria-label="Start or return to session">
-            <div class="launch-heading"><h2>${this.sessionActive ? 'Your session is running' : 'Ready for your next conversation?'}</h2></div>
+            <div class="launch-heading"><h2>${profile}${this.sessionActive ? ' · In session' : ''}</h2></div>
             <p class="session-summary">${this._configurationLoading ? 'Loading your settings…' : this._sessionSummary()}</p>
+            <p class="launch-summary">${audio} · ${notes} · ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''}${this._mode !== 'byok' ? '' : this._searchRequested ? ' · Google Search requested' : ' · Google Search off'}</p>
+            <p class="readiness" id="launch-readiness" role="status">${this._readinessSummary()}</p>
             <div class="launch-actions">
                 ${this._renderStartButton()}
                 ${!this.sessionActive ? html`<button type="button" id="start-screen-help" class="mode-link launch-option"
@@ -1292,9 +1300,6 @@ export class MainView extends LitElement {
                     @click=${() => this._startScreenHelp()}>Ask about my screen · audio off</button>` : ''}
             </div>
             ${!this.sessionActive ? html`<p class="form-hint">Screen help uses General assistant with audio off for this session only. Your saved settings stay the same.</p>` : ''}
-            <p class="readiness" role="status">${this._readinessSummary()}</p>
-            <p class="launch-summary">${this.sessionActive && this.screenOnly ? 'General assistant' : this.selectedProfile} · ${audio} · ${notes}<br />
-                ${captureState?.label || 'Display hosting ContextHalo'}${captureSourceUnavailable ? ' (unavailable)' : ''}${this._mode !== 'byok' ? '' : this._searchRequested ? ' · Google Search requested' : ' · Google Search off'}</p>
             ${!this.sessionActive && this._mode !== 'mistral' && this._audioMode !== 'off' ? html`
                 <button type="button" class="mode-link launch-option" ?disabled=${this.isInitializing || this._configurationLoading || this._startPending}
                     @click=${this._checkInputs}>${this._deviceCheck ? 'Stop test' : 'Test audio locally'}</button>
@@ -1317,15 +1322,7 @@ export class MainView extends LitElement {
     // ── Render helpers ──
 
     _renderProfileSelector() {
-        const profiles = [
-            ['assistant', 'General assistant'],
-            ['interview', 'Job Interview'],
-            ['sales', 'Sales Call'],
-            ['meeting', 'Business Meeting'],
-            ['presentation', 'Presentation'],
-            ['negotiation', 'Negotiation'],
-            ['exam', 'Exam Assistant'],
-        ];
+        const profiles = Object.entries(PROFILE_LABELS);
         return html`<div class="form-group profile-choice">
             <label class="form-label" for="session-profile">Session profile</label>
             <select id="session-profile" .value=${this.selectedProfile} ?disabled=${this.sessionActive || this.isInitializing || this._configurationLoading} @change=${this._handleProfileChange}>
@@ -1424,7 +1421,7 @@ export class MainView extends LitElement {
     _renderStartButton() {
         const downloading = (this._mode === 'local' || this._mode === 'freeai') && this.downloadProgress.active;
         return html`<div class="primary-action">
-            <button type="button" class="start-button" aria-describedby="start-shortcut"
+            <button type="button" class="start-button" aria-describedby="start-shortcut launch-readiness"
                 ?disabled=${!this.sessionActive && (this._configurationLoading || this.isInitializing || this._startPending || downloading || this.retryBlocked || getContextState().cloudConsentSaving)}
                 @click=${this._handleStart}>${this.sessionActive ? 'Return to Session' : downloading ? (this._mode === 'freeai' ? 'Preparing Whisper...' : 'Preparing local AI...') : this.isInitializing ? 'Starting...' : 'Start Session'}</button>
             <span id="start-shortcut" class="form-hint">${this.shortcut || 'Ctrl+Enter'}</span>

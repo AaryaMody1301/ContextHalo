@@ -1,3 +1,4 @@
+import { PROFILE_LABELS, PROFILE_ACTIONS } from '../../utils/workspaceProfilesRenderer.js';
 import { MARKER_TYPES, getRealtimeState, addMarker } from '../../utils/realtimeContextRenderer.js';
 import { getContextState, expandQuickCommand, selectAndAnalyzeRegion } from '../../utils/contextCaptureRenderer.js';
 import { installMaskEditor } from '../../utils/regionPreviewRenderer.js';
@@ -220,7 +221,6 @@ export class AssistantView extends LitElement {
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: color var(--transition);
         }
 
         .nav-btn:hover:not(:disabled) {
@@ -310,7 +310,7 @@ export class AssistantView extends LitElement {
             display: flex;
             align-items: center;
             gap: 4px;
-            transition: border-color 0.4s ease, background var(--transition);
+            transition: border-color var(--transition);
             flex-shrink: 0;
             overflow: hidden;
         }
@@ -346,7 +346,6 @@ export class AssistantView extends LitElement {
         .composer-state { padding: 0 16px 6px; font-size: 13px; color: var(--text-secondary); }
         .composer-state.error { color: var(--danger); user-select: text; }
         .response-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 16px; flex-shrink: 0; }
-        .response-toolbar .copy-btn { margin-left: auto; }
         .response-toolbar .response-nav { padding: 0; border: 0; }
         .input-bar { flex-shrink: 0; flex-wrap: wrap; }
         .input-bar-inner { flex-basis: 240px; }
@@ -358,7 +357,6 @@ export class AssistantView extends LitElement {
 
         @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }
         .attach-area { display:flex; align-items:center; gap:6px; }
-        .attach-area::before { content:''; width:12px; height:10px; border:1.5px dashed currentColor; border-radius:2px; }
         .preview-dialog { box-sizing:border-box; padding:0; width:min(860px, calc(100vw - 24px)); height:min(500px, calc(100vh - 24px));
             background:var(--bg-app); color:var(--text-primary); border:1px solid var(--border-strong); border-radius:14px;
             max-width:none; max-height:none; overflow:auto; -webkit-app-region:no-drag; font-size:13px; }
@@ -420,8 +418,38 @@ export class AssistantView extends LitElement {
         .secondary-controls button { min-height:34px; padding:7px 10px; }
         .response-container { padding:10px 16px; line-height:1.5; }
         .response-body > :first-child { margin-top:0; }
-        .response-toolbar { padding:4px 10px; min-height:38px; gap:8px; flex-wrap:wrap; }
-        .response-toolbar .nav-btn { min-width:32px; min-height:30px; }
+        /* Navigation, retries, timers and approval must not move a pointer target. */
+        .response-toolbar {
+            display:grid; grid-template-columns:144px 1fr 62px 1.22fr 1.5fr 1fr;
+            padding:4px 10px; gap:6px; flex:none;
+        }
+        .response-toolbar > button {
+            width:100%; min-width:0; height:32px; white-space:nowrap; justify-content:center; padding:0 3px;
+            font-family:var(--font); font-weight:500;
+        }
+        .response-toolbar .quick-action:not(:disabled) { background:var(--accent); color:var(--bg-app); font-weight:600; }
+        .response-toolbar .response-nav { background:var(--bg-surface); border-radius:8px; }
+        .response-toolbar .response-counter { color:var(--text-primary); min-width:0; flex:1; white-space:nowrap; overflow:hidden; font-size:12px; }
+        .response-toolbar .nav-btn { color:var(--text-primary); }
+        .send-btn { width:132px; padding:4px; min-height:28px; font-size:13px; }
+        .route-note, .composer-state span, .speech-review, .response-body, .answer-sources:not(:empty) {
+            background:var(--bg-app); color:var(--text-primary); border-radius:5px;
+        }
+        .response-body { width:fit-content; max-width:100%; padding:2px 6px; display:flow-root; }
+        .response-body > :last-child { margin-bottom:0; }
+        .response-body :is(p, li, blockquote) { unicode-bidi:plaintext; }
+        .response-body pre, .response-body table { max-width:100%; overflow:auto; }
+        .response-body table { display:block; }
+        .response-container .route-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:fit-content; max-width:100%; padding:0 6px; }
+        .composer-state span { padding-inline:4px; }
+        .composer-state button { background:var(--bg-app); border-radius:4px; }
+        .composer-state.error span { border-inline-start:3px solid currentColor; }
+        @media (max-width:620px) {
+            .response-toolbar { grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; padding:3px 6px; }
+            .response-toolbar > button { font-size:12px; height:28px; }
+            .response-toolbar .nav-btn { min-width:24px; }
+        }
+        .response-toolbar .nav-btn { flex:none; min-width:32px; min-height:30px; }
         .response-toolbar button { font-size:13px; }
         .response-toolbar .copy-btn:disabled { opacity: 0.55; cursor: default; }
         .response-toolbar .copy-btn { margin-left:0; }
@@ -429,17 +457,22 @@ export class AssistantView extends LitElement {
             color:var(--text-primary); border:1px solid var(--accent); font-weight:600;
             background:color-mix(in srgb, var(--accent) 15%, var(--bg-surface)); border-radius:8px; min-height:32px;
         }
-        .response-toolbar .tools-open { margin-left:auto; }
         .response-toolbar .response-nav { gap:2px; }
         .input-bar { padding:4px 10px; display:flex; flex-wrap:nowrap; }
         .input-bar-inner { flex-basis:auto; padding:6px 8px; align-items:center; gap:8px; }
         .input-bar-inner textarea { min-height:38px; max-height:100px; height:38px; font-size:14px; line-height:1.4; }
         .analyze-btn { border-radius:8px; padding:7px 10px; height:32px; font-family:var(--font); }
-        .composer-state { display:flex; align-items:center; gap:10px; flex-shrink:0; min-height:24px; padding:0 12px 4px; font-size:13px; color:color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary)); }
-        .composer-state button { flex-shrink:0; background:none; border:0; padding:2px; text-decoration:underline; color:var(--text-primary); cursor:pointer; font:inherit; }
+        .composer-state { display:flex; align-items:center; gap:8px; flex:none; height:26px; padding:0 12px 4px; font-size:13px; color:color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary)); }
+        .composer-state button { flex-shrink:0; border:0; padding:2px; text-decoration:underline; color:var(--text-primary); cursor:pointer; font:inherit; }
         .composer-state span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
         :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
         .speech-review + .response-container { min-height:0; }
+        .response-container a { color:var(--text-primary); text-decoration:underline; }
+        .input-bar-inner textarea::placeholder { color:color-mix(in srgb, var(--text-primary) 65%, var(--text-secondary)); }
+        .response-toolbar .analyze-btn { border-color:var(--border-strong); }
+        .response-toolbar button:disabled { cursor:default; }
+        .response-toolbar button:focus-visible, .input-bar-inner:focus-within { outline:2px solid var(--text-primary); outline-offset:-3px; }
+        .response-toolbar .quick-action:focus-visible { outline-color:var(--bg-app); }
         .speech-review .compact-pause { display:none; }
         @media (max-height:500px) {
             .speech-review {
@@ -454,12 +487,17 @@ export class AssistantView extends LitElement {
             .speech-review + .response-container .route-note { margin:0; }
         }
         @media (max-height:380px) {
-            .speech-review ~ .input-bar { padding-block:2px; }
-            .speech-review ~ .input-bar .input-bar-inner { padding-block:2px; }
-            .speech-review ~ .input-bar textarea { min-height:24px; height:24px; }
-            .speech-review + .response-container { line-height:1.3; }
-            .speech-review + .response-container p { margin:0 0 4px; }
+            .input-bar { padding-block:2px; }
+            .input-bar-inner { padding-block:2px; min-height:32px; }
+            .input-bar-inner textarea { min-height:26px; height:26px; }
+            .response-container { min-height:0; padding:3px 10px; line-height:1.3; }
+            .response-container .route-note { margin:0; line-height:16px; }
+            .speech-review { gap:2px 8px; padding:2px 10px; line-height:16px; }
+            .speech-review textarea { height:36px; }
+            .speech-review .preview-actions { margin:0; padding:0; }
+            .response-container .unfinished { padding-block:1px; }
         }
+        @media (forced-colors:active) { button:focus-visible, textarea:focus-visible { outline-color:Highlight; } }
         @media (max-height:400px) { .tools-dialog { inset:8px; } .tools-heading { padding:8px 12px; } .secondary-body { padding:12px; } }
         @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
     `;
@@ -479,6 +517,7 @@ export class AssistantView extends LitElement {
         freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
+        previousAnswer: { type: Boolean },
         incomplete: { type: Boolean },
         receiving: { type: Boolean },
         currentResponseIndex: { type: Number },
@@ -496,6 +535,14 @@ export class AssistantView extends LitElement {
         copyStatus: { state: true },
         analysisError: { state: true },
         grounding: { type: Object },
+        audioOff: { type: Boolean },
+        answerId: { type: String },
+        draftEdited: { type: Boolean },
+        textFailure: { attribute: false },
+        screenFailure: { attribute: false },
+        notice: { state: true },
+        screenBlocked: { type: Boolean },
+        captureBlocked: { type: Boolean },
         retryBlocked: { type: Boolean },
         shortcut: { type: String },
     };
@@ -518,22 +565,19 @@ export class AssistantView extends LitElement {
         this._responseScroll = new Map();
     }
 
-    getProfileNames() {
-        return {
-            interview: 'Job Interview',
-            sales: 'Sales Call',
-            meeting: 'Business Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam Assistant',
-        };
+    primaryAction() {
+        const label = PROFILE_ACTIONS[this.selectedProfile] || 'Explain';
+        const command = '/' + label.toLowerCase();
+        const needsAnswer = command === '/shorter' || command === '/explain';
+        return { command, label, needsAnswer };
     }
 
     getCurrentResponse() {
-        const profileNames = this.getProfileNames();
-        return this.responses.length > 0 && this.currentResponseIndex >= 0
-            ? this.responses[this.currentResponseIndex]
-            : `## ${profileNames[this.selectedProfile] || 'Session'} workspace\n\nAsk a question below or use Preview area to review a crop before sending. Live audio responses appear here when capture and the provider are ready.`;
+        if (this.responses.length && this.currentResponseIndex >= 0) return this.responses[this.currentResponseIndex];
+        const guidance = this.audioOff || this.providerMode === 'mistral'
+            ? 'Type a question or preview an area before sending. Audio is off.'
+            : 'Type a question, speak or preview an area before sending.';
+        return `## ${PROFILE_LABELS[this.selectedProfile] || 'General assistant'}\n\n${guidance}`;
     }
 
     renderMarkdown(content) {
@@ -559,10 +603,26 @@ export class AssistantView extends LitElement {
 
     async copyResponse() {
         if (this.incomplete || !this.responses.length) return;
+        if (this._renderedResponseText !== undefined && (this._renderedResponseText !== this.getCurrentResponse()
+            || this._renderedResponseIndex !== this.currentResponseIndex)) {
+            this.notice = 'Finish reading the selection before copying the updated answer.';
+            return;
+        }
+        const index = this.currentResponseIndex;
+        const id = this.answerId;
+        const text = String(this.getCurrentResponse());
+        const write = this._copyWrite = {};
+        clearTimeout(this._copyTimer);
+        let status;
         try {
-            await navigator.clipboard.writeText(String(this.getCurrentResponse()));
-            this.copyStatus = 'Copied';
-        } catch { this.copyStatus = 'Copy failed'; }
+            await navigator.clipboard.writeText(text);
+            status = 'Copied';
+        } catch { status = 'Copy failed'; }
+        if (this._copyWrite === write && this.currentResponseIndex === index && this.answerId === id && !this.incomplete
+            && this.getCurrentResponse() === text && this.isConnected !== false) {
+            this.copyStatus = status;
+            this._copyTimer = setTimeout(() => { this.copyStatus = ''; }, 1800);
+        }
     }
 
     navigateToPreviousResponse() {
@@ -607,17 +667,19 @@ export class AssistantView extends LitElement {
 
     connectedCallback() {
         super.connectedCallback();
-        this._contextChanged = () => this.requestUpdate();
+        this._contextChanged = () => { if (this.toolsOpen) this.requestUpdate(); };
         window.addEventListener('session-context-changed', this._contextChanged);
         window.addEventListener('realtime-context-changed', this._contextChanged);
         this._selectionChanged = () => this.updateResponseContent();
         document.addEventListener('selectionchange', this._selectionChanged);
 
         const ipcRenderer = window.electronAPI;
-        this.handlePreviousResponse = () => this.navigateToPreviousResponse();
-        this.handleNextResponse = () => this.navigateToNextResponse();
-        this.handleScrollUp = () => this.scrollResponseUp();
-        this.handleScrollDown = () => this.scrollResponseDown();
+        const covered = () => this.toolsOpen || this.preview || this.regionSelecting
+            || this.getRootNode().querySelector('dialog[open]');
+        this.handlePreviousResponse = () => !covered() && this.navigateToPreviousResponse();
+        this.handleNextResponse = () => !covered() && this.navigateToNextResponse();
+        this.handleScrollUp = () => !covered() && this.scrollResponseUp();
+        this.handleScrollDown = () => !covered() && this.scrollResponseDown();
 
         ipcRenderer.on('navigate-previous-response', this.handlePreviousResponse);
         ipcRenderer.on('navigate-next-response', this.handleNextResponse);
@@ -627,6 +689,8 @@ export class AssistantView extends LitElement {
 
     disconnectedCallback() {
         super.disconnectedCallback();
+        clearTimeout(this._copyTimer);
+        this._copyWrite = null;
         window.removeEventListener('session-context-changed', this._contextChanged);
         window.removeEventListener('realtime-context-changed', this._contextChanged);
         document.removeEventListener('selectionchange', this._selectionChanged);
@@ -644,19 +708,33 @@ export class AssistantView extends LitElement {
         if (this.handleScrollDown) ipcRenderer.removeListener('scroll-response-down', this.handleScrollDown);
     }
 
+    discardSpeech(held) {
+        if (!held || held !== this.pendingSpeech || this.sending) return;
+        if (this._failedReview === held.requestId) {
+            this._failedReview = null;
+            this.sendError = '';
+        }
+        return this.onDismissSpeech(held);
+    }
+
     async sendReviewedSpeech() {
         const held = this.pendingSpeech;
         if (!held?.text.trim() || this.sending || this.retryBlocked) return;
         this.sending = true;
+        this.notice = '';
         this.sendError = '';
         try {
             // Speech is plain text. Never execute a transcribed UI command.
             const result = await this.onSendText(held.text.trim(), held);
             if (result?.success) await this.onDismissSpeech(held);
+            else if (result?.cancelled) this.notice = 'Cancelled. Review speech before sending.';
             else this.sendError = result?.error || 'Speech could not be sent.';
         } catch {
             this.sendError = 'Speech could not be sent.';
-        } finally { this.sending = false; }
+        } finally {
+            this._failedReview = this.sendError ? held.requestId : null;
+            this.sending = false;
+        }
     }
 
     renderSpeechReview() {
@@ -668,7 +746,7 @@ export class AssistantView extends LitElement {
                 @input=${event => { held.text = event.target.value; this.requestUpdate(); }}></textarea>
             <div class="preview-actions">
                 <span class="route-note">Transcription pauses during review.</span>
-                <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.onDismissSpeech(held)}>Discard</button>
+                <button class="copy-btn" ?disabled=${this.sending} @click=${() => this.discardSpeech(held)}>Discard</button>
                 <button class="preview-submit" ?disabled=${this.sending || this.retryBlocked || !held.text.trim()}
                     @click=${this.sendReviewedSpeech}>Send to FreeAI</button>
             </div>
@@ -681,18 +759,28 @@ export class AssistantView extends LitElement {
         const message = typeof options.retryText === 'string' ? options.retryText : input?.value?.trim() || '';
         if (!message) return { success: false, error: 'Enter a message' };
         this.draft = input.value;
+        if (options.draft !== undefined && options.draft !== input.value) {
+            input.focus();
+            return { success: false, cancelled: true };
+        }
+        this._failedReview = null;
+        this.notice = '';
         this.sending = true;
         const retry = typeof options.retryText === 'string';
         this._sendingScreen = !retry && (message === '/screen' || message === '/region');
         this.sendError = '';
         try {
-            const result = retry ? await this.onSendText(message)
+            const result = retry ? await this.onSendText(message, undefined, options)
                 : message === '/screen' ? await this.handleScreenAnswer()
                 : message === '/region' ? await selectAndAnalyzeRegion(this)
-                    : await this.onSendText(expandQuickCommand(message) || message);
-            if (result?.cancelled) { this.sendError = result.error || 'Message cancelled. Your draft is kept.'; return result; }
+                    : await this.sendCommand(message, { draft: input.value });
+            if (result?.cancelled || result?.failure?.category === 'cancelled') {
+                this.notice = 'Cancelled. Your draft is unchanged.';
+                return result;
+            }
+            if (this._sendingScreen && !result?.success) return result;
             if (result?.success !== true) throw new Error(result?.error || 'Message could not be sent');
-            if (input.value.trim() === message) { input.value = ''; this.draft = ''; this._publishDraft(); }
+            if (!options.quick && (options.draft !== undefined ? input.value === options.draft : input.value.trim() === message)) { input.value = ''; this.draft = ''; this._publishDraft(); }
             return result;
         } catch (error) {
             this.sendError = error?.message || String(error);
@@ -704,7 +792,7 @@ export class AssistantView extends LitElement {
     }
 
     handleTextKeydown(event) {
-        if (event.isComposing || event.keyCode === 229) return;
+        if (event.repeat || event.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
             event.preventDefault();
             void this.handleSendText();
@@ -776,11 +864,11 @@ export class AssistantView extends LitElement {
     }
 
     async attachArea() {
-        if (this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
+        if (this.captureBlocked || this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.screenBlocked) return;
         const selection = new AbortController();
         this._previewSelection = selection;
         this.regionSelecting = true;
-        this.analysisError = this.sendError = '';
+        this.analysisError = '';
         try {
             const preview = await contextHalo.previewRegion(this.providerMode, selection.signal);
             if (!preview) return;
@@ -835,7 +923,7 @@ export class AssistantView extends LitElement {
         const source = this.attachment;
         const reviewedText = this.ocr?.text.trim();
         if (this.ocr && (!reviewedText || source || this.ocr.reading)) return;
-        if (this.lookup || !preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
+        if (this.lookup || !preview || !question || this.isAnalyzing || this.screenBlocked || this.sending) return;
         if (preview.provider !== this.providerMode || preview.signal.aborted) {
             this.closePreview();
             this.analysisError = 'The destination or capture changed. Attach a new area.';
@@ -894,7 +982,7 @@ export class AssistantView extends LitElement {
                 <div class="preview-actions">
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
-                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked
+                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.screenBlocked || this.captureBlocked
                             || Boolean(this.ocr && !this.ocr.text.trim())}>${this.ocr ? 'Send text to ' : 'Send to '}${destination}</button>
                 </div>
             </div>
@@ -902,26 +990,28 @@ export class AssistantView extends LitElement {
     }
 
     async handleScreenAnswer(options = {}) {
-        if (this.preview || this._previewSelection) return { success: false, cancelled: true };
-        if (this.isAnalyzing || this.retryBlocked) return { success: false, error: 'Screen analysis is already running' };
+        if (this.captureBlocked || this.preview || this._previewSelection) return { success: false, cancelled: true };
+        if (this.isAnalyzing || this.screenBlocked) return { success: false, error: 'Screen analysis is already running' };
         const controller = new AbortController();
         this._analysisController = controller;
         this.isAnalyzing = true;
+        this.notice = '';
         this.analysisError = '';
         try {
             if (!this.onAnalyzeScreen && typeof contextHalo.captureManualScreenshot !== 'function') throw new Error('Screen capture is not ready.');
             const captureOptions = { signal: controller.signal, region: options.region };
             if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question, source: options.source, reviewedText: options.reviewedText });
             const result = this.onAnalyzeScreen ? await this.onAnalyzeScreen(captureOptions) : await contextHalo.captureManualScreenshot(null, captureOptions);
-            if (result?.cancelled) {
-                this.analysisError = 'Screen analysis cancelled. Your draft is unchanged.';
-                return { ...result, error: this.analysisError };
+            if (result?.cancelled || result?.failure?.category === 'cancelled') {
+                this.notice = 'Screen analysis cancelled. Your draft is unchanged.';
+                return { ...result, cancelled: true };
             }
             if (result?.success !== true) throw new Error(result?.error || 'Screen analysis failed.');
             if ('text' in result && !String(result.text || '').trim()) throw new Error('The provider returned no answer. Review model settings and retry.');
             return result;
         } catch (error) {
-            this.analysisError = controller.signal.aborted ? 'Screen analysis cancelled. Your draft is unchanged.' : error?.message || 'Screen analysis failed.';
+            if (controller.signal.aborted) this.notice = 'Screen analysis cancelled. Your draft is unchanged.';
+            else this.analysisError = error?.message || 'Screen analysis failed.';
             return { success: false, ...(controller.signal.aborted ? { cancelled: true } : {}), error: this.analysisError };
         } finally {
             if (this._analysisController === controller) this._analysisController = null;
@@ -955,20 +1045,21 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
-        const references = this.shadowRoot.querySelector('.answer-sources');
-        if (references) showReferences(references, this.sources, this.responses[this.currentResponseIndex]);
-        if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
+        if (changedProperties.has('currentResponseIndex') || changedProperties.has('answerId')
+            || this._renderedResponseText !== this.getCurrentResponse() || this.incomplete) {
+            this._copyWrite = null;
             this.copyStatus = '';
+        }
+        if (['responses', 'currentResponseIndex', 'sources', 'audioOff', 'selectedProfile'].some(key => changedProperties.has(key))) {
             this.updateResponseContent();
         }
-
     }
 
     canFollowResponse() {
         const container = this.shadowRoot.querySelector('#responseContainer');
         if (!container) return true;
         const body = container.querySelector('.response-body');
-        const selection = document.getSelection?.();
+        const selection = this.shadowRoot.getSelection?.() || document.getSelection?.();
         const reading = body?.contains(this.shadowRoot.activeElement)
             || (selection && !selection.isCollapsed && body?.contains(selection.anchorNode));
         return !reading && container.scrollHeight - container.scrollTop - container.clientHeight < 24;
@@ -979,18 +1070,23 @@ export class AssistantView extends LitElement {
         if (!container) return;
         const currentResponse = this.getCurrentResponse();
         const index = this.currentResponseIndex;
-        if (this._renderedResponseText === currentResponse && this._renderedResponseIndex === index) return;
+        const sameBody = this._renderedResponseText === currentResponse && this._renderedResponseIndex === index;
+        if (sameBody && this._renderedSources === this.sources) return;
         const body = container.querySelector('.response-body');
         if (!body) return;
         // Do not destroy a keyboard-focused source link or an active text selection.
-        const selection = document.getSelection?.();
-        if (body.contains(this.shadowRoot.activeElement) || (selection && !selection.isCollapsed && body.contains(selection.anchorNode))) return;
+        const selection = this.shadowRoot.getSelection?.() || document.getSelection?.();
+        if (this._renderedResponseIndex === index && (body.contains(this.shadowRoot.activeElement)
+            || (selection && !selection.isCollapsed && body.contains(selection.anchorNode)))) return;
         const previousTop = container.scrollTop;
         const switching = this._renderedResponseIndex !== index;
         const nearBottom = container.scrollHeight - previousTop - container.clientHeight < 24;
         this._responseScroll ||= new Map();
         if (switching && this._renderedResponseIndex !== undefined) this._responseScroll.set(this._renderedResponseIndex, previousTop);
-        body.innerHTML = this.renderMarkdown(currentResponse);
+        if (!sameBody) body.innerHTML = this.renderMarkdown(currentResponse);
+        const references = this.shadowRoot.querySelector('.answer-sources');
+        if (references) showReferences(references, this.sources, currentResponse);
+        this._renderedSources = this.sources;
         container.scrollTop = switching ? this._responseScroll.get(index) || 0 : nearBottom ? container.scrollHeight : previousTop;
         this._renderedResponseIndex = index;
         this._renderedResponseText = currentResponse;
@@ -1001,7 +1097,10 @@ export class AssistantView extends LitElement {
         this.toolsOpen = true;
         await this.updateComplete;
         const dialog = this.shadowRoot.querySelector('.tools-dialog');
-        if (this.isConnected && dialog && !dialog.open) dialog.showModal();
+        if (this.isConnected && dialog && !dialog.open) {
+            dialog.showModal();
+            dialog.querySelector('.tools-tab[aria-pressed="true"]')?.focus();
+        }
     }
 
     closeTools() {
@@ -1019,18 +1118,35 @@ export class AssistantView extends LitElement {
         return selectAndAnalyzeRegion(this);
     }
 
+    sendCommand(command, intent) {
+        if (/^\/(shorter|explain)(?:\s|$)/i.test(command)) {
+            if (!this.answerId || this.incomplete || this.grounding) {
+                return { success: false, error: 'Select a completed answer without Search grounding for this action.' };
+            }
+            intent.answerId = this.answerId;
+        }
+        const message = expandQuickCommand(command) || command;
+        if (message.length > 32000) return { success: false, error: 'Shorten the command and try again.' };
+        return this.onSendText(message, undefined, intent);
+    }
+
     async runQuickCommand(command) {
         // Toolbar commands never overwrite a composed draft.
         if (this.sending || this.retryBlocked) return;
+        if (this.toolsOpen) this.closeTools();
+        this._failedReview = null;
+        this.notice = '';
         this.sending = true; this.sendError = '';
         try {
-            const result = await this.onSendText(expandQuickCommand(command) || command);
+            const result = await this.sendCommand(command, { quick: true });
+            if (result?.cancelled) { this.notice = 'Quick request cancelled.'; return; }
             if (!result?.success) throw new Error(result?.error || 'The request failed. Try again.');
         } catch (error) { this.sendError = error.message; }
         finally { this.sending = false; }
     }
 
     renderSecondary() {
+        // Do not map the full transcript on each response token while Tools is closed.
         const realtime = getRealtimeState();
         const { sessionPack: pack, captureState } = getContextState();
         return html`<dialog class="tools-dialog secondary-panels" aria-labelledby="tools-title" @close=${() => { this.toolsOpen = false; }}>
@@ -1045,9 +1161,9 @@ export class AssistantView extends LitElement {
                 <button type="button" class="tools-tab" @click=${this.openKnowledge}>Knowledge Library</button>
             </div>
             <div class="secondary-body" tabindex="0" aria-label=${`${this.toolsTab} workspace`}>
-                ${this.toolsTab === 'transcript' ? html`
+                ${!this.toolsOpen ? '' : this.toolsTab === 'transcript' ? html`
                     <section class="phase3-transcript-history" aria-label="Live transcript">
-                        ${(realtime.transcriptEntries || []).length ? realtime.transcriptEntries.map(entry => html`<p class="phase3-transcript-entry"><time>${new Date(entry.timestamp).toLocaleTimeString()}</time>${entry.text}</p>`) : html`<p>No speech has been transcribed yet. Audio must be available and the provider connected.</p>`}
+                        ${(realtime.transcriptEntries || []).length ? realtime.transcriptEntries.map(entry => html`<p class="phase3-transcript-entry"><time>${new Date(entry.timestamp).toLocaleTimeString()}</time>${entry.text}</p>`) : html`<p>${this.audioOff ? 'Audio is off for this session.' : 'No speech has been transcribed yet.'}</p>`}
                         ${realtime.interimTranscript ? html`<p class="phase3-transcript-entry">${realtime.interimTranscript.text} (in progress)</p>` : ''}
                     </section>
                     <div class="secondary-controls" role="group" aria-label="Mark an important moment">${MARKER_TYPES.map(marker => html`
@@ -1061,7 +1177,7 @@ export class AssistantView extends LitElement {
                     </section>
                 ` : html`
                     <p class="context-source">Selected capture: ${captureState?.label || 'Display hosting ContextHalo'}</p>
-                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
+                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.captureBlocked || this.isAnalyzing || this.regionSelecting || this.screenBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
                     <h3>Quick requests</h3><p>These do not replace the draft in your composer.</p>
                     <div class="secondary-controls" role="group" aria-label="Quick requests">${[['/say', 'What to say'], ['/shorter', 'Shorter'], ['/explain', 'Explain'], ['/recap', 'Recap'], ['/actions', 'Actions'], ['/decisions', 'Decisions'], ['/questions', 'Questions']].map(([command, label]) => html`
                         <button type="button" ?disabled=${this.sending || this.retryBlocked} @click=${() => this.runQuickCommand(command)}>${label}</button>`)}</div>
@@ -1072,41 +1188,55 @@ export class AssistantView extends LitElement {
     }
 
     render() {
-        const hasMultipleResponses = this.responses.length > 1;
+        const { command, label, needsAnswer } = this.primaryAction();
+        const textIssue = this.sendError || this.textFailure?.message;
+        const screenIssue = this.analysisError || this.screenFailure?.message;
+        const previous = this.previousAnswer && !this.incomplete && (textIssue || screenIssue || this.notice || this.sending || this.isAnalyzing);
+        const route = this.answerRoute;
+        const model = !route ? '' : route.reportedModel !== undefined
+            ? `Requested ${route.requestedModel} · Reported ${route.reportedModel || 'undisclosed'}` : `Model · ${route.requestedModel}`;
+        const edited = this.textFailure && this.draftEdited && this.draft.trim();
+        const status = this.isAnalyzing ? 'Analyzing screen…' : this.sending ? 'Waiting for answer…'
+            : this.notice || (textIssue && screenIssue ? 'Message and screen need attention.'
+                : this._failedReview && textIssue ? 'Speech not sent. Review before sending.'
+                    : edited ? 'Draft changed. Send uses the edited message.' : textIssue ? 'Message not sent. Your draft is kept.' : screenIssue ? 'Screen analysis needs attention.' : this.screenFollowUp
+                    ? 'Screen context until ' + new Date(this.screenFollowUp.expiresAt).toLocaleTimeString()
+                    : 'Enter to send. Shift+Enter for a new line.');
 
         return html`
             ${this.renderSecondary()}
             ${this.renderPreview()}
             ${this.renderSpeechReview()}
             <div class="response-container" id="responseContainer" aria-label="Assistant response" tabindex="0" @click=${this.handleResponseLink} @focusout=${() => queueMicrotask(() => this.updateResponseContent())}>
-                ${this.answerRoute ? html`<div class="route-note">${this.answerRoute.reportedModel !== undefined
-                    ? `Requested ${this.answerRoute.requestedModel} · Reported ${this.answerRoute.reportedModel || 'undisclosed'}`
-                    : `Model · ${this.answerRoute.requestedModel}`}</div>` : ''}
-                ${this.incomplete ? html`<div role="status" class="unfinished">${this.receiving ? 'Receiving answer…' : 'Incomplete · Not saved to History'}</div>` : ''}
+                ${this.incomplete ? html`<div role="status" class="unfinished">${this.receiving ? 'Receiving answer…' : 'Incomplete · Not saved to History'}</div>`
+                    : previous || model ? html`<div class="route-note" title=${model}>${previous ? 'Previous answer' + (model ? ' · ' : '') : ''}${model}</div>` : ''}
                 <div class="response-body"></div><grounding-sources .grounding=${this.grounding}></grounding-sources><div class="answer-sources"></div></div>
             <div class="response-toolbar">
-            ${hasMultipleResponses ? html`
                 <div class="response-nav">
                     <button class="nav-btn" @click=${this.navigateToPreviousResponse} ?disabled=${this.currentResponseIndex <= 0} title="Previous response" aria-label="Previous response">
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
                             <path fill-rule="evenodd" d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z" clip-rule="evenodd" />
                         </svg>
                     </button>
-                    <span class="response-counter">${this.currentResponseIndex + 1} of ${this.responses.length}</span>
+                    <span class="response-counter" title=${`Answer ${this.currentResponseIndex + 1} of ${this.responses.length}`}>
+                        ${this.currentResponseIndex + 1} / ${this.responses.length}</span>
                     <button class="nav-btn" @click=${this.navigateToNextResponse} ?disabled=${this.currentResponseIndex >= this.responses.length - 1} title="Next response" aria-label="Next response">
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
                             <path fill-rule="evenodd" d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd" />
                         </svg>
                     </button>
                 </div>
-            ` : ''}
-                <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
-                    ?disabled=${this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
-                    @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
+                <button type="button" class="copy-btn quick-action" @click=${() => this.runQuickCommand(command)}
+                    title=${needsAnswer ? `${label} the selected answer` : `${label} for this session`}
+                    ?disabled=${this.sending || this.retryBlocked || (needsAnswer && (!this.answerId || this.incomplete || this.grounding))}>${label}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
-                ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
-                <button class="copy-btn" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy response'}</button>
+                <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
+                    ?disabled=${this.captureBlocked || this.screenBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
+                    @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
+                <button type="button" class="analyze-btn" ?disabled=${!this.isAnalyzing && (this.captureBlocked || this.screenBlocked || this.regionSelecting)}
+                    @click=${() => this.isAnalyzing ? this.cancelAnalysis() : this.handleScreenAnswer()}
+                    title=${this.isAnalyzing ? 'Cancel screen analysis' : `Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>${this.isAnalyzing ? 'Cancel analysis' : 'Send screen now'}</button>
+                <button class="copy-btn copy-answer" aria-label="Copy response" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy'}</button>
             </div>
 
             <div class="input-bar">
@@ -1114,20 +1244,19 @@ export class AssistantView extends LitElement {
                     <textarea id="textInput" rows="2" maxlength="32000"
                         aria-label="Ask about this live session" placeholder=${this.providerMode === 'freeai' && this.freeaiRoute === 'smart'
                             ? 'Ask Smart or start with /chat, /code or /reason' : 'Ask about this live session...'}
-                        .value=${this.draft} @input=${event => { this.draft = event.target.value; this.sendError = ''; this._publishDraft(); }}
+                        .value=${this.draft} @input=${event => { this.draft = event.target.value; this.sendError = this.notice = ''; this._publishDraft(); }}
                         @keydown=${this.handleTextKeydown}></textarea>
-                    <button type="button" class="send-btn" aria-label=${this.sending ? 'Cancel message' : 'Send message'}
+                    <button type="button" class="send-btn" aria-label=${this.sending ? 'Cancel message' : edited ? 'Send edited message' : 'Send message'}
                         ?disabled=${!this.sending && (this.retryBlocked || !this.draft.trim())}
-                        @click=${() => this.sending ? this.cancelMessage() : this.handleSendText()}>${this.sending ? 'Cancel message' : 'Send'}</button>
+                        @click=${() => this.sending ? this.cancelMessage() : this.handleSendText()}>${this.sending ? 'Cancel message' : edited ? 'Send edited' : 'Send'}</button>
                 </div>
             </div>
-            <div class="composer-state ${this.sendError || this.analysisError ? 'error' : ''}">
-                <span role="status">${this.sendError ? 'Message not sent. Your draft is kept.' : this.analysisError ? 'Screen analysis needs attention.' : this.isAnalyzing ? 'Waiting for a complete screen answer. Cancel stops the request.' : this.sending ? 'Waiting for the provider. Your draft is kept.' : this.screenFollowUp
-                    ? 'Screen follow-ups available until ' + new Date(this.screenFollowUp.expiresAt).toLocaleTimeString()
-                    : 'Enter to send. Shift+Enter for a new line.'}</span>
+            <div class="composer-state ${textIssue || screenIssue ? 'error' : ''}">
+                <span role="status" title=${status}>${this.copyStatus || status}</span>
                 ${this.screenFollowUp ? html`<button type="button" @click=${this.onDismissScreen}
                     aria-label="Clear screen context for follow-ups">Clear screen context</button>` : ''}
-                ${this.sendError || this.analysisError ? html`<button type="button" @click=${() => this.onShowError?.(this.sendError || this.analysisError, this.sendError ? 'text' : 'screen')}>Details</button>` : ''}
+                ${textIssue ? html`<button type="button" @click=${() => this.onShowError?.(textIssue, 'text')}>Message details</button>` : ''}
+                ${screenIssue ? html`<button type="button" @click=${() => this.onShowError?.(screenIssue, 'screen')}>Screen details</button>` : ''}
             </div>
         `;
     }
