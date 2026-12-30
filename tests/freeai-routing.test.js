@@ -89,7 +89,7 @@ for (const mode of ['chat', 'coding', 'reasoning', 'smart']) {
             assert.equal(result.success, true, result.error);
             assert.equal(result.requestedModel, 'auto/coding:free');
             assert.equal(calls.at(-1).model, 'auto/coding:free');
-            assert.ok(calls.at(-1).max_tokens > 24);
+            assert.equal(calls.at(-1).max_tokens, 8192);
             assert.equal(calls.at(-1).messages.at(-1).content[1].type, 'image_url');
         }
         await f.call('send-text-message', 'What is the delivery date?');
@@ -325,4 +325,52 @@ test('Smart typed overrides apply to one request, never to fixed routes, spoken 
         assert.deepEqual(textRoute('reasoning', q), { prompt: q, model: ROUTES.reasoning });
     }
     for (const q of ['/code', '/codebase info', 'Use /chat later']) assert.equal(textRoute('smart', q).prompt, q);
+});
+
+test('FreeAI screen budgets reserve room for reasoning without increasing text or guarded requests', async t => {
+    const bodies = [];
+    const f = geminiFixture({ fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    for (const [responseMode, image, text] of [['instant', 4096, 1024], ['balanced', 8192, 2048], ['detailed', 16000, 4096]]) {
+        for (const usageGuard of [false, true]) {
+            Object.assign(f.preferences, { responseMode, usageGuard });
+            assert.equal((await f.call('send-image-content', card)).success, true);
+            assert.equal(bodies.at(-1).max_tokens, usageGuard ? 1024 : image);
+            assert.equal((await f.call('send-text-message', 'What is the date?')).success, true);
+            assert.equal(bodies.at(-1).max_tokens, usageGuard ? 1024 : text);
+        }
+    }
+    assert.equal(bodies.length, 12);
+    assert.ok(bodies.every(body => body.model === 'auto/coding:free' && !body.reasoning && !body.reasoning_effort && !body.max_completion_tokens));
+});
+
+test('a fresh lower Coding ceiling wins over the new image budget and cannot raise the guard', async t => {
+    const limits = [];
+    let stale = false;
+    const f = geminiFixture({ catalog: async () => ({ stale, vision: [{ id: 'auto/coding:free', maxOutputTokens: 3072 }] }),
+        fetch: async (_, init) => { limits.push(JSON.parse(init.body).max_tokens); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    await f.call('send-image-content', card);
+    f.preferences.usageGuard = true;
+    await f.call('send-image-content', card);
+    f.preferences.usageGuard = false;
+    stale = true;
+    await f.call('send-image-content', card);
+    assert.deepEqual(limits, [3072, 1024, 8192]);
+});
+
+test('approved OCR text keeps the text budget and never becomes an image request', async t => {
+    const bodies = [];
+    const f = geminiFixture({ preferences: { responseMode: 'balanced' },
+        fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    const result = await f.call('send-image-content', { prompt: 'What is the total?', reviewedText: 'Total 42',
+        previewId: issueScreenPreview('freeai').id, request: { uiEpoch: 1, requestId: 'ocr' } });
+    assert.equal(result.success, true, result.error);
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].max_tokens, 2048);
+    assert.doesNotMatch(JSON.stringify(bodies[0]), /image_url/);
 });

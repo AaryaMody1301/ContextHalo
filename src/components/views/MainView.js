@@ -1723,7 +1723,7 @@ export class MainView extends LitElement {
                     this._usageGuard = event.target.checked;
                     void this._persistConfiguration('preference', 'usageGuard', this._usageGuard);
                 }} /> Limit cloud usage</label>
-                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests. FreeAI answers are capped at 1,024 tokens with this setting.
+                <p class="form-hint">Restricts Gemini to selected models without Search, blocks Mistral and limits Groq requests. FreeAI is limited to 1,024 output tokens including reasoning. Complex screenshots can reach this limit before any answer appears.
                 Account charges can still apply. Use Local AI with Offline for no API usage.</p>
                 <details><summary>View limits</summary><p class="form-hint">Gemini 4 Live, 3.8 Flash and 4 Hydrogen only.
                 Groq supports GPT-OSS, Qwen 3.8 and Whisper v3. Each Groq model allows up to 10 requests per minute and 100 per day.

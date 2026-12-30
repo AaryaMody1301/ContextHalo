@@ -39,7 +39,7 @@ Open **Cited [S1]** beneath the answer to check the passage and original line nu
 
 Enable **Limit cloud usage** under **API usage** on Home before starting a session. This optional setting blocks Mistral, Google Search and Gemini selections outside Gemini 4 Live, 3.8 Flash and 4 Hydrogen. It leaves selected models unchanged. Gemini usage is still metered by Google.
 
-For FreeAI, this setting caps each response at 1,024 tokens including reasoning. Without the guard, Instant uses 1,024, Balanced 2,048 and Detailed 4,096. The app imposes no Groq request counter on FreeAI. Even an account showing unlimited daily usage can encounter temporary throttling.
+For FreeAI, Usage Guard caps each response at 1,024 tokens including reasoning. Without the guard, screenshots and masked images allow up to 4,096 tokens in Instant, 8,192 in Balanced and 16,000 in Detailed. For text, voice and approved OCR, the ceilings are 1,024 in Instant, 2,048 in Balanced and 4,096 in Detailed. The app imposes no Groq request counter on FreeAI. Even an account showing unlimited daily usage can encounter temporary throttling.
 
 For Groq, guarded requests allow the supported GPT-OSS models for text, Qwen 3.8 27B for text and images, and Whisper Large V3 or Turbo for transcription. Per model, the app allows up to 10 requests per minute, 100 per day, 3 images per minute and 30 minutes of audio per hour or 2 hours per day. Audio rounds up to whole seconds with a 10-second minimum. Attempts count even on failure. Automatic Groq transport retries are disabled. Rolling counts apply across sessions while enabled and reset when the app exits. Open **Session details** to see the remaining local allowance and next credit for each used limit. Groq’s own last reported limits appear separately.
 
@@ -148,7 +148,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.5 FreeAI screen fix](docs/RELEASE_1_1_5.md) · [1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 
@@ -159,6 +159,8 @@ Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.c
 **Answer routing** defaults to Coding (`auto/coding:free`). Pick a fixed Chat or Reasoning route, or opt into **Smart**. Smart uses local programming cues and the latest successful topic for short follow-ups to choose Coding or Chat. In Smart, start one typed question with `/code`, `/chat` or `/reason` to choose that route. Spoken commands stay text. Classification uses no extra requests. The HUD shows the route requested and the model identifier FreeAI reports, which may be missing or repeat the route. Upstream models and response times can vary.
 
 **Analyze Screen** is available in every FreeAI answer mode. Screenshots and masked image crops use `auto/coding:free` without changing the text or speech selection. The old separate vision selection is ignored. **Check Coding limits** optionally requests the [catalog](https://www.freeai.com/openapi.json) using your saved key. A fresh compatible listing can lower the screenshot output budget for up to six hours. The check sends no image. Actual image support depends on the upstream route. A failed request never silently changes provider or resends the image.
+
+If FreeAI reaches its output limit before showing text, open **Session details**. When FreeAI reports a reasoning count, the output figure includes those tokens. Complex questions can use most of the budget before the first word appears. For a smaller answer, ask for the result alone. For more room, choose a higher **Response style** on Home with **Limit cloud usage** off before starting a session.
 
 **Preview area → Read text on this PC** runs Windows OCR on the masked crop. Review and edit the text, then send only the text and question to FreeAI. No image, source attachment, previous turns or session notes accompany that request. Requires Windows PowerShell and an installed Windows OCR language. Extraction errors keep the image local.
 

@@ -1384,6 +1384,24 @@ export class ContextHaloApp extends LitElement {
         `;
     }
 
+    formatTokenUsage(usage) {
+        if (!usage) return 'unavailable';
+        const parts = [];
+        const count = n => Number.isSafeInteger(n) && n >= 0;
+        const format = n => n.toLocaleString('en-US');
+        const { inputTokens, outputTokens, thinkingTokens, totalTokens } = usage;
+        if (count(inputTokens)) parts.push(format(inputTokens) + ' input');
+        // FreeAI counts reasoning in completion_tokens. Gemini reports it separately.
+        const included = this.providerMode === 'freeai' && count(outputTokens) && count(thinkingTokens);
+        if (count(outputTokens)) {
+            const detail = included ? ' (including ' + format(thinkingTokens) + ' reasoning)' : '';
+            parts.push(format(outputTokens) + ' output' + detail);
+        }
+        if (count(thinkingTokens) && !included) parts.push(format(thinkingTokens) + ' reasoning');
+        if (count(totalTokens)) parts.push(format(totalTokens) + ' total');
+        return parts.join(', ') || 'unavailable';
+    }
+
     renderSessionDetails() {
         return html`<dialog class="session-details" aria-labelledby="session-details-title">
             <div class="details-header session-actions"><h2 id="session-details-title">Session details</h2>
@@ -1438,7 +1456,7 @@ export class ContextHaloApp extends LitElement {
                     return html`<h3>${operation === 'text' ? 'Latest message' : 'Latest screen analysis'}</h3>
                         <p>${owner.model || 'Selected model'} · ${owner.outcome}. First text: ${metrics.firstTextMs === null ? 'unavailable' : `${(metrics.firstTextMs / 1000).toFixed(2)} s`}. Total: ${(metrics.totalMs / 1000).toFixed(2)} s (including queue and retries).</p>
                         ${metrics.contextTrimmed ? html`<p role="status">Some optional context did not fit this local model. Shorten the notes or clipboard and ask again.</p>` : ''}
-                        <p>Provider-reported tokens: ${Object.entries(metrics.usage || {}).map(([key, value]) => `${key}: ${value}`).join(', ') || 'unavailable'}. Token counts are not a billing estimate.</p>`;
+                        <p>Provider-reported tokens: ${this.formatTokenUsage(metrics.usage)}. Token counts are not a billing estimate.</p>`;
                 })}
                 ${this.renderLocalRuntimeDetails()}
                 ${this.searchState.liveReason ? html`<p>Live Search: ${this.searchState.liveReason}</p>` : ''}

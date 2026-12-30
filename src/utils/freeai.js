@@ -166,13 +166,21 @@ async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImp
     let text = '';
     let reportedModel = null;
     let finish;
+    let reasoningOnly = 0;
     const streamError = (code, reason) => providerError(response, image, code, reason, retryTiming(response, code === 'task_limit'));
     for await (const event of readSseJson(response.body, signal, streamError)) {
         if (validModelId(event.model) && event.model !== apiKey) reportedModel = event.model;
-        if (event.usage) onUsage?.(event.usage);
+        if (event.usage) {
+            onUsage?.(event.usage);
+            const { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: totalTokens } = event.usage;
+            const count = event.usage.completion_tokens_details?.reasoning_tokens;
+            const thinkingTokens = Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(outputTokens) && count <= outputTokens
+                ? count : undefined;
+            reasoningOnly = thinkingTokens > 0 && thinkingTokens === outputTokens ? thinkingTokens : 0;
+            recordRequestUsage({ inputTokens, outputTokens, thinkingTokens, totalTokens });
+        }
         const choice = event.choices?.[0];
         if (choice?.finish_reason != null) finish = choice.finish_reason;
-        if (event.usage) recordRequestUsage({ inputTokens: event.usage.prompt_tokens, outputTokens: event.usage.completion_tokens, totalTokens: event.usage.total_tokens });
         const delta = choice?.delta?.content;
         if (typeof delta !== 'string' || !delta) continue;
         text += delta;
@@ -180,6 +188,12 @@ async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImp
         onText(text, reportedModel);
     }
     signal?.throwIfAborted();
+    if (finish === 'length' && !text.trim()) {
+        const detail = reasoningOnly ? ' Reasoning used all ' + reasoningOnly.toLocaleString('en-US') + ' output tokens.' : '';
+        const message = 'FreeAI reached its output limit before returning visible text.' + detail
+            + ' Ask for just the result. For the next session, check “Response style” and “Limit cloud usage” on Home. No answer was saved.';
+        throw new FreeAiError(message, 'incomplete', { httpStatus: response.status, streamError: true });
+    }
     try { assertChatCompletionOutcome(finish, 'freeai', true); }
     catch (error) { throw new FreeAiError(error.message, 'incomplete'); }
     if (!text.trim()) throw new FreeAiError('FreeAI returned an empty answer. Try a narrower question.', 'empty-response');

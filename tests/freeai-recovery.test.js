@@ -389,3 +389,73 @@ test('FreeAI respects 503 Retry-After across text and screenshots and permits an
     assert.equal((await f.call('send-image-content', card)).success, true);
     assert.equal(calls, 2);
 });
+
+function reasoningReply({ finish, text = '', output = 2048, reasoning }) {
+    const event = payload => 'data: ' + JSON.stringify(payload) + '\n\n';
+    return new Response(event({ choices: [{ delta: { reasoning_content: 'private reasoning' } }] })
+        + chunk(text, finish)
+        + event({ choices: [], usage: { prompt_tokens: 3856, completion_tokens: output, total_tokens: 3856 + output,
+            completion_tokens_details: { reasoning_tokens: reasoning } } }) + done);
+}
+
+test('a Balanced FreeAI screen can finish after more than 2048 reasoning tokens without resending the image', async t => {
+    let calls = 0;
+    const f = await session(t, async (_, init) => {
+        calls++;
+        const cap = JSON.parse(init.body).max_tokens;
+        return cap < 2600 ? reasoningReply({ finish: 'length', output: cap, reasoning: cap })
+            : reasoningReply({ finish: 'stop', text: '24', output: 2600, reasoning: 2599 });
+    });
+    const result = await f.call('send-image-content', { data: jpeg, prompt: 'Solve the example.' });
+    assert.equal(result.success, true, result.error);
+    assert.equal(calls, 1);
+    assert.equal(result.text, '24');
+    assert.equal(result.metrics.usage.thinkingTokens, 2599);
+    assert.equal(f.events.filter(([name]) => name === 'save-screen-analysis').length, 1);
+    assert.doesNotMatch(JSON.stringify([result, f.events, f.diagnostics]), /private reasoning/);
+});
+
+test('a FreeAI length finish before visible text explains confirmed reasoning usage without guessing or saving', async t => {
+    let calls = 0;
+    const counts = [2048, undefined, -1, 2049, 'untrusted'];
+    const f = await session(t, async () => reasoningReply({ finish: 'length', reasoning: counts[calls++] }));
+    for (const count of counts) {
+        const result = await f.call('send-image-content', { data: jpeg, prompt: 'Read the code.' });
+        assert.equal(result.failure.category, 'incomplete');
+        assert.equal(result.metrics.firstTextMs, null);
+        assert.equal(result.metrics.usage.outputTokens, 2048);
+        assert.equal(result.metrics.usage.totalTokens, 5904);
+        assert.match(result.error, /before .*text/i);
+        if (count === 2048) {
+            assert.match(result.error, /reasoning.*2,048/i);
+            assert.equal(result.metrics.usage.thinkingTokens, 2048);
+        } else {
+            assert.doesNotMatch(result.error, /reasoning/i);
+            assert.equal(result.metrics.usage.thinkingTokens, undefined);
+        }
+        assert.doesNotMatch(JSON.stringify(result), /untrusted|private reasoning/);
+    }
+    assert.equal(calls, counts.length);
+    assert.ok(!f.events.some(([name]) => ['new-response', 'update-response', 'save-screen-analysis'].includes(name)));
+    assert.doesNotMatch(JSON.stringify([f.events, f.diagnostics]), /private reasoning|untrusted/);
+});
+
+test('FreeAI diagnostics show reasoning as part of the output count without adding it to the total', t => {
+    const app = hud(t);
+    const owner = app._beginRequest('screen', {});
+    app._finishRequest(owner, { success: true, model: 'auto/coding:free',
+        metrics: { firstTextMs: 19099, totalMs: 21602, usage: { inputTokens: 1257, outputTokens: 5635, thinkingTokens: 4741, totalTokens: 6892 } } });
+    const details = String(app.renderSessionDetails());
+    assert.match(details, /5,635 output \(including 4,741 reasoning\)/);
+    assert.match(details, /6,892 total/);
+    assert.doesNotMatch(details, /thinkingTokens/);
+});
+
+test('reasoning remains separate for Gemini and missing counts are never estimated', t => {
+    const app = hud(t);
+    assert.equal(app.formatTokenUsage({}), 'unavailable');
+    assert.equal(app.formatTokenUsage({ outputTokens: 14 }), '14 output');
+    app.providerMode = 'byok';
+    assert.equal(app.formatTokenUsage({ inputTokens: 7, outputTokens: 3, thinkingTokens: 2, totalTokens: 12 }),
+        '7 input, 3 output, 2 reasoning, 12 total');
+});
