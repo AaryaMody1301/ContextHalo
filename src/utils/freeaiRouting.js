@@ -56,6 +56,20 @@ function freeAiVisionCatalog(body) {
     return { provider: 'freeai', vision };
 }
 
+// FreeAI shares one output budget between internal reasoning and visible text.
+// Omit both fields unless the user opted into a cap. The benchmark runs outside
+// the app's fetch middleware and uses the same policy.
+function applyFreeAiOutputPolicy(request, usageGuard, catalogLimit) {
+    delete request.max_tokens;
+    delete request.max_completion_tokens;
+    if (usageGuard === true) {
+        const cap = 1024;
+        request.max_tokens = Number.isSafeInteger(catalogLimit) && catalogLimit > 0 ? Math.min(cap, catalogLimit) : cap;
+        if (request.model === ROUTES.reasoning) request.reasoning_effort = 'low';
+    }
+    return request;
+}
+
 function validFreeAiSetting(key, value) {
     switch (key) {
         case 'freeaiRoute': return freeAiModes.includes(value);
@@ -67,4 +81,4 @@ function validFreeAiSetting(key, value) {
     }
 }
 
-module.exports = { FREEAI_CHAT_URL, FREEAI_MODELS_URL, ROUTES, textRoute, validModelId, freeAiVisionCatalog, validFreeAiSetting };
+module.exports = { FREEAI_CHAT_URL, FREEAI_MODELS_URL, ROUTES, textRoute, validModelId, freeAiVisionCatalog, applyFreeAiOutputPolicy, validFreeAiSetting };

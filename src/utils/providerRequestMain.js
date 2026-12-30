@@ -4,7 +4,7 @@ const { createGroqBudget } = require('./usageGuard');
 const { explicitCalculation, followUpCalculation } = require('./localFollowUp');
 const { fitLocalRequest } = require('./localRequestBudget');
 const MISTRAL_MODELS = require('./mistralModels.json');
-const { FREEAI_CHAT_URL } = require('./freeaiRouting');
+const { FREEAI_CHAT_URL, applyFreeAiOutputPolicy } = require('./freeaiRouting');
 const { formatGroqMessages } = require('./groqRequestPolicy');
 const { augmentMessages } = require('./knowledgeRagMain');
 const { appendPackToMessages } = require('./sessionPackMain');
@@ -107,14 +107,7 @@ function composeChatRequest(kind, init, body, preferences) {
     if (kind === 'local-text' || kind === 'local-image') request.temperature = 0;
     if (kind === 'local-text') addLocalRules(request.messages);
 
-    if (freeai) {
-        // Leave room for reasoning on the free route. Groq counters only apply to Groq calls.
-        const conserve = preferences.usageGuard === true || preferences.responseMode === 'instant';
-        const budget = conserve ? 1024 : preferences.responseMode === 'detailed' ? 4096 : 2048;
-        const limit = init.contextHaloOutputLimit;
-        request.max_tokens = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, budget) : budget;
-        if (conserve && request.model === 'auto/reasoning:free') request.reasoning_effort = 'low';
-    }
+    if (freeai) applyFreeAiOutputPolicy(request, preferences.usageGuard, init.contextHaloOutputLimit);
     if (kind.startsWith('mistral-')) {
         const budget = MISTRAL_MODELS.find(model => model.id === request.model)?.maxOutputTokens || 2048;
         request.max_tokens = budget > 2048 ? budget : Math.min(Number(request.max_tokens) || budget, budget);

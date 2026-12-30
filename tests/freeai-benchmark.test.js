@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { freeAiBenchmarkOptions, runProviderBenchmark } = require('../src/utils/providerBenchmark');
 const { clearProviderModelCache } = require('../src/utils/providerModelRegistry');
 
-async function run(t, response, screen = 'vendor/verified') {
+async function run(t, response, usageGuard = false) {
     const calls = [];
     let checks = 0;
     t.after(() => clearProviderModelCache('freeai'));
@@ -18,7 +18,7 @@ async function run(t, response, screen = 'vendor/verified') {
         calls.push(JSON.parse(init.body));
         return response(calls.length - 1);
     });
-    const report = await runProviderBenchmark({ ...freeAiBenchmarkOptions('synthetic-key', screen), image: 'synthetic-invoice' });
+    const report = await runProviderBenchmark({ ...freeAiBenchmarkOptions('synthetic-key', usageGuard), image: 'synthetic-invoice' });
     assert.doesNotMatch(JSON.stringify(report), /synthetic-key|synthetic-invoice|19 February|sensitive text/);
     return { calls, checks, rows: report.results };
 }
@@ -33,15 +33,16 @@ test('explicit FreeAI benchmark sends three synthetic text tasks and one Coding 
     assert.deepEqual(calls.map(c => c.model), ['auto/chat:free', 'auto/coding:free', 'auto/reasoning:free', 'auto/coding:free']);
     assert.equal(checks, 0);
     assert.equal(calls.filter(c => JSON.stringify(c).includes('synthetic-invoice')).length, 1);
-    assert.ok(calls.every(c => c.max_tokens <= 1024));
+    assert.ok(calls.every(c => !Object.hasOwn(c, 'max_tokens') && !Object.hasOwn(c, 'max_completion_tokens')));
     assert.ok(rows.every(r => r.fixturePassed && r.reportedModel === 'actual/fixture' && r.usage.total_tokens === 12
         && Number.isFinite(r.firstTextMs) && r.totalMs >= r.firstTextMs && !r.answer));
 });
 
-test('the benchmark keeps Coding for images when a legacy selection is missing', async t => {
-    const { calls, checks, rows } = await run(t, answer, '');
+test('the guarded benchmark caps all four cases and keeps Coding for images', async t => {
+    const { calls, checks, rows } = await run(t, answer, true);
     assert.equal(calls.length, 4);
     assert.equal(calls[3].model, 'auto/coding:free');
+    assert.ok(calls.every(c => c.max_tokens === 1024 && !Object.hasOwn(c, 'max_completion_tokens')));
     assert.equal(checks, 0);
     assert.equal(rows[3].status, 'completed');
 });

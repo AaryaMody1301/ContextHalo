@@ -286,6 +286,9 @@ async function rendererBehaviorSmoke() {
         verify((await api.storage.getPreferences()).providerMode === 'freeai' && speech?.value === 'local'
             && home.shadowRoot.querySelector('#whisper-model') && home.shadowRoot.querySelector('#provider-api-key')?.type === 'password'
             && !home._freeaiShareContext, 'FreeAI defaults to local Whisper and private session notes');
+        const guardPanel = home.shadowRoot.querySelector('.usage-guard');
+        verify(guardPanel && getComputedStyle(guardPanel).backgroundColor === getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim(),
+            'Cloud usage guidance retains a readable backing on transparent Home');
         const routing = home.shadowRoot.querySelector('#freeai-route');
         const review = home.shadowRoot.querySelector('#freeai-review');
         verify(routing?.value === 'coding' && !review?.checked, 'FreeAI preserves Coding and the existing speech default');

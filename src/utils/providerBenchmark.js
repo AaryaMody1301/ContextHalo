@@ -21,11 +21,11 @@ const CASES = Object.freeze([
     { id: 'screen-code', screen: true, prompt: 'Read the code in the image. What integer is assigned to RETRIES? Return the integer only.', expected: '^\\s*3\\s*$' },
     { id: 'screen-missing', screen: true, prompt: 'What is the invoice due date? If it is not shown, say not shown.', expected: '^\\s*(?:not (?:shown|provided|specified|visible)|unknown)[.]?\\s*$' },
 ]);
-function freeAiBenchmarkOptions(key) {
+function freeAiBenchmarkOptions(key, usageGuard = false) {
     const { ROUTES } = require('./freeaiRouting');
     const fixture = id => CASES.find(item => item.id === id);
     return {
-        providers: [{ id: 'freeai', key, screen: ROUTES.coding }],
+        providers: [{ id: 'freeai', key, screen: ROUTES.coding, usageGuard: usageGuard === true }],
         cases: [
             { ...fixture('context'), model: ROUTES.chat },
             { ...fixture('exact-code'), model: ROUTES.coding },
@@ -67,7 +67,7 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
         const { streamFreeAi } = require('./freeai');
         const content = item.screen ? [{ type: 'text', text: item.prompt },
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } }] : item.prompt;
-        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen),
+        return streamFreeAi({ apiKey: provider.key, requestedModel: model, image: Boolean(item.screen), usageGuard: provider.usageGuard,
             messages: [{ role: 'user', content }], signal, fetchImpl: fetch, onUsage,
             onText: text => { if (text.trim()) onText(text); } });
     }

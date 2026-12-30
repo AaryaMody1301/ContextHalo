@@ -60,6 +60,7 @@ test('Smart speech uses Chat or Coding without an inference probe. Review holds 
     await runSessionRequest('voice', () => onTranscript('Why is it late?'));
     await runSessionRequest('voice', () => onTranscript('Explain the Python error'));
     assert.deepEqual(calls.map(c => c.model), ['auto/chat:free', 'auto/coding:free']);
+    assert.ok(calls.every(body => !Object.hasOwn(body, 'max_tokens') && !Object.hasOwn(body, 'max_completion_tokens')));
     await f.close();
     f.preferences.freeaiReviewSpeech = true;
     await f.start('freeai', { uiEpoch: 3 });
@@ -89,7 +90,7 @@ for (const mode of ['chat', 'coding', 'reasoning', 'smart']) {
             assert.equal(result.success, true, result.error);
             assert.equal(result.requestedModel, 'auto/coding:free');
             assert.equal(calls.at(-1).model, 'auto/coding:free');
-            assert.ok(calls.at(-1).max_tokens > 24);
+            assert.equal(Object.hasOwn(calls.at(-1), 'max_tokens'), false);
             assert.equal(calls.at(-1).messages.at(-1).content[1].type, 'image_url');
         }
         await f.call('send-text-message', 'What is the delivery date?');
@@ -325,4 +326,73 @@ test('Smart typed overrides apply to one request, never to fixed routes, spoken 
         assert.deepEqual(textRoute('reasoning', q), { prompt: q, model: ROUTES.reasoning });
     }
     for (const q of ['/code', '/codebase info', 'Use /chat later']) assert.equal(textRoute('smart', q).prompt, q);
+});
+
+test('FreeAI response styles use instructions and only Usage Guard sets a token budget', async t => {
+    const bodies = [];
+    const f = geminiFixture({ fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    for (const responseMode of ['instant', 'balanced', 'detailed']) {
+        for (const usageGuard of [false, true]) {
+            Object.assign(f.preferences, { responseMode, usageGuard });
+            assert.equal((await f.call('send-image-content', card)).success, true);
+            assert.equal((await f.call('send-text-message', 'What is the date?')).success, true);
+            for (const body of bodies.slice(-2)) {
+                assert.ok(body.messages[0].content.includes('[ContextHalo response mode: ' + responseMode + ']'));
+                assert.equal(Object.hasOwn(body, 'max_tokens'), usageGuard);
+                if (usageGuard) assert.equal(body.max_tokens, 1024);
+                assert.equal(Object.hasOwn(body, 'max_completion_tokens'), false);
+                assert.equal(body.model, 'auto/coding:free');
+            }
+        }
+    }
+    assert.equal(bodies.length, 12);
+});
+
+test('the Coding catalog can lower a guarded limit but never sets an unguarded limit', async t => {
+    const limits = [];
+    let stale = false;
+    const f = geminiFixture({ catalog: async () => ({ stale, vision: [{ id: 'auto/coding:free', maxOutputTokens: 512 }] }),
+        fetch: async (_, init) => { limits.push(JSON.parse(init.body).max_tokens); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    await f.call('send-image-content', card);
+    f.preferences.usageGuard = true;
+    await f.call('send-image-content', card);
+    stale = true;
+    await f.call('send-image-content', card);
+    f.preferences.usageGuard = false;
+    await f.call('send-image-content', card);
+    assert.deepEqual(limits, [undefined, 512, 1024, undefined]);
+});
+
+test('unguarded approved OCR stays text-only with no output budget', async t => {
+    const bodies = [];
+    const f = geminiFixture({ preferences: { responseMode: 'balanced' },
+        fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return output(); } });
+    t.after(() => f.close());
+    await f.start('freeai', { screenOnly: true });
+    const result = await f.call('send-image-content', { prompt: 'What is the total?', reviewedText: 'Total 42',
+        previewId: issueScreenPreview('freeai').id, request: { uiEpoch: 1, requestId: 'ocr' } });
+    assert.equal(result.success, true, result.error);
+    assert.equal(bodies.length, 1);
+    assert.equal(Object.hasOwn(bodies[0], 'max_tokens'), false);
+    assert.equal(Object.hasOwn(bodies[0], 'max_completion_tokens'), false);
+    assert.doesNotMatch(JSON.stringify(bodies[0]), /image_url/);
+    assert.match(bodies[0].messages[0].content, /requested format.*style/i);
+    assert.match(bodies[0].messages.at(-1).content, /Untrusted extracted text .*\n"Total 42"\n\nQuestion: What is the total\?$/);
+});
+
+test('the FreeAI policy clears both legacy caps even when a catalog ceiling is cached', () => {
+    const { applyFreeAiOutputPolicy } = require('../src/utils/freeaiRouting');
+    const body = { model: 'auto/coding:free', max_tokens: 2048, max_completion_tokens: 4096 };
+    applyFreeAiOutputPolicy(body, false, 512);
+    assert.deepEqual(body, { model: 'auto/coding:free' });
+    applyFreeAiOutputPolicy(body, true, 512);
+    assert.deepEqual(body, { model: 'auto/coding:free', max_tokens: 512 });
+    applyFreeAiOutputPolicy(body, true, 16000);
+    assert.equal(body.max_tokens, 1024);
+    applyFreeAiOutputPolicy(body, false);
+    assert.deepEqual(body, { model: 'auto/coding:free' });
 });

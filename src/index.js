@@ -125,6 +125,10 @@ app.whenReady().then(async () => {
         const path = require('node:path');
         const directory = path.resolve(process.env.CONTEXTHALO_BENCHMARK_DIR || path.join(storage.getConfigDir(), 'benchmarks', String(Date.now())));
         benchmarkDirectory = directory;
+        const freeaiOnly = process.argv.includes('--freeai-only');
+        let usageGuard;
+        try { if (freeaiOnly) usageGuard = storage.getPreferences(true).usageGuard === true; }
+        catch { recordBenchmarkProgress('preferences-failed'); clearTimeout(benchmarkStartupGuard); app.exit(1); return; }
         let image;
         try { image = await require('./utils/providerBenchmarkFixture').createSyntheticScreenshot({ onStage: recordBenchmarkProgress }); }
         catch { recordBenchmarkProgress('fixture-failed'); clearTimeout(benchmarkStartupGuard); app.exit(1); return; }
@@ -132,8 +136,8 @@ app.whenReady().then(async () => {
         const worker = require('electron').utilityProcess.fork(path.join(__dirname, 'utils/providerBenchmarkWorker.js'));
         let finished = false;
         const guard = setTimeout(() => { worker.kill(); app.exit(1); }, 30 * 60 * 1000);
-        const payload = process.argv.includes('--freeai-only') ? {
-            freeaiOnly: true, image, directory,
+        const payload = freeaiOnly ? {
+            freeaiOnly, usageGuard, image, directory,
             key: fixtureOnly ? '' : storage.getFreeAiApiKey(),
         } : { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
             localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };

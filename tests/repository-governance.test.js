@@ -190,6 +190,7 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.equal(allowed({ version: '1.0.1' }), false, 'patch releases require explicit promotion');
     assert.equal(allowed({ version: '1.1.2' }), false, '1.1.2 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.4' }), false, '1.1.4 requires explicit promotion');
+    assert.equal(allowed({ version: '1.1.5' }), false, '1.1.5 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.3' }), false, '1.1.3 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.1' }), false, '1.1.1 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.0' }), false, '1.1.0 requires explicit promotion');
@@ -256,6 +257,7 @@ test('verified release notes follow the exact portable version without a per-rel
         ['0.9.0', 'PHASE_10_V0_9_RELEASE_NOTES'], ['1.0.0', 'RELEASE_1_0'],
         ['1.0.1', 'RELEASE_1_0_1'], ['1.0.2', 'RELEASE_1_0_2'], ['1.1.0', 'RELEASE_1_1'],
         ['1.1.1', 'RELEASE_1_1_1'], ['1.1.2', 'RELEASE_1_1_2'], ['1.1.3', 'RELEASE_1_1_3'], ['1.1.4', 'RELEASE_1_1_4'],
+        ['1.1.5', 'RELEASE_1_1_5'],
     ]) {
         const notes = releaseNotesPath('v' + version + '-portable.571');
         assert.equal(notes, 'docs/' + file + '.md');
