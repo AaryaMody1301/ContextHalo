@@ -518,6 +518,7 @@ export class AssistantView extends LitElement {
         freeaiShareContext: { type: Boolean },
         onOpenKnowledge: { attribute: false },
         responses: { type: Array },
+        previousAnswer: { type: Boolean },
         incomplete: { type: Boolean },
         receiving: { type: Boolean },
         currentResponseIndex: { type: Number },
@@ -1191,7 +1192,7 @@ export class AssistantView extends LitElement {
         const { command, label, needsAnswer } = this.primaryAction();
         const textIssue = this.sendError || this.textFailure?.message;
         const screenIssue = this.analysisError || this.screenFailure?.message;
-        const previous = this.responses.length && !this.incomplete && (textIssue || screenIssue || this.notice || this.sending || this.isAnalyzing);
+        const previous = this.previousAnswer && !this.incomplete && (textIssue || screenIssue || this.notice || this.sending || this.isAnalyzing);
         const route = this.answerRoute;
         const model = !route ? '' : route.reportedModel !== undefined
             ? `Requested ${route.requestedModel} · Reported ${route.reportedModel || 'undisclosed'}` : `Model · ${route.requestedModel}`;

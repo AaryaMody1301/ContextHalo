@@ -244,3 +244,33 @@ test('a failed review cannot be mistaken for a typed message after the user disc
     assert.equal(view.sendError, '');
     assert.equal(view.pendingSpeech, null);
 });
+
+test('an unrelated failure never labels a newly completed answer as previous', () => {
+    const app = workspace();
+    app.addNewResponse('Earlier answer', { requestId: 'one' });
+    const text = app._beginRequest('text', { text: 'Question' });
+    app._finishRequest(text, { success: false, error: 'Message timeout' });
+    assert.equal(app.isPreviousAnswer, true);
+    const screen = app._beginRequest('screen', {});
+    app.addNewResponse('Fresh screen answer', screen);
+    app._finishRequest(screen, { success: true });
+    assert.equal(app.currentResponseIndex, 1);
+    assert.equal(app.requestError.operation, 'text');
+    assert.equal(app.isPreviousAnswer, false);
+});
+
+test('an answer-specific command stays on the selected answer until its own result arrives', async () => {
+    const { app, context } = appFixture();
+    app.addNewResponse('First', { requestId: 'one' });
+    app.addNewResponse('Second', { requestId: 'two' });
+    app.currentResponseIndex = 0;
+    context.window.contextHalo = { sendTextMessage: async (_, metadata) => {
+        assert.equal(app.currentResponseIndex, 0);
+        assert.equal(metadata.answerId, 'one');
+        app.addNewResponse('Shortened first', metadata);
+        return { success: true };
+    } };
+    const result = await app.handleSendText('Shorten', undefined, { quick: true, answerId: 'one' });
+    assert.equal(result.success, true);
+    assert.equal(app.currentResponseIndex, 2);
+});

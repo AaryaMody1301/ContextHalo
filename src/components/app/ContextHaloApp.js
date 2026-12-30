@@ -388,9 +388,10 @@ export class ContextHaloApp extends LitElement {
         const owner = {
             operation, uiEpoch: this._uiSessionEpoch || 0,
             requestId: `ui-${this._uiSessionEpoch || 0}-${++this._requestSequence}`,
-            sequence: this._requestSequence, retry,
+            sequence: this._requestSequence, retry, priorCount: this.responses.length,
         };
         this._requestOwners[operation] = owner;
+        this.requestUpdate();
         if (this._detailMessage?.operation === operation) this._detailMessage = null;
         if (this._requestErrors[operation]) {
             delete this._requestErrors[operation];
@@ -497,6 +498,12 @@ export class ContextHaloApp extends LitElement {
             this._checkStart(epoch);
             return result;
         } finally { signal?.removeEventListener('abort', onAbort); }
+    }
+
+    get isPreviousAnswer() {
+        // A later successful card is independent of an earlier failure in the other lane.
+        return this.currentResponseIndex >= 0 && Object.values(this._requestOwners).some(owner =>
+            owner.outcome !== 'success' && this.currentResponseIndex < owner.priorCount);
     }
 
     get currentResponseIncomplete() {
@@ -894,8 +901,8 @@ export class ContextHaloApp extends LitElement {
         }
         // A failed speech submission must return to the current review. Never retain a replayable text snapshot.
         const owner = this._beginRequest('text', review ? { speech: review.requestId } : { text: message, draft, answerId, quick });
-        // A deliberate new question returns to latest; background updates do not.
-        this.currentResponseIndex = this.responses.length - 1;
+        // Keep the chosen answer in view until the follow-up actually produces a result.
+        if (!answerId) this.currentResponseIndex = this.responses.length - 1;
         this.requestUpdate();
         let result;
         try {
@@ -1072,6 +1079,7 @@ export class ContextHaloApp extends LitElement {
                         .screenFailure=${this._requestErrors.screen}
                         .shortcut=${this.shortcut}
                         .captureBlocked=${this.captureBlocked}
+                        .previousAnswer=${this.isPreviousAnswer}
                         .incomplete=${this.currentResponseIncomplete}
                         .receiving=${this.currentResponseIncomplete && Object.values(this._requestOwners).some(owner =>
                             owner.requestId === this._responseIds[this.currentResponseIndex] && !owner.outcome)}
