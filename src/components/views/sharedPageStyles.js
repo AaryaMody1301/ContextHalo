@@ -20,7 +20,7 @@ export const unifiedPageStyles = css`
         height: auto;
         overflow: visible;
         padding: 58px var(--space-lg) var(--space-lg);
-        background: transparent;
+        background: var(--bg-app);
     }
 
     .unified-wrap {
@@ -43,6 +43,10 @@ export const unifiedPageStyles = css`
     .page-subtitle {
         color: var(--text-muted);
         font-size: var(--font-size-sm);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
     }
 
     .surface {

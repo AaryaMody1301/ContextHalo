@@ -383,3 +383,16 @@ test('a final flush asks for a portable checkpoint even after the main process a
         assert.deepEqual(writes[1].liveTranscript.map(item => item.text), ['At close']);
     } finally { dispose(); }
 });
+
+test('ordered transcript append avoids rescanning previous entries and preserves rolling snapshots', () => {
+    const { api } = rendererModule('src/utils/realtimeContextRenderer.js', ['mergeByTimestamp'], {});
+    const first = Array.from({ length: 1000 }, (_, i) => ({ provider: 'local', text: 'line ' + i, timestamp: i }));
+    const latest = { provider: 'local', text: 'current', timestamp: 5000 };
+    const next = api.mergeByTimestamp(first, [latest]);
+    assert.equal(first[0].timestamp, 0);
+    assert.equal(next[0].timestamp, 1);
+    assert.equal(next.length, 1000);
+    assert.equal(api.mergeByTimestamp(next, [latest]), next);
+    const older = api.mergeByTimestamp(next, [{ ...latest, text: 'late', timestamp: 4500 }]);
+    assert.equal(older.at(-2).text, 'late');
+});

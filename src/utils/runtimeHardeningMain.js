@@ -174,6 +174,7 @@ function queueGroqUtterance(event, state) {
 
     runSessionRequest('voice', async () => {
             state.submitted = true;
+            mainRenderer()?.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch, state: 'transcribing' });
             const transcript = await transcribeGroqUtterance(Buffer.concat(state.chunks), state.sampleRate);
             assertCurrentRequest();
             if (!transcript) return;
@@ -188,6 +189,7 @@ function queueGroqUtterance(event, state) {
             const renderer = mainRenderer();
             if (renderer) {
                 if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
+                else publishVoiceState(null);
                 if (error.failure) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
                 renderer.send('update-status', (groqTranscriptionOnly ? 'Voice error: ' : 'Groq voice error: ') + error.message);
             }

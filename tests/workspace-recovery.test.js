@@ -159,3 +159,63 @@ test('selected-answer IPC rejects unknown answers before asking the provider and
     assert.equal((await send('fourth', 'first')).success, true);
     assert.match(f.generated.at(-1).config.systemInstruction, /Selected answer/);
 });
+
+test('profile defaults are stable, do not send on launch, and silent sessions give no listening instructions', async () => {
+    const { Target } = componentClass('src/components/views/AssistantView.js', 'AssistantView', { expandQuickCommand: text => text });
+    const sent = [];
+    for (const [profile, action] of Object.entries({ assistant: '/explain', interview: '/shorter', presentation: '/shorter', meeting: '/recap',
+        sales: '/questions', negotiation: '/decisions', exam: '/explain' })) {
+        const view = Object.assign(new Target(), { selectedProfile: profile, audioOff: true });
+        assert.doesNotMatch(view.getCurrentResponse(), /live audio/i);
+        assert.equal(view.primaryAction().command, action);
+        Object.assign(view, { answerId: 'selected', draft: 'private draft', onSendText: async (text, _, intent) => {
+            sent.push([text, intent.answerId]); return { success: true };
+        } });
+        await view.runQuickCommand(action);
+        assert.deepEqual(sent.at(-1), [action, ['/shorter', '/explain'].includes(action) ? 'selected' : undefined]);
+        assert.equal(view.draft, 'private draft');
+    }
+    assert.equal(sent.length, 7);
+});
+
+test('saved size is applied before the first answer without opening Settings', async () => {
+    const styles = new Map();
+    const { app, api } = appFixture({ globals: { document: { documentElement: { style: { setProperty: (k, v) => styles.set(k, v) } } } } });
+    api.storage.getPreferences = async () => ({ fontSize: 28 });
+    await app._loadFromStorage();
+    assert.equal(styles.get('--response-font-size'), '28px');
+});
+
+test('listening, transcription, speech approval, paused capture and silent mode are distinct', () => {
+    const app = workspace();
+    app.providerState = 'ready';
+    app.providerMode = 'freeai';
+    app._freeaiSpeech = 'groq';
+    Object.assign(app.captureState, { audioReady: true, microphone: true, system: true, audioMode: 'both' });
+    assert.match(app.sessionStatusSummary(), /mic.*speaker/i);
+    app.setVoiceState({ provider: 'groq', uiEpoch: 0, state: 'transcribing' });
+    assert.match(app.sessionStatusSummary(), /transcribing/i);
+    app.pendingSpeech = { text: 'test' };
+    assert.match(app.sessionStatusSummary(), /transcription paused/i);
+    app.capturePaused = true;
+    assert.match(app.sessionStatusSummary(), /capture paused/i);
+    app.capturePaused = false;
+    app.pendingSpeech = null;
+    app._screenOnly = true;
+    assert.match(app.sessionStatusSummary(), /audio off/i);
+});
+
+test('Help describes all registered shortcuts and flags failed registration', async () => {
+    const { Target } = componentClass('src/components/views/HelpView.js', 'HelpView', {
+        unifiedPageStyles: [], contextHalo: { storage: { getShortcutState: async () => ({
+            success: true, data: { nextStep: 'Alt+X', emergencyErase: 'Alt+Shift+E' }, conflicts: { nextStep: 'in use' },
+        }) } },
+    });
+    const help = new Target();
+    await help._loadKeybinds();
+    const page = String(help.render());
+    assert.match(page, /Emergency Erase/);
+    assert.match(page, /Unavailable/);
+    assert.match(page, />X</);
+    assert.equal((page.match(/class="shortcut-row"/g) || []).length, 12);
+});

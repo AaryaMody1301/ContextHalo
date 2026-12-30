@@ -97,3 +97,21 @@ test('late history/detail loads cannot replace a newer selection or detached vie
     await tick(); const old = view.openSession('old'); await view.openSession('new'); release({ sessionId: 'old' });
     assert.equal(await old, false); assert.equal(view.selectedSessionId, 'new');
 });
+
+test('returning to a filtered history restores scroll and a surviving neighbor if the original disappeared', async () => {
+    const rows = Array.from({ length: 500 }, (_, i) => ({ sessionId: String(i), title: 'Demo ' + i, createdAt: i }));
+    const view = historyView({ getAllSessions: async () => rows, getSession: async sessionId => ({ sessionId }) });
+    await tick();
+    view.searchQuery = 'Demo';
+    const scroll = { scrollTop: 10500 };
+    view.parentElement = scroll;
+    let focus;
+    view.shadowRoot.querySelector = selector => selector.includes('400') ? null : { focus() { focus = selector; } };
+    await view.openSession('400');
+    scroll.scrollTop = 0;
+    view.sessions = rows.filter(row => row.sessionId !== '400');
+    await view.closeSession();
+    assert.equal(view.searchQuery, 'Demo');
+    assert.equal(scroll.scrollTop, 10500);
+    assert.match(focus, /401/);
+});

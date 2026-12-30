@@ -1,3 +1,4 @@
+import { PROFILE_LABELS } from '../../utils/workspaceProfilesRenderer.js';
 import { initRealtimeContext, refreshPreferences, resolveSessionId, flushSessionContext } from '../../utils/realtimeContextRenderer.js';
 import { loadContextState, refreshCaptureSources, saveSessionPack, persistPackToCurrentSession } from '../../utils/contextCaptureRenderer.js';
 import { openPanel, closePanel } from '../../utils/phase4Renderer.js';
@@ -151,6 +152,8 @@ export class ContextHaloApp extends LitElement {
             const [config, prefs] = await Promise.all([contextHalo.storage.getConfig(), contextHalo.storage.getPreferences()]);
 
             this.currentView = config.onboarded ? 'main' : 'onboarding';
+            const size = Math.min(32, Math.max(12, Number(prefs.fontSize) || 20));
+            document.documentElement?.style.setProperty('--response-font-size', `${size}px`);
             this.selectedProfile = prefs.selectedProfile || 'interview';
             this.selectedLanguage = prefs.selectedLanguage || 'en-US';
             this.selectedScreenshotInterval = prefs.selectedScreenshotInterval || '5';
@@ -369,13 +372,14 @@ export class ContextHaloApp extends LitElement {
         const matching = data?.provider === 'freeai' ? this.providerMode === 'freeai' && this._freeaiSpeech
             : data?.provider === 'groq' && (this.providerMode === 'groq' || this._usesGroqSpeech());
         if (!matching || data.uiEpoch !== this._uiSessionEpoch
-            || (!this.sessionActive && !this.isInitializing) || !['paused', 'ready'].includes(data.state)) return;
+            || (!this.sessionActive && !this.isInitializing) || !['paused', 'ready', 'transcribing'].includes(data.state)) return;
+        if (data.provider === 'groq') this._transcribing = data.state === 'transcribing';
         this.voiceError = data.state === 'paused' ? data.error || null : null;
         this._scheduleRecoveryRefresh();
     }
 
     refreshShortcuts(bindings = {}, conflicts = {}) {
-        this.shortcut = bindings?.nextStep || 'Ctrl+Enter';
+        this.shortcut = conflicts?.nextStep ? 'Shortcut unavailable' : bindings?.nextStep || 'Ctrl+Enter';
         this.visibilityShortcut = bindings?.toggleVisibility || 'Ctrl+\\';
         this.shortcutWarning = conflicts?.toggleVisibility ? 'Visibility shortcut unavailable. Use the notification-area icon or taskbar.' : '';
     }
@@ -683,6 +687,7 @@ export class ContextHaloApp extends LitElement {
         this._requestOwners = {};
         this._requestErrors = {};
         this.requestError = null;
+        this._transcribing = false;
         this._screenOnly = options.screenOnly === true;
         this._startEpoch = epoch;
         this._startController = new AbortController();
@@ -693,7 +698,7 @@ export class ContextHaloApp extends LitElement {
         return operation;
     }
 
-    async _prepareSession(epoch, options) {
+    async _prepareSession(epoch, { fromShortcut, ...options }) {
         this.startError = '';
         this.voiceError = null;
         this.providerError = null;
@@ -754,6 +759,15 @@ export class ContextHaloApp extends LitElement {
             this.currentView = 'assistant';
             this._setLifecycle('active', this._readyStatus());
             this._startTimer();
+            if (!fromShortcut) {
+                void this.updateComplete.then(async () => {
+                    const view = this.shadowRoot.querySelector('assistant-view');
+                    await view?.updateComplete;
+                    if (view?.isConnected && document.hasFocus?.() && !this.shadowRoot.querySelector('dialog[open]')) {
+                        view.shadowRoot.querySelector('#textInput')?.focus({ preventScroll: true });
+                    }
+                });
+            }
             return { success: true };
         } catch (error) {
             if (epoch !== this._uiSessionEpoch) return { success: false, cancelled: true };
@@ -1048,6 +1062,7 @@ export class ContextHaloApp extends LitElement {
                         .grounding=${this._responseGrounding[this.currentResponseIndex]}
                         .retryBlocked=${this.retryTime('text') > Date.now()}
                         .screenBlocked=${this.retryTime('screen') > Date.now()}
+                        .audioOff=${this._screenOnly || this.providerMode === 'mistral' || this.captureState.audioMode === 'off'}
                         .answerId=${this._responseIds[this.currentResponseIndex]}
                         .textFailure=${this._requestErrors.text}
                         .screenFailure=${this._requestErrors.screen}
@@ -1212,14 +1227,12 @@ export class ContextHaloApp extends LitElement {
     }
 
     renderLiveBar() {
-        const profileLabels = { interview: 'Interview workspace', meeting: 'Meeting workspace',
-            sales: 'Sales workspace', presentation: 'Presentation', negotiation: 'Negotiation', exam: 'Study workspace' };
         return html`
             <header class="live-bar">
                 <div class="live-bar-left">
                     <button type="button" aria-haspopup="dialog" @click=${this.confirmEndSession} title="End session and stop capture">End</button>
                 </div>
-                <div class="live-bar-center">${profileLabels[this._screenOnly ? 'assistant' : this.selectedProfile] || 'Session workspace'}</div>
+                <div class="live-bar-center">${PROFILE_LABELS[this._screenOnly ? 'assistant' : this.selectedProfile] || 'General assistant'}</div>
                 <div class="live-bar-right">
                     <span class="live-bar-text elapsed">${this.getElapsedTime()}</span>
                     <button type="button" @click=${() => this.handleHideToggle()} title=${`Hide without ending capture. Restore with ${this.visibilityShortcut}, the ContextHalo notification-area icon or the taskbar. ${this.shortcutWarning}`}>Hide</button>
@@ -1240,6 +1253,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerState !== 'ready' || this.providerError) return this._providerStatus();
         if (this._isClickThrough) return 'Click-through on - use visibility shortcut or tray to recover';
         if (this.isInitializing || this.captureState.state !== 'ready' || !this.captureState.screen || this.captureState.stallWarning) return this._captureStatus();
+        if (this.capturePaused) return this._captureStatus();
         if (this.pendingSpeech) return 'Review speech · transcription paused until you send or discard';
         if (this.providerMode === 'freeai' && this.requestRetryAt > Date.now()) {
             return `FreeAI paused until ${new Date(this.requestRetryAt).toLocaleTimeString()}`;
@@ -1248,8 +1262,14 @@ export class ContextHaloApp extends LitElement {
         if (this.voiceError?.operation === 'text') return 'Voice answer needs attention';
         if (this.voiceError) return this.voiceError.retryAt > Date.now()
             ? `Voice transcription paused until ${new Date(this.voiceError.retryAt).toLocaleTimeString()}` : 'Voice transcription needs attention';
-        return `${this._providerStatus()} · ${this.providerMode === 'mistral' || this.captureState.audioMode === 'off' || this._screenOnly ? 'audio off'
-            : this.captureState.audioReady ? 'audio active' : 'audio stopped'}`;
+        const provider = this._providerStatus();
+        const { microphone, system, audioReady, audioMode } = this.captureState;
+        if (this.providerMode === 'mistral' || audioMode === 'off' || this._screenOnly) return `${provider} · audio off`;
+        if (!audioReady) return `${provider} · audio stopped`;
+        if (this._transcribing || this.statusText === 'Transcribing...') return `${provider} · transcribing`;
+        const sources = [microphone || ['both', 'mic_only'].includes(audioMode) ? 'mic' : '',
+            system || ['both', 'speaker_only'].includes(audioMode) ? 'speakers' : ''].filter(Boolean);
+        return `${provider} · listening to ${sources.join(' + ') || 'audio'}`;
     }
 
     async openSessionDetails(message, operation) {
@@ -1349,6 +1369,8 @@ export class ContextHaloApp extends LitElement {
                 <button type="button" @click=${() => { this.closeSessionDetails(); this.handleHideToggle(); }}>Hide</button>
                 <button type="button" aria-haspopup="dialog" @click=${this.confirmEndSession}>End session</button></div>
             <div class="details-body" tabindex="0" aria-label="Session details">
+                ${this._responseRoutes?.[this.currentResponseIndex] ? html`<p>Current answer · ${this._responseRoutes[this.currentResponseIndex].requestedModel}
+                    ${this._responseRoutes[this.currentResponseIndex].reportedModel ? ' · Reported ' + this._responseRoutes[this.currentResponseIndex].reportedModel : ''}</p>` : ''}
                 <h3>Provider and capture</h3>
                 <p role="status">${this._providerStatus()}</p>
                 <p role="status">${this._captureStatus()}</p>

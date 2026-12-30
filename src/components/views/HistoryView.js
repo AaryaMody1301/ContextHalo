@@ -1,3 +1,4 @@
+import { PROFILE_LABELS } from '../../utils/workspaceProfilesRenderer.js';
 import '../GroundingSources.js';
 import { html, css, LitElement } from '../../assets/lit-core-3.3.3.min.js';
 import { unifiedPageStyles } from './sharedPageStyles.js';
@@ -63,6 +64,8 @@ export class HistoryView extends LitElement {
                 justify-content: space-between;
                 gap: var(--space-sm);
             }
+
+            .session-card:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
 
             .session-card:hover {
                 background: var(--bg-hover);
@@ -311,6 +314,8 @@ export class HistoryView extends LitElement {
     async openSession(sessionId) {
         const epoch = ++this._detailEpoch;
         this._retrySessionId = sessionId;
+        this._listScroll = this.parentElement?.scrollTop || 0;
+        this._listIndex = this.getFilteredSessions().findIndex(row => row.sessionId === sessionId);
         this.openingSession = sessionId;
         this.detailError = '';
         try {
@@ -339,7 +344,11 @@ export class HistoryView extends LitElement {
         this.selectedSessionId = null;
         this.activeTab = 'conversation';
         await this.updateComplete;
-        this.shadowRoot.querySelector(`[data-session-id="${id}"]`)?.focus();
+        if (this.parentElement) this.parentElement.scrollTop = this._listScroll || 0;
+        const rows = this.getFilteredSessions();
+        const target = rows.find(row => row.sessionId === id) || rows[Math.min(Math.max(0, this._listIndex), rows.length - 1)];
+        const card = target && this.shadowRoot.querySelector(`[data-session-id="${target.sessionId}"]`);
+        (card || this.shadowRoot.querySelector('#history-search'))?.focus({ preventScroll: Boolean(card) });
     }
 
     handleSearchInput(e) {
@@ -347,30 +356,25 @@ export class HistoryView extends LitElement {
     }
 
     formatDate(timestamp) {
+        this._formatDate ||= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
         const date = new Date(timestamp);
-        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        return Number.isFinite(date.getTime()) ? this._formatDate.format(date) : 'Unknown';
     }
 
     formatTime(timestamp) {
+        this._formatTime ||= new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit' });
         const date = new Date(timestamp);
-        return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+        return Number.isFinite(date.getTime()) ? this._formatTime.format(date) : 'Unknown';
     }
 
     formatTimestamp(timestamp) {
+        this._formatTimestamp ||= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
         const date = new Date(timestamp);
-        return date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return Number.isFinite(date.getTime()) ? this._formatTimestamp.format(date) : 'Unknown';
     }
 
     getProfileNames() {
-        return {
-            assistant: 'General assistant',
-            interview: 'Job Interview',
-            sales: 'Sales Call',
-            meeting: 'Business Meeting',
-            presentation: 'Presentation',
-            negotiation: 'Negotiation',
-            exam: 'Exam Assistant',
-        };
+        return PROFILE_LABELS;
     }
 
     _getProfileLabel(session) {

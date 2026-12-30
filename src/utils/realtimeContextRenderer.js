@@ -40,6 +40,14 @@ export async function setResponseMode(mode) {
 }
 
 function mergeByTimestamp(existing, incoming) {
+    // Keep the acknowledged snapshot immutable. A normal, in-order final
+    // needs only the last entry for deduplication, even hours into a session.
+    const entry = incoming.length === 1 && incoming[0];
+    const last = existing.at(-1);
+    if (entry && typeof entry.text === 'string' && entry.text.trim() && (!last || entry.timestamp >= last.timestamp)) {
+        if (last && last.provider === entry.provider && last.text === entry.text && entry.timestamp - last.timestamp < 2500) return existing;
+        return [...existing.slice(-999), entry];
+    }
     const merged = [...existing, ...incoming]
         .filter(item => item && typeof item.text === 'string' && item.text.trim())
         .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
@@ -134,7 +142,9 @@ function handleTranscript(_event, payload) {
         timestamp: Number(payload.timestamp) || Date.now(),
     };
     if (entry.final) {
-        transcriptEntries = mergeByTimestamp(transcriptEntries, [entry]);
+        const merged = mergeByTimestamp(transcriptEntries, [entry]);
+        if (merged === transcriptEntries && !interimTranscript) return;
+        transcriptEntries = merged;
         if (!interimTranscript || entry.timestamp >= interimTranscript.timestamp) interimTranscript = null;
         schedulePersist();
     } else if ((!interimTranscript || entry.timestamp >= interimTranscript.timestamp)

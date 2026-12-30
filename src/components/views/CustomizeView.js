@@ -86,12 +86,16 @@ export class CustomizeView extends LitElement {
                 -webkit-appearance: none;
                 appearance: none;
                 width: 100%;
+                margin: 8px 0;
+                min-width: 0;
                 height: 4px;
                 border-radius: 2px;
                 background: var(--border);
                 outline: none;
                 cursor: pointer;
             }
+
+            .slider-input:focus-visible { outline:2px solid var(--text-primary); outline-offset:6px; }
 
             .slider-input::-webkit-slider-thumb {
                 -webkit-appearance: none;
@@ -354,7 +358,7 @@ export class CustomizeView extends LitElement {
         const failed = values.includes('failed') || Boolean(saveStates.load);
         const saving = values.includes('saving');
         return html`<div class="save-feedback" role="status" aria-live="polite" data-state=${failed ? 'error' : saving ? 'saving' : 'saved'}>
-            <span>${this.settingsLoading ? 'Loading settings...' : failed ? (saveStates.load || 'Some changes are not saved. Your edits are retained.') : saving ? 'Saving changes...' : values.length ? 'Settings saved.' : 'Changes are saved automatically.'}</span>
+            <span>${this.settingsLoading ? 'Loading settings...' : failed ? (saveStates.load || 'Some changes are not saved. Your edits are retained.') : saving ? 'Saving changes...' : values.length ? 'Settings saved.' : 'Changes save automatically. Audio changes apply to the next session.'}</span>
             ${failed ? html`<button class="control" @click=${this.retrySaves} ?disabled=${saving}>Retry save</button>` : ''}
         </div>`;
     }

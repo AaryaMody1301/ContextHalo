@@ -382,6 +382,9 @@ export const contextHaloAppStyles = css`
             font-weight: 600;
             text-shadow: var(--hud-text-shadow);
         }
+        .live-bar-center, .live-bar-text.elapsed, .status-detail, .search-state {
+            background:var(--bg-app); color:var(--text-primary); padding:2px 6px; border-radius:5px;
+        }
         .live-bar button, .session-actions button {
             min-height: 32px;
             padding: 6px 10px;
@@ -397,7 +400,7 @@ export const contextHaloAppStyles = css`
         .live-bar-text { font-size: 12px; white-space: nowrap; text-shadow: var(--hud-text-shadow); }
         .session-state { padding:4px 12px; display:flex; align-items:center; gap:8px; flex-shrink:0; min-height:36px;
             font-size:13px; color:var(--text-primary); text-shadow:var(--hud-text-shadow); }
-        .status-detail { min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .status-detail { min-width:0; flex:0 1 auto; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .search-state { flex-shrink:0; font-size:13px; }
         .session-state button { min-height:28px; flex-shrink:0; padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; background:var(--bg-elevated); color:var(--text-primary); cursor:pointer; font:inherit; }
         .session-actions { display:flex; flex-wrap:wrap; gap:8px; min-width:0; }
@@ -442,6 +445,10 @@ export const contextHaloAppStyles = css`
             width: 12px; height: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg);
         }
         :host([windows]) .traffic-light.close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+        @media (max-height:380px) {
+            .live-hud .live-bar { padding-block:3px; }
+            .session-state { padding-block:2px; min-height:32px; }
+        }
         @media (max-width: 700px) {
             .live-bar { gap: 6px; padding: 6px 8px; }
             .live-bar-center { font-size: 13px; }
