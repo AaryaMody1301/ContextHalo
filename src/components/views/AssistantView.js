@@ -496,6 +496,11 @@ export class AssistantView extends LitElement {
         copyStatus: { state: true },
         analysisError: { state: true },
         grounding: { type: Object },
+        answerId: { type: String },
+        textFailure: { attribute: false },
+        screenFailure: { attribute: false },
+        notice: { state: true },
+        screenBlocked: { type: Boolean },
         captureBlocked: { type: Boolean },
         retryBlocked: { type: Boolean },
         shortcut: { type: String },
@@ -560,10 +565,17 @@ export class AssistantView extends LitElement {
 
     async copyResponse() {
         if (this.incomplete || !this.responses.length) return;
+        const index = this.currentResponseIndex;
+        const id = this.answerId;
+        const text = String(this.getCurrentResponse());
+        const write = this._copyWrite = {};
+        let status;
         try {
-            await navigator.clipboard.writeText(String(this.getCurrentResponse()));
-            this.copyStatus = 'Copied';
-        } catch { this.copyStatus = 'Copy failed'; }
+            await navigator.clipboard.writeText(text);
+            status = 'Copied';
+        } catch { status = 'Copy failed'; }
+        if (this._copyWrite === write && this.currentResponseIndex === index && this.answerId === id && !this.incomplete
+            && this.getCurrentResponse() === text) this.copyStatus = status;
     }
 
     navigateToPreviousResponse() {
@@ -682,18 +694,27 @@ export class AssistantView extends LitElement {
         const message = typeof options.retryText === 'string' ? options.retryText : input?.value?.trim() || '';
         if (!message) return { success: false, error: 'Enter a message' };
         this.draft = input.value;
+        if (options.draft !== undefined && options.draft !== input.value) {
+            input.focus();
+            return { success: false, cancelled: true };
+        }
+        this.notice = '';
         this.sending = true;
         const retry = typeof options.retryText === 'string';
         this._sendingScreen = !retry && (message === '/screen' || message === '/region');
         this.sendError = '';
         try {
-            const result = retry ? await this.onSendText(message)
+            const result = retry ? await this.onSendText(message, undefined, options)
                 : message === '/screen' ? await this.handleScreenAnswer()
                 : message === '/region' ? await selectAndAnalyzeRegion(this)
-                    : await this.onSendText(expandQuickCommand(message) || message);
-            if (result?.cancelled) { this.sendError = result.error || 'Message cancelled. Your draft is kept.'; return result; }
+                    : await this.sendCommand(message, { draft: input.value });
+            if (result?.cancelled || result?.failure?.category === 'cancelled') {
+                this.notice = 'Cancelled. Your draft is unchanged.';
+                return result;
+            }
+            if (this._sendingScreen && !result?.success) return result;
             if (result?.success !== true) throw new Error(result?.error || 'Message could not be sent');
-            if (input.value.trim() === message) { input.value = ''; this.draft = ''; this._publishDraft(); }
+            if (!options.quick && (options.draft !== undefined ? input.value === options.draft : input.value.trim() === message)) { input.value = ''; this.draft = ''; this._publishDraft(); }
             return result;
         } catch (error) {
             this.sendError = error?.message || String(error);
@@ -777,11 +798,11 @@ export class AssistantView extends LitElement {
     }
 
     async attachArea() {
-        if (this.captureBlocked || this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.retryBlocked) return;
+        if (this.captureBlocked || this.preview || this.regionSelecting || this.isAnalyzing || this.sending || this.screenBlocked) return;
         const selection = new AbortController();
         this._previewSelection = selection;
         this.regionSelecting = true;
-        this.analysisError = this.sendError = '';
+        this.analysisError = '';
         try {
             const preview = await contextHalo.previewRegion(this.providerMode, selection.signal);
             if (!preview) return;
@@ -836,7 +857,7 @@ export class AssistantView extends LitElement {
         const source = this.attachment;
         const reviewedText = this.ocr?.text.trim();
         if (this.ocr && (!reviewedText || source || this.ocr.reading)) return;
-        if (this.lookup || !preview || !question || this.isAnalyzing || this.retryBlocked || this.sending) return;
+        if (this.lookup || !preview || !question || this.isAnalyzing || this.screenBlocked || this.sending) return;
         if (preview.provider !== this.providerMode || preview.signal.aborted) {
             this.closePreview();
             this.analysisError = 'The destination or capture changed. Attach a new area.';
@@ -895,7 +916,7 @@ export class AssistantView extends LitElement {
                 <div class="preview-actions">
                     <button type="button" class="copy-btn" @click=${this.closePreview}>Cancel</button>
                     <button type="button" class="preview-submit" @click=${this.submitPreview}
-                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.retryBlocked
+                        ?disabled=${Boolean(this.lookup) || !this.draft.trim() || this.sending || this.screenBlocked || this.captureBlocked
                             || Boolean(this.ocr && !this.ocr.text.trim())}>${this.ocr ? 'Send text to ' : 'Send to '}${destination}</button>
                 </div>
             </div>
@@ -904,25 +925,27 @@ export class AssistantView extends LitElement {
 
     async handleScreenAnswer(options = {}) {
         if (this.captureBlocked || this.preview || this._previewSelection) return { success: false, cancelled: true };
-        if (this.isAnalyzing || this.retryBlocked) return { success: false, error: 'Screen analysis is already running' };
+        if (this.isAnalyzing || this.screenBlocked) return { success: false, error: 'Screen analysis is already running' };
         const controller = new AbortController();
         this._analysisController = controller;
         this.isAnalyzing = true;
+        this.notice = '';
         this.analysisError = '';
         try {
             if (!this.onAnalyzeScreen && typeof contextHalo.captureManualScreenshot !== 'function') throw new Error('Screen capture is not ready.');
             const captureOptions = { signal: controller.signal, region: options.region };
             if (options.preview) Object.assign(captureOptions, { preview: options.preview, question: options.question, source: options.source, reviewedText: options.reviewedText });
             const result = this.onAnalyzeScreen ? await this.onAnalyzeScreen(captureOptions) : await contextHalo.captureManualScreenshot(null, captureOptions);
-            if (result?.cancelled) {
-                this.analysisError = 'Screen analysis cancelled. Your draft is unchanged.';
-                return { ...result, error: this.analysisError };
+            if (result?.cancelled || result?.failure?.category === 'cancelled') {
+                this.notice = 'Screen analysis cancelled. Your draft is unchanged.';
+                return { ...result, cancelled: true };
             }
             if (result?.success !== true) throw new Error(result?.error || 'Screen analysis failed.');
             if ('text' in result && !String(result.text || '').trim()) throw new Error('The provider returned no answer. Review model settings and retry.');
             return result;
         } catch (error) {
-            this.analysisError = controller.signal.aborted ? 'Screen analysis cancelled. Your draft is unchanged.' : error?.message || 'Screen analysis failed.';
+            if (controller.signal.aborted) this.notice = 'Screen analysis cancelled. Your draft is unchanged.';
+            else this.analysisError = error?.message || 'Screen analysis failed.';
             return { success: false, ...(controller.signal.aborted ? { cancelled: true } : {}), error: this.analysisError };
         } finally {
             if (this._analysisController === controller) this._analysisController = null;
@@ -1020,12 +1043,25 @@ export class AssistantView extends LitElement {
         return selectAndAnalyzeRegion(this);
     }
 
+    sendCommand(command, intent) {
+        if (/^\/(shorter|explain)(?:\s|$)/i.test(command)) {
+            if (!this.answerId || this.incomplete || this.grounding) {
+                return { success: false, error: 'Select a completed answer without Search grounding for this action.' };
+            }
+            intent.answerId = this.answerId;
+        }
+        const message = expandQuickCommand(command) || command;
+        if (message.length > 32000) return { success: false, error: 'Shorten the command and try again.' };
+        return this.onSendText(message, undefined, intent);
+    }
+
     async runQuickCommand(command) {
         // Toolbar commands never overwrite a composed draft.
         if (this.sending || this.retryBlocked) return;
         this.sending = true; this.sendError = '';
         try {
-            const result = await this.onSendText(expandQuickCommand(command) || command);
+            const result = await this.sendCommand(command, { quick: true });
+            if (result?.cancelled) { this.notice = 'Quick request cancelled.'; return; }
             if (!result?.success) throw new Error(result?.error || 'The request failed. Try again.');
         } catch (error) { this.sendError = error.message; }
         finally { this.sending = false; }
@@ -1062,7 +1098,7 @@ export class AssistantView extends LitElement {
                     </section>
                 ` : html`
                     <p class="context-source">Selected capture: ${captureState?.label || 'Display hosting ContextHalo'}</p>
-                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.captureBlocked || this.isAnalyzing || this.regionSelecting || this.retryBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
+                    <div class="secondary-controls phase3-capture-tools"><button type="button" ?disabled=${this.captureBlocked || this.isAnalyzing || this.regionSelecting || this.screenBlocked} @click=${this.analyzeRegion}>${this.regionSelecting ? 'Selecting region...' : 'Send region now'}</button></div>
                     <h3>Quick requests</h3><p>These do not replace the draft in your composer.</p>
                     <div class="secondary-controls" role="group" aria-label="Quick requests">${[['/say', 'What to say'], ['/shorter', 'Shorter'], ['/explain', 'Explain'], ['/recap', 'Recap'], ['/actions', 'Actions'], ['/decisions', 'Decisions'], ['/questions', 'Questions']].map(([command, label]) => html`
                         <button type="button" ?disabled=${this.sending || this.retryBlocked} @click=${() => this.runQuickCommand(command)}>${label}</button>`)}</div>
@@ -1102,11 +1138,11 @@ export class AssistantView extends LitElement {
                 </div>
             ` : ''}
                 <button type="button" class="copy-btn attach-area" aria-haspopup="dialog" title="Preview a region and mask private details before sending"
-                    ?disabled=${this.captureBlocked || this.retryBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
+                    ?disabled=${this.captureBlocked || this.screenBlocked || this.regionSelecting || this.isAnalyzing || this.sending}
                     @click=${this.attachArea}>${this._previewSelection ? 'Selecting…' : 'Preview area'}</button>
                 <button type="button" class="copy-btn tools-open" aria-haspopup="dialog" aria-expanded=${this.toolsOpen ? 'true' : 'false'} @click=${this.openTools}>Tools</button>
                 ${this.isAnalyzing ? html`<button type="button" class="analyze-btn" @click=${this.cancelAnalysis}>Cancel analysis</button>` : html`
-                    <button type="button" class="analyze-btn" ?disabled=${this.captureBlocked || this.retryBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
+                    <button type="button" class="analyze-btn" ?disabled=${this.captureBlocked || this.screenBlocked || this.regionSelecting} @click=${() => this.handleScreenAnswer()} title=${`Send the selected screen${this.providerMode === 'freeai' ? ' to FreeAI Coding' : ''} immediately, without a preview (${this.shortcut || 'Ctrl+Enter'})`}>Send screen now</button>`}
                 <button class="copy-btn" @click=${this.copyResponse} ?disabled=${this.incomplete || !this.responses.length}>${this.copyStatus || 'Copy response'}</button>
             </div>
 

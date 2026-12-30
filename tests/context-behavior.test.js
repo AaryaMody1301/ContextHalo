@@ -34,6 +34,7 @@ test('quick commands expand without mutating context; failed pack writes retain 
     await f.api.loadContextState();f.api.setPackField('notes','n'.repeat(7000));
     await assert.rejects(f.api.saveSessionPack(),/save/); assert.equal(f.api.getContextState().sessionPack.notes.length,6000);
     assert.match(f.api.expandQuickCommand('/shorter'),/previous answer/); assert.match(f.api.expandQuickCommand('/translate Hindi'),/Hindi/);
+    assert.match(f.api.expandQuickCommand('/shorter keep both dates'), /keep both dates/);
     assert.equal(f.api.expandQuickCommand('ordinary draft'),null); fail=false;await f.api.saveSessionPack();assert.equal(saves.at(-1).title,'Saved title');
     const assistant={isConnected:true}; const result=await f.api.selectAndAnalyzeRegion(assistant);
     assert.equal(result.success,false); assert.match(assistant.analysisError,/choose a different screen/);assert.equal(assistant.regionSelecting,false);

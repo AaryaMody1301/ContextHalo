@@ -70,7 +70,9 @@ test('cancelling a /screen request keeps the command draft and its cancellation 
     await view.cancelMessage();
     assert.equal((await pending).cancelled, true);
     assert.equal(input.value, '/screen');
-    assert.match(view.sendError, /draft is unchanged/);
+    assert.match(view.notice, /draft is unchanged/);
+    assert.equal(view.sendError, '');
+    assert.equal(view.analysisError, '');
     assert.equal(view.sending, false);
 });
 test('interleaved response streams update their own cards and preserve navigation', () => {

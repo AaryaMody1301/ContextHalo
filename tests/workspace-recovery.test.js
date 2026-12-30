@@ -65,3 +65,97 @@ test('pause blocks direct screenshot, shortcut and preview while retaining typed
     assert.equal(view.draft, 'draft');
     assert.ok(!view.analysisError);
 });
+
+test('retry on changed or cleared text focuses the editor, unchanged text can be explicitly retried', async () => {
+    const app = workspace();
+    let focus = 0, sends = 0;
+    app.shadowRoot.querySelector = () => ({ shadowRoot: { querySelector: () => ({ focus() { focus++; } }) }, handleSendText() { sends++; } });
+    const owner = app._beginRequest('text', { draft: 'question A', text: 'question A' });
+    app._finishRequest(owner, { success: false, error: 'failed' });
+    for (const draft of ['question B', '', 'question A']) {
+        app.sessionDraft = draft;
+        await app.retryRequest();
+    }
+    assert.equal(focus, 2);
+    assert.equal(sends, 1);
+});
+
+test('both failures retain their own recovery even when completed out of order', async () => {
+    const app = workspace();
+    const text = app._beginRequest('text', { text: 'A' });
+    const screen = app._beginRequest('screen', {});
+    app._finishRequest(screen, { success: false, error: 'image issue' });
+    app._finishRequest(text, { success: false, error: 'text issue' });
+    assert.match(String(app.renderSessionDetails()), /text issue/);
+    assert.match(String(app.renderSessionDetails()), /image issue/);
+    app.shadowRoot.querySelector = () => ({ handleSendText: () => 'text', handleScreenAnswer: () => 'screen' });
+    assert.equal(await app.retryRequest(false, 'text'), 'text');
+    assert.equal(await app.retryRequest(false, 'screen'), 'screen');
+});
+
+test('clipboard completion is specific to one displayed answer and revision', async () => {
+    let finish;
+    const { Target } = componentClass('src/components/views/AssistantView.js', 'AssistantView', {
+        navigator: { clipboard: { writeText: () => new Promise(resolve => { finish = resolve; }) } },
+    });
+    const view = Object.assign(new Target(), { responses: ['first', 'second'], currentResponseIndex: 0 });
+    const pending = view.copyResponse();
+    view.currentResponseIndex++;
+    finish();
+    await pending;
+    assert.equal(view.copyStatus, '');
+    const second = view.copyResponse();
+    view.responses[1] += ' revised';
+    finish();
+    await second;
+    assert.equal(view.copyStatus, '');
+});
+
+test('answer actions choose a specific completed turn and reject stale, private or grounded targets', () => {
+    const { createScreenFollowUp } = require('../src/utils/screenFollowUp');
+    let owner = {};
+    const context = createScreenFollowUp(() => owner);
+    const answer = (id, text, grounded = false) => {
+        owner = { requestId: id };
+        context.rememberAnswer({ ai_response: text, grounded });
+    };
+    answer('first', 'Monday');
+    answer('second', 'Friday');
+    answer('grounded', 'private', true);
+    owner = {};
+    assert.ok(context.selectAnswer('first'));
+    const prompt = context.instruction('Rewrite');
+    assert.match(prompt, /Monday/);
+    assert.doesNotMatch(prompt, /Friday/);
+    assert.equal(context.canReplay({}), false);
+    assert.equal(context.selectAnswer('grounded'), false);
+    let ticket;
+    owner = { requestId: 'scan' };
+    context.remember({ response: 'Tuesday', timestamp: Date.now() }, value => { ticket = value; });
+    owner = { requestId: 'linked' };
+    assert.ok(context.selectAnswer('scan'));
+    assert.match(context.instruction('Rewrite'), /Tuesday/);
+    context.rememberAnswer({ ai_response: 'Sensitive answer' });
+    context.clear(ticket.id);
+    owner = {};
+    assert.equal(context.selectAnswer('scan'), false);
+    assert.equal(context.selectAnswer('linked'), false);
+    context.reset();
+    assert.equal(context.selectAnswer('first'), false);
+});
+
+test('selected-answer IPC rejects unknown answers before asking the provider and excludes newer responses', async t => {
+    const { geminiFixture } = require('./helpers/gemini-fixture');
+    const f = geminiFixture({ model: 'gemini-4-hydrogen' });
+    t.after(() => f.close());
+    await f.start('byok', { uiEpoch: 7 });
+    const send = (requestId, answerId) => f.call('send-text-message', 'Make it shorter', { uiEpoch: 7, requestId, answerId });
+    const initial = await send('first');
+    assert.equal(initial.success, true);
+    const count = f.generated.length;
+    assert.equal((await send('second', 'missing')).success, false);
+    assert.equal((await send('third', {})).success, false);
+    assert.equal(f.generated.length, count);
+    assert.equal((await send('fourth', 'first')).success, true);
+    assert.match(f.generated.at(-1).config.systemInstruction, /Selected answer/);
+});

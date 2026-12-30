@@ -346,9 +346,14 @@ export class ContextHaloApp extends LitElement {
             this.voiceError?.operation === 'text' ? this.voiceError.retryAt || 0 : 0);
     }
 
+    retryTime(operation) {
+        if (this.providerMode === 'freeai') return this.requestRetryAt;
+        return this._requestErrors[operation]?.retryAt || (this.requestError?.operation === operation ? this.requestRetryAt : 0);
+    }
+
     _scheduleRecoveryRefresh() {
         clearTimeout(this._recoveryTimer);
-        const retries = [this.providerError?.retryAt, this.requestRetryAt, this.voiceError?.retryAt].filter(value => value > Date.now());
+        const retries = [this.providerError?.retryAt, this.retryTime('text'), this.retryTime('screen'), this.voiceError?.retryAt].filter(value => value > Date.now());
         if (retries.length) this._recoveryTimer = setTimeout(() => {
             if (this.voiceError?.retryAt && this.voiceError.retryAt <= Date.now()) this.voiceError = null;
             this._scheduleRecoveryRefresh();
@@ -382,6 +387,10 @@ export class ContextHaloApp extends LitElement {
             sequence: this._requestSequence, retry,
         };
         this._requestOwners[operation] = owner;
+        if (this._requestErrors[operation]) {
+            delete this._requestErrors[operation];
+            this._refreshRequestError();
+        }
         return owner;
     }
 
@@ -409,7 +418,7 @@ export class ContextHaloApp extends LitElement {
 
     _finishRequest(owner, result) {
         if (!this._requestIsCurrent(owner)) return;
-        owner.outcome = result?.success === true ? 'success' : result?.cancelled ? 'cancelled' : 'failed';
+        owner.outcome = result?.success === true ? 'success' : result?.cancelled || result?.failure?.category === 'cancelled' ? 'cancelled' : 'failed';
         if (owner.outcome === 'success') this._incompleteResponses.delete(owner.requestId);
         owner.metrics = result?.metrics;
         owner.model = result?.model || result?.failure?.model;
@@ -426,12 +435,16 @@ export class ContextHaloApp extends LitElement {
         this._refreshRequestError();
     }
 
-    async retryRequest(withoutSearch = false) {
-        const failure = this.requestError;
+    draftChanged(owner) {
+        return owner?.retry?.draft !== undefined && owner.retry.draft !== this.sessionDraft;
+    }
+
+    async retryRequest(withoutSearch = false, operation = this.requestError?.operation) {
+        const failure = this._requestErrors[operation] || (this.requestError?.operation === operation && this.requestError);
         const owner = failure && this._requestOwners[failure.operation];
-        if (!this._requestIsCurrent(owner) || failure.requestId !== owner.requestId || this.requestRetryAt > Date.now() || !this.sessionActive) return;
+        if (!this._requestIsCurrent(owner) || failure.requestId !== owner.requestId || this.retryTime(operation) > Date.now() || !this.sessionActive) return;
         if (withoutSearch) {
-            if (!failure.canDisableSearch || this._httpSearchRetry) return;
+            if (!failure.canDisableSearch || this._httpSearchRetry || this.draftChanged(owner)) return;
             this._httpSearchRetry = true;
             try {
                 const result = await window.electronAPI.invoke('disable-http-search', { uiEpoch: owner.uiEpoch });
@@ -453,7 +466,11 @@ export class ContextHaloApp extends LitElement {
         if (owner.operation === 'screen' && this.captureBlocked) return;
         if (owner.operation === 'screen' && this.needsNewArea(owner)) return view?.attachArea();
         if (owner.operation === 'screen') return view?.handleScreenAnswer(owner.retry);
-        return view?.handleSendText({ retryText: owner.retry.text });
+        if (this.draftChanged(owner)) {
+            view?.shadowRoot?.querySelector('#textInput')?.focus();
+            return;
+        }
+        return view?.handleSendText({ retryText: owner.retry.text, ...owner.retry });
     }
 
     _checkStart(epoch) {
@@ -854,12 +871,12 @@ export class ContextHaloApp extends LitElement {
         await window.electronAPI.invoke('open-external', url);
     }
 
-    async handleSendText(message, review) {
+    async handleSendText(message, review, { draft, answerId, quick } = {}) {
         if (review && (review !== this.pendingSpeech || !review.requestId || review.uiEpoch !== this._uiSessionEpoch)) {
             return { success: false, cancelled: true, error: 'Speech review expired.' };
         }
         // A failed speech submission must return to the current review. Never retain a replayable text snapshot.
-        const owner = this._beginRequest('text', review ? { speech: review.requestId } : { text: message });
+        const owner = this._beginRequest('text', review ? { speech: review.requestId } : { text: message, draft, answerId, quick });
         // A deliberate new question returns to latest; background updates do not.
         this.currentResponseIndex = this.responses.length - 1;
         this.requestUpdate();
@@ -867,6 +884,7 @@ export class ContextHaloApp extends LitElement {
         try {
             result = await window.contextHalo.sendTextMessage(message, {
                 requestId: owner.requestId, uiEpoch: owner.uiEpoch, ...(review ? { speechReviewId: review.requestId } : {}),
+                ...(answerId ? { answerId } : {}),
             });
         } catch { result = { success: false, error: 'The request could not be completed. Your draft is retained; retry.' }; }
         if (owner.uiEpoch !== (this._uiSessionEpoch || 0)) return { success: false, cancelled: true, error: 'Session ended' };
@@ -1028,7 +1046,11 @@ export class ContextHaloApp extends LitElement {
                     <assistant-view
                         .sources=${this._responseSources[this.currentResponseIndex]}
                         .grounding=${this._responseGrounding[this.currentResponseIndex]}
-                        .retryBlocked=${this.requestRetryAt > Date.now()}
+                        .retryBlocked=${this.retryTime('text') > Date.now()}
+                        .screenBlocked=${this.retryTime('screen') > Date.now()}
+                        .answerId=${this._responseIds[this.currentResponseIndex]}
+                        .textFailure=${this._requestErrors.text}
+                        .screenFailure=${this._requestErrors.screen}
                         .shortcut=${this.shortcut}
                         .captureBlocked=${this.captureBlocked}
                         .incomplete=${this.currentResponseIncomplete}
@@ -1037,7 +1059,7 @@ export class ContextHaloApp extends LitElement {
                         .responses=${this.responses}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this._screenOnly ? 'assistant' : this.selectedProfile}
-                        .onSendText=${(msg, review) => this.handleSendText(msg, review)}
+                        .onSendText=${(msg, review, intent) => this.handleSendText(msg, review, intent)}
                         .onCancelText=${() => this.handleCancelText()}
                         .providerMode=${this.providerMode}
                         .answerRoute=${this._responseRoutes?.[this.currentResponseIndex]}
@@ -1280,6 +1302,46 @@ export class ContextHaloApp extends LitElement {
                 : runtime.fallback === 'vulkan-unavailable' ? 'Vulkan was unavailable. The selected model started on CPU.' : ''}</p>`;
     }
 
+    requestFailures() {
+        const errors = Object.values(this._requestErrors);
+        if (!errors.length && this.requestError) errors.push(this.requestError);
+        const selected = this._detailMessage?.operation;
+        return errors.sort((a, b) => Number(b.operation === selected) - Number(a.operation === selected));
+    }
+
+    renderRequestRecovery(failure) {
+        const operation = failure.operation;
+        const retryAt = this.retryTime(operation);
+        const owner = this._requestOwners[operation];
+        const edited = this.draftChanged(owner);
+        const reselect = operation === 'screen' && this.needsNewArea(owner);
+        const blocked = retryAt > Date.now() || (operation === 'screen' && this.captureBlocked);
+        const label = reselect ? 'Select area again' : operation === 'screen' ? 'Retry analysis'
+            : owner?.retry?.speech ? 'Review speech' : edited ? 'Return to draft' : owner?.retry?.quick ? 'Retry quick request' : 'Retry original';
+        const retry = withoutSearch => { this.closeSessionDetails(); return this.retryRequest(withoutSearch, operation); };
+        return html`<h3>${failure.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
+            <div class="session-actions" role="group" aria-label="Request recovery">
+                <button @click=${() => retry(false)} ?disabled=${blocked}>${label}</button>
+                ${failure.canDisableSearch && this.searchState.httpEffective && !edited && !reselect ? html`<button @click=${() => retry(true)} ?disabled=${blocked}>Retry request without Search</button>` : ''}
+                <button @click=${() => this.openSessionSetting('provider')}>View provider settings</button>
+                ${this.providerMode === 'mistral' ? html`<button @click=${() => this.handleExternalLinkClick('https://admin.mistral.ai/plateforme/limits')}>Open Mistral limits</button>` : ''}
+            </div>
+            ${retryAt > Date.now() ? html`<p>Retry available after ${new Date(retryAt).toLocaleTimeString()}.</p>` : ''}
+            ${failure.model ? html`<p>Model: ${failure.model}</p>` : ''}
+            <p class="request-error-message" role="alert">${failure.message}</p>
+            <details class="error-details"><summary>Request diagnostics</summary><p>${failure.operation} · ${failure.category}${failure.httpStatus ? ` · HTTP ${failure.httpStatus}` : ''}</p>
+                ${failure.streamError ? html`<p>The provider reported an error after opening the stream.</p>` : ''}
+                ${failure.providerCode ? html`<p>Provider code: ${failure.providerCode}</p>` : ''}
+                ${failure.providerReason ? html`<p>Provider reason: ${failure.providerReason}</p>` : ''}
+                ${Number.isSafeInteger(failure.completedScreens) ? html`<p>Screen answers completed this session: ${failure.completedScreens}</p>` : ''}
+                ${failure.providerType ? html`<p>Provider type: ${failure.providerType}</p>` : ''}
+                ${failure.rateLimits?.requestsPerMinute != null ? html`<p>Effective request limit: ${failure.rateLimits.requestsPerMinute}/min</p>` : ''}
+                ${failure.rateLimits?.remainingRequestsPerMinute != null ? html`<p>Remaining requests: ${failure.rateLimits.remainingRequestsPerMinute}/min</p>` : ''}
+                ${failure.rateLimits?.tokensPerMinute != null ? html`<p>Effective token limit: ${failure.rateLimits.tokensPerMinute}/min</p>` : ''}
+                ${this.providerMode === 'mistral' && failure.httpStatus === 429 && failure.retryAfterMs == null ? html`<p>Mistral did not supply a retry delay. The reset time is unknown.</p>` : ''}</details>
+        `;
+    }
+
     renderSessionDetails() {
         return html`<dialog class="session-details" aria-labelledby="session-details-title">
             <div class="details-header session-actions"><h2 id="session-details-title">Session details</h2>
@@ -1317,28 +1379,8 @@ export class ContextHaloApp extends LitElement {
                     ${!this.capturePaused ? html`<button type="button" aria-disabled=${this.isInitializing ? 'true' : 'false'} @click=${this.restartCapture}>Restart capture</button>` : ''}
                     <button type="button" @click=${() => this.openSessionSetting('capture')}>Choose capture source</button>
                 </div>` : ''}
-                ${this.requestError ? html`<h3>${this.requestError.operation === 'screen' ? 'Screen analysis needs attention' : 'Text request needs attention'}</h3>
-                    <div class="session-actions" role="group" aria-label="Request recovery">
-                        <button @click=${() => { this.closeSessionDetails(); this.retryRequest(); }} ?disabled=${this.requestRetryAt > Date.now()}>${this.requestError.operation === 'screen'
-                            ? 'Retry analysis' : this._requestOwners.text?.retry?.speech ? 'Review speech' : 'Retry message'}</button>
-                        ${this.requestError.canDisableSearch && this.searchState.httpEffective ? html`<button @click=${() => { this.closeSessionDetails(); this.retryRequest(true); }} ?disabled=${this.requestRetryAt > Date.now()}>Retry request without Search</button>` : ''}
-                        <button @click=${() => this.openSessionSetting('provider')}>View provider settings</button>
-                        ${this.providerMode === 'mistral' ? html`<button @click=${() => this.handleExternalLinkClick('https://admin.mistral.ai/plateforme/limits')}>Open Mistral limits</button>` : ''}
-                    </div>
-                    ${this.requestRetryAt > Date.now() ? html`<p>Retry available after ${new Date(this.requestRetryAt).toLocaleTimeString()}.</p>` : ''}
-                    ${this.requestError.model ? html`<p>Model: ${this.requestError.model}</p>` : ''}
-                    <p class="request-error-message" role="alert">${this.requestError.message}</p>
-                    <details class="error-details"><summary>Request diagnostics</summary><p>${this.requestError.operation} · ${this.requestError.category}${this.requestError.httpStatus ? ` · HTTP ${this.requestError.httpStatus}` : ''}</p>
-                        ${this.requestError.streamError ? html`<p>The provider reported an error after opening the stream.</p>` : ''}
-                        ${this.requestError.providerCode ? html`<p>Provider code: ${this.requestError.providerCode}</p>` : ''}
-                        ${this.requestError.providerReason ? html`<p>Provider reason: ${this.requestError.providerReason}</p>` : ''}
-                        ${Number.isSafeInteger(this.requestError.completedScreens) ? html`<p>Screen answers completed this session: ${this.requestError.completedScreens}</p>` : ''}
-                        ${this.requestError.providerType ? html`<p>Provider type: ${this.requestError.providerType}</p>` : ''}
-                        ${this.requestError.rateLimits?.requestsPerMinute != null ? html`<p>Effective request limit: ${this.requestError.rateLimits.requestsPerMinute}/min</p>` : ''}
-                        ${this.requestError.rateLimits?.remainingRequestsPerMinute != null ? html`<p>Remaining requests: ${this.requestError.rateLimits.remainingRequestsPerMinute}/min</p>` : ''}
-                        ${this.requestError.rateLimits?.tokensPerMinute != null ? html`<p>Effective token limit: ${this.requestError.rateLimits.tokensPerMinute}/min</p>` : ''}
-                        ${this.providerMode === 'mistral' && this.requestError.httpStatus === 429 && this.requestError.retryAfterMs == null ? html`<p>Mistral did not supply a retry delay. The reset time is unknown.</p>` : ''}</details>
-                ` : this._detailMessage?.uiEpoch === this._uiSessionEpoch ? html`<p>${this._detailMessage.message}</p>` : ''}
+                ${this._detailMessage?.uiEpoch === this._uiSessionEpoch && this._detailMessage.message !== this._requestErrors[this._detailMessage.operation]?.message ? html`<p>${this._detailMessage.message}</p>` : ''}
+                ${this.requestFailures().map(failure => this.renderRequestRecovery(failure))}
                 ${this.providerError ? html`<h3>Provider connection needs attention</h3><div class="session-actions" role="group" aria-label="Provider recovery">
                     <button @click=${() => this.retryProvider()} ?disabled=${this.providerError.retryAt > Date.now() || this.providerState === 'reconnecting'}>Retry connection</button>
                     ${this.searchState.requested && this.searchState.liveEffective && this.providerError.canDisableSearch ? html`<button @click=${() => this.retryProvider(true)} ?disabled=${this.providerError.retryAt > Date.now()}>Continue without Search</button>` : ''}
