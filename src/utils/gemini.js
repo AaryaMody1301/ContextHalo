@@ -625,6 +625,7 @@ async function sendToGroqNow(transcription) {
 
         let fullText = '';
         let isFirst = true;
+        const voice = getRequestMetadata()?.kind === 'voice';
         let finishReason = null;
         for await (const event of readSseJson(response.body, getRequestSignal())) {
             assertCurrentRequest();
@@ -637,7 +638,7 @@ async function sendToGroqNow(transcription) {
             fullText += event.choices[0].delta.content;
             const displayText = stripThinkingTags(fullText);
             if (displayText) {
-                sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText, { ...getRequestMetadata(), model: modelToUse });
+                sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText, { ...getRequestMetadata(), model: modelToUse, ...(voice && { incomplete: true }) });
                 isFirst = false;
             }
         }
@@ -661,6 +662,7 @@ async function sendToGroqNow(transcription) {
                 .slice(-GROQ_MAX_HISTORY_MESSAGES), GROQ_MAX_HISTORY_CHARS);
 
             saveConversationTurn(transcription, cleanedResponse);
+            if (voice) sendToRenderer('update-response', cleanedResponse, { ...getRequestMetadata(), model: modelToUse, incomplete: false });
         } else {
             console.warn(`Groq returned no final answer (${modelToUse})`);
             logTransportEvent('groq.text.empty_response', {
@@ -895,13 +897,16 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     const isFirstChunk = messageBuffer === '';
                     messageBuffer = visible;
                     sendToRenderer(isFirstChunk ? 'new-response' : 'update-response', messageBuffer,
-                        { requestId: liveResponseId, kind: 'voice', model: liveModel, grounding: publicGrounding(liveGrounding) });
+                        { requestId: liveResponseId, kind: 'voice', model: liveModel, grounding: publicGrounding(liveGrounding), incomplete: true });
                 }
                 // Extended Thinking can finish several utterances before the interaction is idle.
                 const idle = (content.interactionStatus || message.interactionStatus) === 'IDLE';
                 if (content.interrupted || (extendedThinking ? idle : content.turnComplete)) {
                     if (!content.interrupted && currentTranscription.trim() && messageBuffer.trim()) {
-                        saveConversationTurn(currentTranscription, messageBuffer, publicGrounding(liveGrounding));
+                        const grounding = publicGrounding(liveGrounding);
+                        saveConversationTurn(currentTranscription, messageBuffer, grounding);
+                        sendToRenderer('update-response', messageBuffer,
+                            { requestId: liveResponseId, kind: 'voice', model: liveModel, grounding, incomplete: false });
                     }
                     if (!content.interrupted) currentTranscription = '';
                     messageBuffer = '';

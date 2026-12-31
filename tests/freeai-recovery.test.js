@@ -474,3 +474,36 @@ test('session details track first display and save only for the matching request
     app.recordTurnStage({ ...meta, requestId: next.requestId }, 'saved');
     assert.ok(Number.isFinite(next.saved));
 });
+
+test('FreeAI rejects contradictory finish markers in text and vision even without later content', async t => {
+    const outcomes = ['length', 'content_filter', 'stop'];
+    const f = await session(t, async () => {
+        const reason = outcomes.shift();
+        return new Response(chunk('Partial', reason) + chunk('', reason === 'stop' ? 'length' : 'stop') + done);
+    });
+    for (const result of [
+        await f.call('send-text-message', 'Explain'),
+        await f.call('send-image-content', { data: jpeg, prompt: 'Describe' }),
+        await f.call('send-text-message', 'Try again'),
+    ]) {
+        assert.equal(result.success, false);
+        assert.equal(result.failure.category, 'incomplete');
+    }
+    assert.equal(outcomes.length, 0);
+    assert.equal(f.api.getCurrentSessionData().history.length, 0);
+    assert.equal(f.events.some(([name]) => name === 'save-screen-analysis'), false);
+});
+
+test('FreeAI accepts long complete output and usage trailers without a client character cutoff', async t => {
+    const text = 'a'.repeat(65537);
+    const f = await session(t, async (_, init) => {
+        const body = JSON.parse(init.body);
+        assert.equal(body.max_tokens, undefined);
+        assert.equal(body.max_completion_tokens, undefined);
+        return new Response(chunk(text, 'stop') + 'data: {"choices":[],"usage":{"completion_tokens":12345}}\n\n' + done);
+    }, { preferences: { usageGuard: false } });
+    const result = await f.call('send-text-message', 'Explain the draft');
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.metrics.usage.outputTokens, 12345);
+    assert.equal(f.api.getCurrentSessionData().history[0].ai_response.length, text.length);
+});

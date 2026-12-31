@@ -335,3 +335,34 @@ test('Whisper-only sessions skip noise before review or answer generation and re
     assert.ok(!startArgs.some(args => args.join(' ').includes('Private meeting details')));
     assert.ok(!startArgs[1].includes('--prompt'));
 });
+
+test('local voice keeps partial answers provisional and distinguishes generation from transcription errors', async t => {
+    const events = [], turns = [];
+    let finish = 'length';
+    const native = {
+        ensureNativeBinary: async () => '/runner', ensureWhisperModel: async () => '/whisper',
+        ensureLlamaModel: async () => ({ modelPath: '/model', projectorPath: '/projector' }),
+        getAvailablePort: async () => 1234, getModelsDirectory: () => '/models', startNativeServer: () => ({}),
+        stopNativeServer() {}, waitForServer: async () => {},
+    };
+    const local = loadMain('src/utils/localai.js', {
+        fs: { existsSync: () => true, readdirSync: () => [] }, './native-ai-runtime': native, './sessionRequests': requests,
+        './gemini': {
+            sendToRenderer: (...args) => events.push(args), initializeNewSession: () => requests.resetSessionRequests(),
+            saveConversationTurn: (_, text) => turns.push(text),
+        },
+    }, { console: { log() {}, warn() {} }, fetch: async url => {
+        if (url.endsWith('/inference')) return Response.json({ text: 'What is the total?' });
+        return new Response('data: {"choices":[{"delta":{"content":"Twelve"}}]}\n\ndata: {"choices":[{"finish_reason":"' + finish + '"}]}\n\ndata: [DONE]\n\n');
+    } });
+    t.after(() => { requests.closeSessionRequests(); local.closeLocalSession(); });
+    assert.equal(await local.initializeLocalSession('existing-model', 'tiny.en', 'interview', '', 'en-US'), true);
+    for (finish of ['length', 'stop']) {
+        for (let i = 0; i < 24; i++) local.processLocalAudio(Buffer.alloc(4800, i < 9 ? 20 : 0));
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepEqual(turns, ['Twelve']);
+    assert.ok(events.some(([name, text]) => name === 'update-status' && text.startsWith('Voice answer error')));
+    const cards = events.filter(([name]) => ['new-response', 'update-response'].includes(name));
+    assert.deepEqual(cards.map(([, , meta]) => meta.incomplete), [true, true, false]);
+});
