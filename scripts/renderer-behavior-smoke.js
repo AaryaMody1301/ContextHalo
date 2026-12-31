@@ -119,7 +119,10 @@ async function rendererBehaviorSmoke() {
         try {
             button.click(); await settle(assistant);
             assistant.onCancelText = async () => { release({ success:false, cancelled:true, error:'Request cancelled.' }); return { success:true }; };
-            button.click(); await waitUntil(()=>!assistant.sending); await settle(assistant);
+            verify(root.querySelector('.turn-clock')?.textContent.includes('Esc'), 'An active request displays elapsed time and the cancel shortcut');
+            window.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', cancelable:true }));
+            await waitUntil(()=>!assistant.sending); await settle(assistant);
+            verify(!root.querySelector('.turn-clock'), 'The elapsed clock closes when a request is cancelled');
             verify(input.value==='Next unsent draft' && app._requestOwners.text.outcome==='cancelled' && !app.requestError, 'Cancel message preserves the draft and clears owned recovery');
         } finally { assistant.onCancelText = originalCancel; }
         api.sendTextMessage=async()=>({success:false,error:'Mock quota exceeded'});

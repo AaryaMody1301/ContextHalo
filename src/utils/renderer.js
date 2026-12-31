@@ -857,9 +857,10 @@ async function sendTextMessage(text, request) {
 }
 
 // Listen for conversation data from main process and save to storage
-ipcRenderer.on('save-conversation-turn', async (event, data) => {
+ipcRenderer.on('save-conversation-turn', async (event, data, metadata) => {
     try {
-        await storage.saveSession(data.sessionId, { historyEntries: [{ kind: 'turn', index: data.index, value: data.turn }] });
+        const saved = await storage.saveSession(data.sessionId, { historyEntries: [{ kind: 'turn', index: data.index, value: data.turn }] });
+        if (saved?.success && !saved.cancelled) contextHaloApp.recordTurnStage?.(metadata, 'saved');
         console.log('Conversation session saved:', data.sessionId);
     } catch (error) {
         console.error('Error saving conversation session:', error);
@@ -880,11 +881,12 @@ ipcRenderer.on('save-session-context', async (event, data) => {
 });
 
 // Listen for screen analysis responses (from ctrl+enter)
-ipcRenderer.on('save-screen-analysis', async (event, data) => {
+ipcRenderer.on('save-screen-analysis', async (event, data, metadata) => {
     try {
-        await storage.saveSession(data.sessionId, {
+        const saved = await storage.saveSession(data.sessionId, {
             historyEntries: [{ kind: 'screen', index: data.index, value: data.analysis }],
         });
+        if (saved?.success && !saved.cancelled) contextHaloApp.recordTurnStage?.(metadata, 'saved');
         console.log('Screen analysis saved:', data.sessionId);
     } catch (error) {
         console.error('Error saving screen analysis:', error);

@@ -2,7 +2,7 @@ const fs = require('fs');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { readSseJson } = require('./sse');
 const { assertChatCompletionOutcome } = require('./chatCompletionOutcome');
-const { screenFollowUp, isReviewedScreen, reviewedScreenInstruction, runSessionRequest, cancelSessionRequests, assertCurrentRequest, requestIsCurrent, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
+const { screenFollowUp, isReviewedScreen, reviewedScreenInstruction, runSessionRequest, cancelSessionRequests, assertCurrentRequest, requestIsCurrent, getRequestMetadata, getRequestSignal, markRequestStage, markFirstResponse, recordRequestUsage } = require('./sessionRequests');
 const parakeetModel = require('./parakeetModel.json');
 const { whisperTranscriptText } = require('./whisperTranscript');
 const { localClarification } = require('./localFollowUp');
@@ -134,9 +134,10 @@ function processVad(frame) {
     // Preserve at least 500 ms, including padding, for very short questions.
     const trimFrames = Math.max(0, Math.min(silenceFrameCount - 10, speechBuffers.length - 25));
     const audio = Buffer.concat(speechBuffers, speechBytes - trimFrames * VAD_FRAME_BYTES);
+    const silenceMs = silenceFrameCount * 20;
     resetUtterance();
-    sendToRenderer('update-status', 'Transcribing...');
-    void handleSpeechEnd(audio);
+    sendToRenderer('update-status', pendingTranscriptions.size ? 'Speech queued for transcription…' : 'Transcribing...');
+    void handleSpeechEnd(audio, silenceMs);
 }
 
 function createWavBuffer(pcm16Buffer) {
@@ -173,8 +174,10 @@ async function transcribeAudio(pcm16kBuffer) {
     formData.append('temperature', '0.0');
     // The pinned server otherwise encodes 30 seconds even for a short question.
     // Keep ample silence after the spoken tail and reset the option on long turns.
-    if (instantVoice && speechModel === 'base.en') {
-        formData.append('audio_ctx', pcm16kBuffer.length <= 4 * 32000 ? '384' : '0');
+    if (instantVoice && ['base.en', 'small.en'].includes(speechModel)) {
+        // Base needed more context than Small for short technical questions.
+        const shortContext = speechModel === 'base.en' ? '768' : '512';
+        formData.append('audio_ctx', pcm16kBuffer.length <= 4 * 32000 ? shortContext : '0');
     }
     formData.append('language', currentLanguage || 'en');
 
@@ -191,10 +194,10 @@ async function transcribeAudio(pcm16kBuffer) {
     return whisperTranscriptText(await response.json());
 }
 
-function handleSpeechEnd(audioData) {
+function handleSpeechEnd(audioData, silenceMs) {
     const requestId = randomUUID();
     pendingTranscriptions.add(requestId);
-    return runSessionRequest('voice', () => handleSpeechEndNow(audioData, requestId), { requestId, timeoutMs: 180000 }).catch(error => {
+    return runSessionRequest('voice', () => handleSpeechEndNow(audioData, requestId), { requestId, timeoutMs: 180000, silenceMs }).catch(error => {
         if (error.name !== 'AbortError') sendToRenderer('update-status', error.message);
     }).finally(() => pendingTranscriptions.delete(requestId));
 }
@@ -209,7 +212,9 @@ async function handleSpeechEndNow(audioData, requestId) {
     }
 
     try {
+        markRequestStage('transcribing');
         const transcription = await transcribeAudio(audioData);
+        markRequestStage('transcript');
         assertCurrentRequest();
 
         if (!transcription || transcription.length < 2) {
@@ -235,11 +240,15 @@ async function readStreamingResponse(response, onText) {
     let finishReason;
     for await (const event of readSseJson(response.body, getRequestSignal())) {
         assertCurrentRequest();
+        if (finishReason && event.choices?.[0]?.delta?.content) throw new Error('Unexpected local text after completion');
         finishReason = event.choices?.[0]?.finish_reason || finishReason;
         recordRequestUsage({ inputTokens: event.usage?.prompt_tokens, outputTokens: event.usage?.completion_tokens, totalTokens: event.usage?.total_tokens });
         assertChatCompletionOutcome(finishReason, 'local');
         const token = event.choices?.[0]?.delta?.content || '';
-        if (token) { markFirstResponse(); fullText += token; onText(fullText); }
+        if (token) {
+            fullText += token;
+            if (fullText.trim()) { markFirstResponse(); onText(fullText); }
+        }
     }
     assertCurrentRequest();
     assertChatCompletionOutcome(finishReason, 'local', true);

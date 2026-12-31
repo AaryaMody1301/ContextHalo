@@ -141,7 +141,7 @@ test('Mistral spaces concurrent text and screen starts for the 1-RPS evaluation 
     assert.ok(starts[1] - starts[0] >= 1000);
 });
 
-test('Mistral preserves safe 429 metadata, spaces retries, and never invents a reset time', async () => {
+test('Mistral preserves safe 429 metadata, avoids blind retries, and never invents a reset time', async () => {
     let now = 0;
     const starts = [];
     const api = loadMain('src/utils/mistral.js', { 'node:timers/promises': { setTimeout: async ms => { now += ms; } } }, {
@@ -160,7 +160,7 @@ test('Mistral preserves safe 429 metadata, spaces retries, and never invents a r
         assert.doesNotMatch(JSON.stringify(failure), /fixture-private-payload/);
         return true;
     });
-    assert.equal(starts.length, 2); assert.ok(starts[1] - starts[0] >= 1000);
+    assert.deepEqual(starts, [0]);
 });
 
 test('Mistral bounds error bodies and discards unrecognized, malformed or oversized metadata', async () => {
@@ -208,16 +208,23 @@ test('cancelled Mistral pacing waits never send or reserve a slot for a later re
 });
 
 test('Mistral 429 details reach typed and screen IPC without private body or successful history', async () => {
-    const f = geminiFixture({ fetch: async () => new Response(JSON.stringify({ code: '1300', type: 'rate_limited', message: 'fixture-private-payload' }),
-        { status: 429, headers: { 'retry-after': '120' } }) });
+    let calls = 0;
+    const f = geminiFixture({ fetch: async () => {
+        calls++;
+        return new Response(JSON.stringify({ code: '1300', type: 'rate_limited', message: 'fixture-private-payload' }),
+            { status: 429, headers: { 'retry-after': '120' } });
+    } });
     await f.start('mistral');
     try {
         const text = await f.call('send-text-message', 'Public test');
         const screen = await f.call('send-image-content', { data: jpeg, prompt: 'Public screen fixture' });
+        assert.equal(calls, 1);
+        assert.equal(text.failure.retryAfterMs, 120000);
+        assert.ok(screen.failure.retryAfterMs > 0 && screen.failure.retryAfterMs <= text.failure.retryAfterMs);
         for (const result of [text, screen]) {
             assert.equal(result.success, false);
             assert.equal(result.failure.providerCode, '1300'); assert.equal(result.failure.providerType, 'rate_limited');
-            assert.equal(result.failure.httpStatus, 429); assert.equal(result.failure.retryAfterMs, 120000);
+            assert.equal(result.failure.httpStatus, 429);
             assert.equal(result.metrics.firstTextMs, null);
             assert.doesNotMatch(JSON.stringify(result), /fixture-private-payload/);
         }

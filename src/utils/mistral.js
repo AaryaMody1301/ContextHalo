@@ -6,8 +6,8 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const MISTRAL_MODELS = require('./mistralModels.json');
 const MISTRAL_MODEL = MISTRAL_MODELS.find(model => model.legacyDefault).id;
-const RATE_LIMIT_HEADERS = { requestsPerMinute: 'x-ratelimit-limit-req-minute', remainingRequestsPerMinute: 'x-ratelimit-remaining-req-minute',
-    tokensPerMinute: 'x-ratelimit-limit-tokens-minute', remainingTokensPerMinute: 'x-ratelimit-remaining-tokens-minute' };
+const { createMistralBudget, readLimits, HEADERS: RATE_LIMIT_HEADERS } = require('./mistralBudget');
+const budget = createMistralBudget();
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const BILLING_MESSAGES = Object.freeze({
     2300: 'The monthly overage spending cap was reached. Ask an admin to raise the cap or wait until next month.',
@@ -30,7 +30,7 @@ const ACCOUNT_MESSAGES = Object.freeze({
 });
 const SAFE_ERROR_CODES = new Set(['1300', '1500', '3505', '3801', 'rate_limit_exceeded', 'quota_exceeded', 'insufficient_quota', ...Object.keys(BILLING_MESSAGES), ...Object.keys(ACCOUNT_MESSAGES)]);
 const SAFE_ERROR_TYPES = new Set(['rate_limited', 'rate_limit_error', 'invalid_request_error', 'invalid_model', 'backend_out_of_capacity', 'authentication_error', 'server_error']);
-let nextRequestAt = 0;
+
 
 function classifyMistralFailure(error, operation, model = MISTRAL_MODEL) {
     const httpStatus = Number(error?.status) || null;
@@ -59,6 +59,7 @@ function classifyMistralFailure(error, operation, model = MISTRAL_MODEL) {
     }
     const zeroRequestLimit = httpStatus === 429 && rateLimits.requestsPerMinute === 0;
     if (zeroRequestLimit) messages['rate-or-quota'] = 'Mistral currently allows zero requests per minute for this model and key. End this session and explicitly choose another Mistral model, or check model access in Mistral Admin. More retries cannot increase a zero allowance.';
+    if (error?.localWait && !zeroRequestLimit) messages['rate-or-quota'] = 'Mistral request paused. Try again in ' + Math.ceil(error.retryAfterMs / 1000) + ' seconds. Your draft is kept.';
     const retryable = !cancelled && !zeroRequestLimit && (RETRYABLE_STATUS.has(httpStatus) || !httpStatus && !error?.completionFailure);
     const retryAfterMs = Number.isFinite(error?.retryAfterMs) ? error.retryAfterMs : null;
     return { operation, model: MISTRAL_MODELS.some(item => item.id === model) ? model : MISTRAL_MODEL, category, httpStatus, retryAfterMs,
@@ -71,12 +72,7 @@ function classifyMistralFailure(error, operation, model = MISTRAL_MODEL) {
 
 async function httpFailure(response, signal) {
     const failure = Object.assign(new Error('Mistral HTTP request failed'), { status: response.status, retryAfterMs: parseRetryAfterMs(response.headers) });
-    failure.rateLimits = {};
-    for (const [name, header] of Object.entries(RATE_LIMIT_HEADERS)) {
-        const raw = response.headers.get(header);
-        const value = raw !== null && /^\d+$/.test(raw) ? Number(raw) : NaN;
-        if (Number.isSafeInteger(value)) failure.rateLimits[name] = value;
-    }
+    failure.rateLimits = readLimits(response.headers);
     const deadline = deadlineSignal(signal, 1000);
     const reader = response.body?.getReader();
     const chunks = [];
@@ -123,31 +119,44 @@ async function streamMistral({ apiKey, messages, operation, signal, onText, mode
             let response;
             let failure;
             const remaining = () => totalMs - (Date.now() - started);
+            for (;;) {
+                deadline.signal.throwIfAborted();
+                const slot = budget.reserve(apiKey, policy, Date.now());
+                if (slot.allowed) break;
+                if (slot.blocked || slot.wait > 2500 || slot.wait >= remaining()) {
+                    throw Object.assign(new Error('Mistral request paused'), { status: 429, rateLimits: slot.rateLimits,
+                        retryAfterMs: slot.wait, localWait: true, ...slot.failure });
+                }
+                await sleep(slot.wait, undefined, { signal: deadline.signal });
+            }
             const request = deadlineSignal(deadline.signal, Math.min(remaining(), operation === 'screen' ? 24000 : 28000));
             try {
-                response = await abortable(async () => {
-                    // Pace both lanes and retries; Ministral 14B has a lower evaluation request limit.
-                    while (Date.now() < nextRequestAt) await sleep(nextRequestAt - Date.now(), undefined, { signal: request.signal });
-                    request.signal.throwIfAborted();
-                    nextRequestAt = Date.now() + policy.intervalMs;
-                    return fetch('https://api.mistral.ai/v1/chat/completions', {
-                        method: 'POST', signal: request.signal,
-                        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ model, messages, stream: true, max_tokens: policy.maxOutputTokens || 2048,
-                            ...(policy.reasoningEffort ? { reasoning_effort: policy.reasoningEffort } : {}) }),
-                    });
-                }, request.signal);
-                if (!response.ok) throw await httpFailure(response, request.signal);
+                const pending = Promise.resolve(fetch('https://api.mistral.ai/v1/chat/completions', {
+                    method: 'POST', signal: request.signal, redirect: 'error',
+                    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model, messages, stream: true, max_tokens: policy.maxOutputTokens || 2048,
+                        ...(policy.reasoningEffort ? { reasoning_effort: policy.reasoningEffort } : {}) }),
+                }));
+                // Cancellation may win before abortable installs its promise handlers.
+                void pending.catch(() => {});
+                response = await abortable(() => pending, request.signal);
+                const state = budget.observe(apiKey, model, response, Date.now());
+                if (!response.ok) {
+                    const error = await httpFailure(response, request.signal);
+                    if (error.status === 429 && error.retryAfterMs > 0) state.failure = { providerCode: error.providerCode, providerType: error.providerType };
+                    throw error;
+                }
                 let finishReason = null;
                 for await (const event of readSseJson(response.body, request.signal)) {
                     request.signal.throwIfAborted();
                     const choice = event.choices?.[0];
+                    if (finishReason && textDelta(choice?.delta?.content)) throw Object.assign(new Error('Unexpected data after stop'), { completionFailure: true });
                     finishReason = choice?.finish_reason || finishReason;
                     try { assertChatCompletionOutcome(finishReason, 'mistral'); }
                     catch { throw Object.assign(new Error('Incomplete Mistral answer'), { completionFailure: true }); }
                     recordRequestUsage({ inputTokens: event.usage?.prompt_tokens, outputTokens: event.usage?.completion_tokens, totalTokens: event.usage?.total_tokens });
                     const delta = textDelta(choice?.delta?.content);
-                    if (delta) { text += delta; onText(text); }
+                    if (delta) { text += delta; if (text.trim()) onText(text); }
                 }
                 request.signal.throwIfAborted();
                 if (finishReason !== 'stop' || !text.trim()) throw Object.assign(new Error('Incomplete Mistral answer'), { completionFailure: true });
@@ -162,7 +171,7 @@ async function streamMistral({ apiKey, messages, operation, signal, onText, mode
             const networkFailure = !failure.status && !failure.completionFailure
                 && (failure.name === 'TimeoutError' || /fetch failed|network|socket|econn|etimedout|timed out/i.test(failure.message || ''));
             const waitMs = Math.max(1000 + Math.floor(Math.random() * 250), failure.retryAfterMs || 0);
-            if (attempt || text || failure.status === 429 && failure.rateLimits?.requestsPerMinute === 0
+            if (attempt || text || failure.status === 429
                 || !(RETRYABLE_STATUS.has(failure.status) || networkFailure) || waitMs >= remaining()) throw failure;
             await sleep(waitMs, undefined, { signal: deadline.signal });
         }

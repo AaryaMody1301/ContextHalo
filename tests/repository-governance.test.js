@@ -265,7 +265,7 @@ test('verified release notes follow the exact portable version without a per-rel
         ['0.9.0', 'PHASE_10_V0_9_RELEASE_NOTES'], ['1.0.0', 'RELEASE_1_0'],
         ['1.0.1', 'RELEASE_1_0_1'], ['1.0.2', 'RELEASE_1_0_2'], ['1.1.0', 'RELEASE_1_1'],
         ['1.1.1', 'RELEASE_1_1_1'], ['1.1.2', 'RELEASE_1_1_2'], ['1.1.3', 'RELEASE_1_1_3'], ['1.1.4', 'RELEASE_1_1_4'],
-        ['1.1.5', 'RELEASE_1_1_5'], ['1.1.6', 'RELEASE_1_1_6'],
+        ['1.1.5', 'RELEASE_1_1_5'], ['1.1.6', 'RELEASE_1_1_6'], ['1.1.7', 'RELEASE_1_1_7'],
     ]) {
         const notes = releaseNotesPath('v' + version + '-portable.571');
         assert.equal(notes, 'docs/' + file + '.md');

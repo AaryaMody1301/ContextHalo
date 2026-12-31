@@ -122,6 +122,7 @@ function reviewedScreenInstruction() {
 function getRequestMetadata() {
     const request = context.getStore();
     return request ? { requestId: request.requestId, kind: request.kind, epoch: request.epoch, uiEpoch: request.uiEpoch,
+        ...(request.speechEndAt ? { speechEndAt: request.speechEndAt, stages: { ...request.stages } } : {}),
         ...(request.sources?.length ? { sources: request.sources } : {}) } : undefined;
 }
 
@@ -172,6 +173,12 @@ function flushResponse() {
     pending();
 }
 
+function markRequestStage(stage) {
+    const request = context.getStore();
+    if (!request || !['dispatch', 'transcribing', 'transcript'].includes(stage)) return;
+    request.stages[stage] ??= Math.round(performance.now() - request.startedAt);
+}
+
 function markFirstResponse() {
     const request = context.getStore();
     if (request && request.firstResponseAt === undefined) request.firstResponseAt = performance.now();
@@ -195,7 +202,7 @@ function getRequestMetrics() {
     if (!request) return undefined;
     return { ...(request.contextTrimmed ? { contextTrimmed: true } : {}), totalMs: Math.round(performance.now() - request.startedAt),
         firstTextMs: request.firstResponseAt === undefined ? null : Math.round(request.firstResponseAt - request.startedAt),
-        usage: { ...request.usage } };
+        stages: { ...request.stages }, usage: { ...request.usage } };
 }
 
 // Serialize work only where shared state requires it. Screen analysis uses an
@@ -214,7 +221,8 @@ function runSessionRequest(kind, work, options = {}) {
         requestId: options.requestId || randomUUID(), kind, epoch, uiEpoch: options.uiEpoch,
         reviewedScreen: kind === 'screen' && options.reviewedScreen === true,
         signal: controller.signal,
-        startedAt: performance.now(), usage: {},
+        startedAt: performance.now(), usage: {}, stages: {},
+        ...(kind === 'voice' && Number.isFinite(options.silenceMs) ? { speechEndAt: Date.now() - options.silenceMs } : {}),
     };
     controllers.set(controller, request);
     let timer;
@@ -231,6 +239,7 @@ function runSessionRequest(kind, work, options = {}) {
     const previous = queues.get(lane) || Promise.resolve();
     const workPromise = previous.then(() => context.run(request, async () => {
         assertCurrentRequest();
+        request.stages.queue = Math.round(performance.now() - request.startedAt);
         if (kind === 'voice' && speechReviewPending()) return;
         try {
             const result = await work();
@@ -258,5 +267,5 @@ module.exports = {
     issueScreenPreview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, REVIEWED_SCREEN_INSTRUCTION,
     closeSessionRequests, cancelSessionRequests, resetSessionRequests, runSessionRequest,
     requestIsCurrent, assertCurrentRequest, getRequestMetadata, getRequestSignal,
-    markFirstResponse, recordRequestUsage, getRequestMetrics, markContextTrimmed, bindRequestCallback,
+    markRequestStage, markFirstResponse, recordRequestUsage, getRequestMetrics, markContextTrimmed, bindRequestCallback,
 };

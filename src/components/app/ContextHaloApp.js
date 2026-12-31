@@ -88,6 +88,7 @@ export class ContextHaloApp extends LitElement {
         this.shortcutWarning = '';
         this._requestSequence = 0;
         this._requestOwners = {};
+        this._voiceTiming = null;
         this._requestErrors = {};
         this._detailMessage = null;
         this._responseGrounding = []; this._responseSources = []; this._responseRoutes = [];
@@ -388,7 +389,7 @@ export class ContextHaloApp extends LitElement {
         const owner = {
             operation, uiEpoch: this._uiSessionEpoch || 0,
             requestId: `ui-${this._uiSessionEpoch || 0}-${++this._requestSequence}`,
-            sequence: this._requestSequence, retry, priorCount: this.responses.length,
+            submittedAt: Date.now(), sequence: this._requestSequence, retry, priorCount: this.responses.length,
         };
         this._requestOwners[operation] = owner;
         this.requestUpdate();
@@ -561,7 +562,23 @@ export class ContextHaloApp extends LitElement {
         }
     }
 
+    recordTurnStage(metadata, stage) {
+        const id = metadata?.requestId;
+        if (!id || metadata.uiEpoch !== this._uiSessionEpoch) return;
+        const owner = Object.values(this._requestOwners).find(item => item.requestId === id)
+            || (this._voiceTiming?.requestId === id ? this._voiceTiming : null);
+        if (!owner || owner[stage] !== undefined) return;
+        const elapsed = Date.now() - owner.submittedAt;
+        if (elapsed < 0 || elapsed > 600000) return;
+        owner[stage] = Math.round(elapsed);
+        this.requestUpdate();
+    }
+
     addNewResponse(response, metadata) {
+        if (metadata?.kind === 'voice' && metadata.uiEpoch === this._uiSessionEpoch
+            && metadata.requestId && Number.isFinite(metadata.speechEndAt)) {
+            this._voiceTiming = { submittedAt: metadata.speechEndAt, requestId: metadata.requestId, stages: metadata.stages };
+        }
         return addResponseState(this, response, metadata);
     }
 
@@ -627,6 +644,7 @@ export class ContextHaloApp extends LitElement {
         this.capturePaused = false;
         this.voiceError = null;
         this._requestOwners = {};
+        this._voiceTiming = null;
         this._requestErrors = {};
         this.requestError = null;
         this._startController?.abort();
@@ -695,6 +713,7 @@ export class ContextHaloApp extends LitElement {
         if (this.providerError?.retryAt > Date.now()) return Promise.resolve({ success: false, error: this.providerError.message });
         const epoch = ++this._uiSessionEpoch;
         this._requestOwners = {};
+        this._voiceTiming = null;
         this._requestErrors = {};
         this.requestError = null;
         this._transcribing = false;
@@ -1074,6 +1093,7 @@ export class ContextHaloApp extends LitElement {
                         .retryBlocked=${this.retryTime('text') > Date.now()}
                         .screenBlocked=${this.retryTime('screen') > Date.now()}
                         .audioOff=${this._screenOnly || this.providerMode === 'mistral' || this.captureState.audioMode === 'off'}
+                        .onAnswerRendered=${id => this.recordTurnStage({ requestId: id, uiEpoch: this._uiSessionEpoch }, 'rendered')}
                         .answerId=${this._responseIds[this.currentResponseIndex]}
                         .draftEdited=${this.draftChanged(this._requestOwners.text)}
                         .textFailure=${this._requestErrors.text}
@@ -1450,12 +1470,17 @@ export class ContextHaloApp extends LitElement {
                     <button @click=${() => this.openSessionSetting('provider')}>View provider settings</button></div>
                     ${this.providerError.retryAt > Date.now() ? html`<p>Retry available after ${new Date(this.providerError.retryAt).toLocaleTimeString()}.</p>` : ''}
                     <p class="provider-error-message" role="alert">${this.providerError.message}</p>` : ''}
+                ${this._voiceTiming ? html`<h3>Latest voice answer</h3>
+                    <p>Estimated speech end to display · ${this._voiceTiming.rendered == null ? 'unavailable' : this._voiceTiming.rendered + ' ms'}
+                    · Transcription ${this._voiceTiming.stages?.transcript == null || this._voiceTiming.stages?.transcribing == null ? 'unavailable' : (this._voiceTiming.stages.transcript - this._voiceTiming.stages.transcribing) + ' ms'}</p>` : ''}
                 ${['text', 'screen'].map(operation => {
                     const owner = this._requestOwners[operation];
                     const metrics = owner?.metrics;
                     if (!metrics || owner.uiEpoch !== this._uiSessionEpoch) return '';
                     return html`<h3>${operation === 'text' ? 'Latest message' : 'Latest screen analysis'}</h3>
                         <p>${owner.model || 'Selected model'} · ${owner.outcome}. First text: ${metrics.firstTextMs === null ? 'unavailable' : `${(metrics.firstTextMs / 1000).toFixed(2)} s`}. Total: ${(metrics.totalMs / 1000).toFixed(2)} s (including queue and retries).</p>
+                        <p>Queue ${metrics.stages?.queue ?? '—'} ms · Dispatch ${metrics.stages?.dispatch ?? '—'} ms after queuing</p>
+                        <p>From submit · Display ${owner.rendered ?? '—'} ms · History saved ${owner.saved ?? '—'} ms</p>
                         ${metrics.contextTrimmed ? html`<p role="status">Some optional context did not fit this local model. Shorten the notes or clipboard and ask again.</p>` : ''}
                         <p>Provider-reported tokens: ${this.formatTokenUsage(metrics.usage)}. Token counts are not a billing estimate.</p>`;
                 })}

@@ -113,7 +113,7 @@ test('offline speech model selection never starts a speech runtime when audio is
         { audioEnabled: false, offline: true }), true);
 });
 
-test('Instant Whisper starts at one second of silence and never clips the next long turn', async t => {
+for (const [model, context] of [['base.en', '768'], ['small.en', '512']]) test('Instant ' + model + ' trims encoder work and resets for long turns', async t => {
     const forms = [];
     const local = loadMain('src/utils/localai.js', {
         fs: { existsSync: () => true },
@@ -127,14 +127,14 @@ test('Instant Whisper starts at one second of silence and never clips the next l
     }, { fetch: async (_, options) => { forms.push(options.body); return Response.json({ text: '' }); } });
     requests.resetSessionRequests();
     t.after(() => { requests.closeSessionRequests(); local.closeLocalSession(); });
-    assert.equal(await local.initializeLocalSession(null, 'base.en', 'assistant', '', 'en-US',
+    assert.equal(await local.initializeLocalSession(null, model, 'assistant', '', 'en-US',
         { responseMode: 'instant', onTranscript() {} }), true);
     local.processLocalAudio(Buffer.concat([Buffer.alloc(48000, 11), Buffer.alloc(48 * 980)]));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(forms.length, 0);
     local.processLocalAudio(Buffer.alloc(48 * 20));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(forms[0].get('audio_ctx'), '384');
+    assert.equal(forms[0].get('audio_ctx'), context);
     local.processLocalAudio(Buffer.concat([Buffer.alloc(48000 * 12, 11), Buffer.alloc(48000)]));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(forms[1].get('audio_ctx'), '0');
@@ -180,4 +180,26 @@ test('pausing drops pending speech before it reaches FreeAI but keeps an answer 
     answer();
     await tick();
     assert.deepEqual(actions, ['new', 'answer new']);
+});
+
+test('Parakeet decodes only the supplied PCM range, including unaligned views', () => {
+    const parentPort = new EventEmitter();
+    const samples = [];
+    const replies = [];
+    parentPort.postMessage = value => replies.push(value);
+    class OfflineRecognizer {
+        createStream() { return { acceptWaveform: ({ samples: values }) => samples.push([...values]) }; }
+        decode() {}
+        getResult() { return { text: 'ok' }; }
+    }
+    loadMain('src/utils/parakeetWorker.js', { 'sherpa-onnx-node': { OfflineRecognizer } }, { process: { parentPort } });
+    parentPort.emit('message', { data: { id: 1, paths: {} } });
+    for (const offset of [1, 2]) {
+        const pcm = Buffer.alloc(12, 7);
+        pcm.writeInt16LE(-32768, offset);
+        pcm.writeInt16LE(16384, offset + 2);
+        parentPort.emit('message', { data: { id: offset + 1, pcm: pcm.subarray(offset, offset + 4) } });
+    }
+    assert.deepEqual(samples, [[-1, 0.5], [-1, 0.5]]);
+    assert.ok(replies.every(reply => reply.ok));
 });

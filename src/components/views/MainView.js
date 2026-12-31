@@ -1464,6 +1464,7 @@ export class MainView extends LitElement {
                 <option value="parakeet-v3" ?selected=${this._whisperModel === PARAKEET.id}>Parakeet v3 · 25 languages (672 MB)</option>
             </select>
             ${this._whisperModel === 'tiny.en' ? html`<div class="form-hint">Tiny has the smallest download. Check names and numbers. Base or Small can improve accuracy.</div>` : ''}
+            ${this._whisperModel === 'small.en' ? html`<div class="form-hint">Small can be slow on CPU. Try Instant for short questions or compare Base and Parakeet on this PC.</div>` : ''}
             ${this._whisperModel === PARAKEET.id ? html`<p class="form-hint">Parakeet detects the spoken language automatically. It uses the CPU and needs about 1 GB of available memory.</p>` : ''}
             <div class="form-hint">${this.whisperDownloading ? 'Downloading model...' : this._mode === 'local' && this._localOffline ? 'Uses the verified cached model' : 'Downloaded on the first online start'}</div>`;
     }
@@ -1620,8 +1621,8 @@ export class MainView extends LitElement {
                         <select id="mistral-model" .value=${this._mistralModel} ?disabled=${this.sessionActive || this.isInitializing} @change=${event => this._saveMistralModel(event.target.value)}>
                             ${MISTRAL_MODELS.map(model => html`<option value=${model.id} ?selected=${model.id === this._mistralModel}>${model.displayName}${model.recommended ? ' (recommended)' : ''} · ${model.id}</option>`)}
                         </select>
-                        <p>All choices support text and screenshots. Use a Studio API key from a workspace with API access and available usage. Check the workspace allowance in Mistral Admin. Small 4 reasoning is off; Large 4 uses low reasoning with a larger token budget and higher cost. End the session before changing models.</p>` : html`<details class="advanced-models"><summary>Advanced: model selection and capabilities</summary>
-                        ${fields.map(field => renderModelPicker(this, { ...field, catalogLoaded: Boolean(catalog), stale: catalog?.stale === true }))}
+                        <p>Text and screenshots share the selected model’s request limit. A listed model may have zero allowance. Check access in Mistral Admin. Usage Guard blocks Mistral. Large 4 uses low reasoning and a larger output budget at higher cost.</p>` : html`<details class="advanced-models"><summary>Advanced: model selection and capabilities</summary>
+                        ${fields.map(field => renderModelPicker(this, { ...field, catalogLoaded: Boolean(catalog), fetchedAt: catalog?.fetchedAt, stale: catalog?.stale === true }))}
                     </details>`}
                     <div class="config-note">${gemini ? 'Search preferences apply to the next session. Live audio and text/screen Search may differ after recovery; Session details shows each route.' : `Google Search is not available in ${label} mode. Its saved preference is retained for Gemini.`}</div>
                 </div>
