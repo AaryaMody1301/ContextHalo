@@ -107,7 +107,7 @@ test('resumed speech cancels an unfinished transcription and retries the complet
 test('resumed speech cancels a generating reply without saving the incomplete question', async t => {
     let release;
     let firstSignal;
-    const { fixture: f, chats } = voiceFixture({ chat: (init, count) => {
+    const { fixture: f, uploads, chats } = voiceFixture({ chat: (init, count) => {
         if (count > 1) return answer('Complete answer');
         firstSignal = init.signal;
         return new Promise(resolve => { release = resolve; });
@@ -127,6 +127,8 @@ test('resumed speech cancels a generating reply without saving the incomplete qu
     assert.equal(chats.length, 2);
     assert.equal(f.api.getCurrentSessionData().history.length, 1);
     assert.equal(f.api.getCurrentSessionData().history[0].ai_response, 'Complete answer');
+    assert.equal(uploads[1].body.get('file').size, uploads[0].body.get('file').size, 'only the new speech should be uploaded');
+    assert.equal(f.api.getCurrentSessionData().history[0].transcription, 'What is six plus six? What is six plus six?');
     // The voice request owns cancellation even when fetch itself ignores a signal.
     assert.equal(firstSignal.aborted, true);
 });
@@ -376,4 +378,85 @@ test('a saved answer-only Groq model never receives an audio upload', async t =>
     await settle();
     assert.equal(uploads.length, 0);
     assert.equal(chats.length, 0);
+});
+
+for (const provider of ['groq', 'freeai']) {
+    test(provider + ' keeps a pending answer through a click and does not upload the clip twice', async t => {
+        const pending = Promise.withResolvers();
+        const { fixture: f, uploads, chats } = voiceFixture({
+            preferences: { freeaiSpeech: 'groq' }, chat: () => pending.promise,
+        });
+        t.after(() => f.close());
+        await f.start(provider);
+        await audio(f, 1, true);
+        await audio(f, 1.7, false);
+        await settle();
+        assert.equal(chats.length, 1);
+        await audio(f, 0.02, true);
+        await audio(f, 1.7, false);
+        pending.resolve(answer('Original answer'));
+        await settle();
+        assert.equal(uploads.length, 1);
+        assert.equal(chats.length, 1);
+        assert.equal(f.api.getCurrentSessionData().history[0]?.ai_response, 'Original answer');
+    });
+}
+
+test('Groq retains the start of new speech when the preceding answer finishes during onset', async t => {
+    const pending = Promise.withResolvers();
+    const { fixture: f, uploads } = voiceFixture({ chat: (_, n) => n === 1 ? pending.promise : answer('Second') });
+    t.after(() => f.close());
+    await f.start('groq');
+    await audio(f, 1, true);
+    await audio(f, 1.7, false);
+    await settle();
+    await audio(f, 0.16, true);
+    pending.resolve(answer('First'));
+    await settle();
+    await audio(f, 0.16, true);
+    await audio(f, 1.7, false);
+    await settle();
+    assert.equal(uploads.length, 2);
+    assert.deepEqual(Array.from(f.api.getCurrentSessionData().history, turn => turn.ai_response), ['First', 'Second']);
+});
+
+test('Groq voice requires a valid stream finish before a card is confirmed', async t => {
+    const { fixture: f } = voiceFixture({ chat: (_, n) => n === 1
+        ? new Response('data: {"choices":[{"delta":{"content":"Partial"}}]}\n\ndata: {"choices":[{"finish_reason":"length"}]}\n\ndata: [DONE]\n\n')
+        : answer('Complete') });
+    t.after(() => f.close());
+    await f.start('groq');
+    for (let i = 0; i < 2; i++) {
+        await audio(f, 1, true);
+        await audio(f, 1.7, false);
+        await settle();
+    }
+    const cards = f.events.filter(([name]) => ['new-response', 'update-response'].includes(name));
+    assert.deepEqual(cards.map(([, text, meta]) => [text, meta.incomplete]), [
+        ['Partial', true], ['Complete', true], ['Complete', false],
+    ]);
+    assert.notEqual(cards[0][2].requestId, cards[2][2].requestId);
+    assert.equal(f.events.filter(([name]) => name === 'provider-request-error').length, 1);
+    assert.equal(f.api.getCurrentSessionData().history.length, 1);
+});
+
+test('a second continuation retains untranscribed audio and the already transcribed prefix', async t => {
+    const chat = Promise.withResolvers();
+    const middle = Promise.withResolvers();
+    const { fixture: f, uploads } = voiceFixture({
+        chat: (_, n) => n === 1 ? chat.promise : answer('Final'),
+        transcribe: (_, n) => n === 2 ? middle.promise : Response.json({ text: n === 1 ? 'Start' : 'middle and end' }),
+    });
+    t.after(() => f.close());
+    await f.start('groq');
+    for (let turn = 0; turn < 3; turn++) {
+        await audio(f, 1, true);
+        if (turn === 1) chat.resolve(answer('Stale'));
+        if (turn === 2) middle.resolve(Response.json({ text: 'Stale' }));
+        await audio(f, 1.7, false);
+        await settle();
+    }
+    const sizes = uploads.map(upload => upload.body.get('file').size);
+    assert.equal(sizes[2] - 44, (sizes[1] - 44) * 2);
+    assert.equal(f.api.getCurrentSessionData().history[0]?.transcription, 'Start middle and end');
 });

@@ -211,6 +211,7 @@ async function handleSpeechEndNow(audioData, requestId) {
         return;
     }
 
+    let transcribed = false;
     try {
         markRequestStage('transcribing');
         const transcription = await transcribeAudio(audioData);
@@ -223,6 +224,7 @@ async function handleSpeechEndNow(audioData, requestId) {
             return;
         }
 
+        transcribed = true;
         pendingTranscriptions.delete(requestId);
         if (parakeet) publishLocalTranscript(transcription);
         sendToRenderer('update-status', 'Generating response...');
@@ -230,8 +232,9 @@ async function handleSpeechEndNow(audioData, requestId) {
         else await sendToLlama(transcription);
     } catch (error) {
         if (!requestIsCurrent()) return;
-        console.warn('[LocalAI] Transcription error:');
-        sendToRenderer('update-status', 'Transcription error: ' + error.message);
+        const stage = transcribed ? 'Voice answer' : 'Transcription';
+        console.warn('[LocalAI] ' + stage + ' error');
+        sendToRenderer('update-status', stage + ' error: ' + error.message);
     }
 }
 
@@ -321,10 +324,11 @@ async function sendToLlama(transcription) {
         const messages = [{ role: 'system', content: (currentSystemPrompt || 'You are a helpful assistant.') + screen }, ...requestHistory];
 
         let isFirst = true;
+        const voice = getRequestMetadata()?.kind === 'voice';
         const clarification = !screen && localClarification(transcription);
         if (clarification) sendToRenderer('new-response', clarification, getRequestMetadata());
         const fullText = clarification || await requestLlama(messages, text => {
-            sendToRenderer(isFirst ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), model: llamaModel });
+            sendToRenderer(isFirst ? 'new-response' : 'update-response', text, { ...getRequestMetadata(), model: llamaModel, ...(voice && { incomplete: true }) });
             isFirst = false;
         });
 
@@ -334,6 +338,7 @@ async function sendToLlama(transcription) {
             screenFollowUp.link(requestHistory.at(-1), answer);
             localConversationHistory = trimLocalHistory([...localConversationHistory, requestHistory.at(-1), answer]);
             saveConversationTurn(transcription, fullText);
+            if (voice && !clarification) sendToRenderer('update-response', fullText, { ...getRequestMetadata(), model: llamaModel, incomplete: false });
         }
 
         sendToRenderer('update-status', 'Listening...');

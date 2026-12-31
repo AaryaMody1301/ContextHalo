@@ -58,4 +58,14 @@ test('Gemini Live tolerates thinking pauses and never saves interrupted partial 
     assert.equal(history.length, 1);
     assert.equal(history[0].transcription, 'What is six plus six?');
     assert.equal(history[0].ai_response, 'Twelve');
+    const { app } = require('./helpers/component-fixture').appFixture({ mode: 'byok' });
+    for (const [name, text, meta] of f.events) {
+        if (name === 'new-response') app.addNewResponse(text, meta);
+        if (name === 'update-response') app.updateCurrentResponse(text, meta);
+    }
+    assert.equal(app.responses.length, 2);
+    app.currentResponseIndex = 0;
+    assert.equal(app.currentResponseIncomplete, true);
+    app.currentResponseIndex = 1;
+    assert.equal(app.currentResponseIncomplete, false);
 });

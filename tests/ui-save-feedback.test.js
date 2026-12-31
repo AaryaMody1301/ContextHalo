@@ -296,3 +296,45 @@ test('a failed turn stays queued through a screen save and manual retry without 
     await f.api.storage.flushPendingSessions();
     assert.deepEqual(Array.from(writes.at(-1), entry => entry.kind), ['turn', 'screen']);
 });
+
+test('a stalled History save batches only subsequent unacknowledged entries in order', async () => {
+    const first = Promise.withResolvers();
+    const writes = [];
+    const f = rendererFixture({ invoke: (channel, id, data) => {
+        if (channel !== 'storage:save-session') return;
+        writes.push(data.historyEntries.map(entry => entry.value.text));
+        return writes.length === 1 ? first.promise : Promise.resolve({ success: true });
+    } });
+    const save = index => {
+        const value = { text: String(index) };
+        const pending = f.api.storage.saveSession('123', { historyEntries: [{ kind: 'turn', index, value }] });
+        value.text = 'mutated';
+        return pending;
+    };
+    const start = save(0);
+    await tick();
+    const rest = Array.from({ length: 99 }, (_, i) => save(i + 1));
+    const flushed = f.api.storage.flushPendingSessions();
+    first.resolve({ success: true });
+    await Promise.all([start, ...rest, flushed]);
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes.flat(), Array.from({ length: 100 }, (_, i) => String(i)));
+});
+
+test('History retries a failed in-flight delta with the following batch without reordering sessions', async () => {
+    const first = Promise.withResolvers();
+    const writes = [];
+    const f = rendererFixture({ invoke: (channel, id, data) => {
+        if (channel !== 'storage:save-session') return;
+        writes.push([id, ...data.historyEntries.map(entry => entry.index)]);
+        return writes.length === 1 ? first.promise : Promise.resolve({ success: true });
+    } });
+    const save = (id, index) => f.api.storage.saveSession(id, { historyEntries: [{ kind: 'turn', index, value: {} }] });
+    const failed = assert.rejects(save('123', 0));
+    await tick();
+    const rest = [save('123', 1), save('123', 2), save('456', 0), save('123', 3)];
+    first.resolve({ success: false });
+    await Promise.all([failed, ...rest]);
+    await f.api.storage.flushPendingSessions();
+    assert.deepEqual(writes, [['123', 0], ['123', 0, 1, 2], ['456', 0], ['123', 3]]);
+});

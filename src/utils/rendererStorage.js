@@ -1,21 +1,41 @@
 (function initializeRendererStorage(global) {
     function createRendererStorage(ipcRenderer) {
         let persistenceQueue = Promise.resolve();
-        const pendingSessions = new Map();
+        const failedSessions = new Map();
+        let queuedBatch;
+
+        function enqueue(work) {
+            queuedBatch = null;
+            const pending = persistenceQueue.then(work);
+            persistenceQueue = pending.catch(() => {});
+            return pending;
+        }
+
+        async function write(channel, ...args) {
+            const result = await ipcRenderer.invoke(channel, ...args);
+            if (result?.success !== true) {
+                throw Object.assign(new Error(result?.error || 'Could not save data. Your edit is retained; retry.'), { result });
+            }
+            return result;
+        }
 
         function persistStorage(channel, ...args) {
             const snapshot = structuredClone(args);
-            const pending = persistenceQueue.then(async () => {
-                // A successful deletion may have overtaken a queued retry.
-                if (channel === 'storage:save-session' && !pendingSessions.has(snapshot[0])) return { success: true, cancelled: true };
-                const result = await ipcRenderer.invoke(channel, ...snapshot);
-                if (result?.success !== true) {
-                    throw Object.assign(new Error(result?.error || 'Could not save data. Your edit is retained; retry.'), { result });
-                }
-                return result;
-            });
-            persistenceQueue = pending.catch(() => {});
-            return pending;
+            return enqueue(() => write(channel, ...snapshot));
+        }
+
+        async function commitSession(id, patch) {
+            // Merge retries only after the preceding write has settled. Successful
+            // indexes never need to cross IPC again, even during a burst.
+            const failed = failedSessions.get(id);
+            const data = { ...failed, ...patch };
+            if (failed?.historyEntries && patch?.historyEntries) {
+                data.historyEntries = failed.historyEntries.concat(patch.historyEntries);
+            }
+            failedSessions.set(id, data);
+            const result = await write('storage:save-session', id, data);
+            failedSessions.delete(id);
+            return result;
         }
 
         const storage = {
@@ -62,38 +82,46 @@
                 return result.data;
             },
             async saveSession(sessionId, data) {
-                const previous = pendingSessions.get(sessionId);
-                const snapshot = { ...previous, ...structuredClone(data) };
-                // Earlier writes can still fail while this snapshot is queued.
-                // The main process accepts overlapping indexes exactly once.
-                if (data !== previous && previous?.historyEntries && data.historyEntries) {
-                    snapshot.historyEntries = previous.historyEntries.concat(snapshot.historyEntries);
+                const patch = structuredClone(data);
+                // Only adjacent deltas can share a write. A deletion, context edit
+                // or another session must retain its position in the queue.
+                const delta = Array.isArray(patch.historyEntries) && Object.keys(patch).length === 1;
+                if (delta && queuedBatch && queuedBatch.id === sessionId) {
+                    for (const entry of patch.historyEntries) queuedBatch.entries.push(entry);
+                    return queuedBatch.pending;
                 }
-                pendingSessions.set(sessionId, snapshot);
-                const result = await persistStorage('storage:save-session', sessionId, snapshot);
-                if (pendingSessions.get(sessionId) === snapshot) pendingSessions.delete(sessionId);
-                return result;
+                const pending = enqueue(() => {
+                    if (queuedBatch?.pending === pending) queuedBatch = null;
+                    return commitSession(sessionId, patch);
+                });
+                if (delta) queuedBatch = { id: sessionId, entries: patch.historyEntries, pending };
+                return pending;
             },
-            async flushPendingSessions() {
-                await persistenceQueue;
-                for (const [id, snapshot] of [...pendingSessions]) {
-                    if (pendingSessions.get(id) === snapshot) await storage.saveSession(id, snapshot);
-                }
+            flushPendingSessions() {
+                return enqueue(async () => {
+                    for (const id of failedSessions.keys()) await commitSession(id);
+                });
             },
-            async deleteSession(sessionId) {
-                const result = await persistStorage('storage:delete-session', sessionId);
-                pendingSessions.delete(sessionId);
-                return result;
+            deleteSession(sessionId) {
+                return enqueue(async () => {
+                    const result = await write('storage:delete-session', sessionId);
+                    if (!result.cancelled) failedSessions.delete(sessionId);
+                    return result;
+                });
             },
-            async deleteAllSessions() {
-                const result = await persistStorage('storage:delete-all-sessions');
-                pendingSessions.clear();
-                return result;
+            deleteAllSessions() {
+                return enqueue(async () => {
+                    const result = await write('storage:delete-all-sessions');
+                    if (!result.cancelled) failedSessions.clear();
+                    return result;
+                });
             },
-            async clearLocalData(scope) {
-                const result = await persistStorage('storage:clear-data', scope);
-                if (!result.cancelled && scope !== 'downloads') pendingSessions.clear();
-                return result;
+            clearLocalData(scope) {
+                return enqueue(async () => {
+                    const result = await write('storage:clear-data', scope);
+                    if (!result.cancelled && scope !== 'downloads') failedSessions.clear();
+                    return result;
+                });
             },
         };
 

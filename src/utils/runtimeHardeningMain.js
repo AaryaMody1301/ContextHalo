@@ -57,8 +57,9 @@ function createGroqVadState() {
         chunks: [],
         bytes: 0,
         pending: false,
-        submitted: false,
-        revision: 0,
+        continuation: null,
+        transcript: '',
+        transcribed: false,
         requestId: randomUUID(),
         tooLong: false,
     };
@@ -169,35 +170,36 @@ async function transcribeGroqUtterance(pcm, sampleRate) {
 }
 
 function queueGroqUtterance(event, state) {
-    const revision = ++state.revision;
     state.pending = true;
 
     runSessionRequest('voice', async () => {
-            state.submitted = true;
             mainRenderer()?.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch, state: 'transcribing' });
             markRequestStage('transcribing');
-            const transcript = await transcribeGroqUtterance(Buffer.concat(state.chunks), state.sampleRate);
+            const fragment = await transcribeGroqUtterance(Buffer.concat(state.chunks), state.sampleRate);
             assertCurrentRequest();
-            if (!transcript) return;
+            if (!fragment) return;
+            state.transcribed = true;
+            state.transcript = [state.transcript, fragment].filter(Boolean).join(' ');
             markRequestStage('transcript');
             const textHandler = registeredHandlers.get('send-text-message');
             if (!textHandler) throw new Error('Groq text handler is not ready');
-            const result = await textHandler(event, transcript);
-            if (result?.success === false) throw Object.assign(new Error(result.error || 'Groq response failed'), { failure: result.failure });
+            const result = await textHandler(event, state.transcript);
+            if (result?.success === false) throw Object.assign(new Error(result.error || 'Groq response failed'), { failure: result.failure, reported: true });
         }, { requestId: state.requestId, silenceMs: state.silenceMs })
         .catch(error => {
-            if (state !== groqVadState || state.revision !== revision) return;
+            if (state !== groqVadState) return;
             // Keep transcripts and provider-returned error bodies out of diagnostics.
             const renderer = mainRenderer();
             if (renderer) {
                 if (error.failure?.operation === 'transcription') publishVoiceState(error.failure);
                 else publishVoiceState(null);
-                if (error.failure) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
+                if (error.failure && !error.reported) renderer.send('provider-request-error', error.failure, { kind: 'voice', requestId: state.requestId, uiEpoch: runtimeUiEpoch });
                 renderer.send('update-status', (groqTranscriptionOnly ? 'Voice error: ' : 'Groq voice error: ') + error.message);
             }
         })
         .finally(() => {
-            if (state === groqVadState && state.revision === revision) resetGroqVad();
+            // The answer may finish while the next speaker is still starting.
+            if (state === groqVadState) groqVadState = state.continuation || createGroqVadState();
         });
 }
 
@@ -207,11 +209,12 @@ function processGroqVadFrame(event, pcm, sampleRate) {
     const rms = calculatePcmRms(pcm);
     const voice = rms >= GROQ_VAD.energyThreshold;
 
-    if (voice && groqTranscriptionOnly && state.pending && state.submitted) {
-        // Keep barge-in cancellation, but never include an already sent clip
-        // in a second Groq upload for FreeAI. Start a fresh utterance and ID.
-        resetGroqVad();
-        state = groqVadState;
+    // Detect a new utterance independently. The previous question's speech
+    // duration must never let a click or a single voiced frame cancel its answer.
+    const pending = state.pending ? state : null;
+    if (pending) {
+        if (!voice && !pending.continuation) return;
+        state = pending.continuation ??= createGroqVadState();
         state.sampleRate = sampleRate;
     }
     if (!state.speaking) {
@@ -231,14 +234,6 @@ function processGroqVadFrame(event, pcm, sampleRate) {
         return;
     }
 
-    if (state.pending) {
-        if (!voice) return;
-        // A pause can end before transcription or generation finishes. Cancel
-        // that answer and retain the full audio for the continued question.
-        state.pending = false;
-        state.revision += 1;
-        cancelSessionRequests('voice', state.requestId);
-    }
     state.silenceMs = voice ? 0 : state.silenceMs + durationMs;
     if (voice) state.voicedMs += durationMs;
     if (!state.tooLong) {
@@ -251,7 +246,26 @@ function processGroqVadFrame(event, pcm, sampleRate) {
         }
     }
 
-    if (state.silenceMs >= (instantVoice ? 1000 : GROQ_VAD.silenceMs)) {
+    const endOfSpeech = state.silenceMs >= (instantVoice ? 1000 : GROQ_VAD.silenceMs);
+    if (pending) {
+        if (state.voicedMs < GROQ_VAD.minimumSpeechMs) {
+            if (endOfSpeech) pending.continuation = null;
+            return;
+        }
+        // Preserve a real Groq continuation. Once Whisper has returned, reuse
+        // the transcript and upload only new audio. FreeAI always starts fresh.
+        groqVadState = state;
+        cancelSessionRequests('voice', pending.requestId);
+        if (!groqTranscriptionOnly) {
+            state.transcript = pending.transcript;
+            if (!pending.transcribed) {
+                state.chunks = pending.chunks.concat(state.chunks);
+                state.bytes += pending.bytes;
+                state.tooLong = state.bytes > sampleRate * 2 * GROQ_VAD.maxUtteranceSeconds;
+            }
+        }
+    }
+    if (endOfSpeech) {
         if (state.tooLong) {
             resetGroqVad();
             const renderer = mainRenderer();

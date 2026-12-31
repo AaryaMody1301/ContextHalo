@@ -192,9 +192,11 @@ test('automatic release gates reject PRs, forks, failed, cancelled and artifact-
     assert.equal(allowed({ version: '1.1.2' }), false, '1.1.2 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.4' }), false, '1.1.4 requires explicit promotion');
     assert.equal(allowed({ version: '1.1.5' }), false, '1.1.5 requires explicit promotion');
-    const merge = { previous: '1.1.5', version: '1.1.6' };
+    const merge = { previous: '1.1.7', version: '1.1.8' };
+    assert.equal(allowed({ previous: '1.1.5', version: '1.1.6' }), false);
+    assert.equal(allowed({ ...merge, previous: merge.version }), false, 'later pushes must not republish');
     assert.equal(allowed(merge), true);
-    assert.equal(allowed({ ...merge, previous: '1.1.6' }), false, 'later pushes must not republish');
+    assert.equal(allowed({ ...merge, previous: '1.1.6' }), false, 'unexpected version jump');
     assert.equal(allowed({ ...merge, previous: '' }), false);
     assert.equal(allowed({ ...merge, version: '1.1.7' }), false);
     assert.ok(workflowJob(workflow, 'source-check').includes('previous: ${{ steps.scope.outputs.previous }}'));
@@ -265,7 +267,7 @@ test('verified release notes follow the exact portable version without a per-rel
         ['0.9.0', 'PHASE_10_V0_9_RELEASE_NOTES'], ['1.0.0', 'RELEASE_1_0'],
         ['1.0.1', 'RELEASE_1_0_1'], ['1.0.2', 'RELEASE_1_0_2'], ['1.1.0', 'RELEASE_1_1'],
         ['1.1.1', 'RELEASE_1_1_1'], ['1.1.2', 'RELEASE_1_1_2'], ['1.1.3', 'RELEASE_1_1_3'], ['1.1.4', 'RELEASE_1_1_4'],
-        ['1.1.5', 'RELEASE_1_1_5'], ['1.1.6', 'RELEASE_1_1_6'], ['1.1.7', 'RELEASE_1_1_7'],
+        ['1.1.5', 'RELEASE_1_1_5'], ['1.1.6', 'RELEASE_1_1_6'], ['1.1.7', 'RELEASE_1_1_7'], ['1.1.8', 'RELEASE_1_1_8'],
     ]) {
         const notes = releaseNotesPath('v' + version + '-portable.571');
         assert.equal(notes, 'docs/' + file + '.md');

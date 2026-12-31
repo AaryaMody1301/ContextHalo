@@ -181,11 +181,15 @@ async function requestFreeAi({ apiKey, messages, signal, image, onText, fetchImp
         }
         const choice = event.choices?.[0];
         if (finish && choice?.delta?.content) throw new FreeAiError('Unexpected FreeAI text after completion. The answer was not saved.', 'incomplete');
-        if (choice?.finish_reason != null) finish = choice.finish_reason;
+        if (choice?.finish_reason != null) {
+            if (finish != null && finish !== choice.finish_reason) {
+                throw new FreeAiError('FreeAI sent conflicting completion signals. The answer was not saved.', 'incomplete');
+            }
+            finish = choice.finish_reason;
+        }
         const delta = choice?.delta?.content;
         if (typeof delta !== 'string' || !delta) continue;
         text += delta;
-        if (text.length > 65536) throw new FreeAiError('FreeAI exceeded the answer size limit.', 'request-failed');
         if (text.trim()) onText(text, reportedModel);
     }
     signal?.throwIfAborted();
