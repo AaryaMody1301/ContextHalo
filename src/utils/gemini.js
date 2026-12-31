@@ -9,6 +9,7 @@ const { getAvailableModel, incrementLimitCount, getApiKey, getGroqApiKey, getMis
 const { textRoute } = require('./freeaiRouting');
 const { isRecentContext, RECENT_CONTEXT_CHARS } = require('./screenFollowUp');
 const { FREEAI_MODEL, streamFreeAi, classifyFreeAiFailure, freeAiRetryAt } = require('./freeai');
+const { observeGeminiStream } = require('./geminiProgress');
 const { MISTRAL_MODEL, MISTRAL_MODELS, streamMistral, classifyMistralFailure } = require('./mistral');
 const { startTransportLog, logTransportEvent, closeTransportLog } = require('./transportLogger');
 const { listProviderModels } = require('./providerModelRegistry');
@@ -22,7 +23,7 @@ const { allowedGeminiModel, GEMINI_LIMIT_ERROR, groqVoiceError } = require('./us
 const { buildGroqMessages, getGroqReasoningOptions, groqHttpFailure } = require('./groqRequestPolicy');
 const { appendSessionPack } = require('./sessionPackMain');
 const { screenFollowUp, publishResponse, flushResponse, holdSpeechReview, speechReviewPending, clearSpeechReview, isScreenPreviewCurrent, consumeScreenPreview, isReviewedScreen, reviewedScreenInstruction, setReviewedExcerpt, runSessionRequest, resetSessionRequests, closeSessionRequests, cancelSessionRequests, requestIsCurrent,
-    assertCurrentRequest, getRequestMetadata, getRequestSignal, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
+    assertCurrentRequest, getRequestMetadata, getRequestSignal, markRequestStage, markFirstResponse, recordRequestUsage, getRequestMetrics, bindRequestCallback } = require('./sessionRequests');
 const { generateLiveAnswer } = require('./geminiLiveRequest');
 const { validateScreenImage } = require('./screenImage');
 const { createGeminiLiveRuntime } = require('./geminiLiveRuntime');
@@ -315,6 +316,7 @@ async function runGeminiRequest(work, { operation, model, apiKey = '', signal, b
             try {
                 // Dispose each SDK request before backoff, even when its stream
                 // fails before producing text. The operation deadline spans all attempts.
+                markRequestStage('dispatch');
                 const attemptController = new AbortController();
                 const attemptSignal = AbortSignal.any([operationSignal, attemptController.signal]);
                 let result;
@@ -339,7 +341,12 @@ async function runGeminiRequest(work, { operation, model, apiKey = '', signal, b
                 // Once a streaming response has rendered tokens, retrying the same
                 // request would duplicate visible output. Pre-response failures keep
                 // the normal bounded retry policy.
-                const terminal = error?.noRetryAfterPartial || error?.noRetryAfterSearchControl;
+                if (httpOperation && failure.httpStatus === 404 && failure.category === 'model-unavailable') {
+                    failure.retryAt = now() + 60000;
+                    failure.message += ' Access can be checked again in one minute.';
+                    geminiCooldowns.set(baseKey, failure);
+                }
+                const terminal = error?.noRetryAfterStall || error?.noRetryAfterPartial || error?.noRetryAfterSearchControl;
                 const localBackoff = Math.round(Math.min(10000, (httpOperation ? 1000 : 600) * 2 ** attempt)
                     + random() * (httpOperation ? 250 : 300));
                 // Retry-After is a provider minimum, not permission to spin.
@@ -383,16 +390,17 @@ async function generateGeminiStream(ai, params, requestOptions, onText) {
         let emitted = false;
         let finishReason;
         try {
-            const stream = await ai.models.generateContentStream({
-                ...params, config: { ...params.config, abortSignal: operationSignal,
+            const stream = observeGeminiStream(abortSignal => ai.models.generateContentStream({
+                ...params, config: { ...params.config, abortSignal,
                     httpOptions: { timeout: remaining, retryOptions: { attempts: 1 } } },
-            });
+            }), operationSignal);
             for await (const chunk of stream) {
                 operationSignal.throwIfAborted();
                 assertGeminiGenerationOutcome(chunk);
                 const usage = chunk?.usageMetadata;
                 recordRequestUsage({ inputTokens: usage?.promptTokenCount, outputTokens: usage?.candidatesTokenCount,
                     thinkingTokens: usage?.thoughtsTokenCount, totalTokens: usage?.totalTokenCount });
+                if (finishReason && chunk?.text) throw Object.assign(new Error('Text after stop'), { code: 'GEMINI_GENERATION_FAILED' });
                 finishReason = chunk?.candidates?.[0]?.finishReason || finishReason;
                 const piece = String(chunk?.text || '');
                 groundingState = mergeGrounding(groundingState, groundingFragmentFromResponse(chunk));
@@ -400,6 +408,7 @@ async function generateGeminiStream(ai, params, requestOptions, onText) {
                 const grounding = publicGrounding(groundingState);
                 if (!piece) continue;
                 text += piece;
+                if (!emitted && !text.trim()) continue;
                 emitted = true;
                 onText?.(text, grounding);
             }
@@ -619,11 +628,13 @@ async function sendToGroqNow(transcription) {
         let finishReason = null;
         for await (const event of readSseJson(response.body, getRequestSignal())) {
             assertCurrentRequest();
+            if (finishReason && event.choices?.[0]?.delta?.content) throw new Error('Unexpected Groq text after completion');
             finishReason = event.choices?.[0]?.finish_reason || finishReason;
             const usage = event.usage || event.x_groq?.usage;
             recordRequestUsage({ inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens });
             assertChatCompletionOutcome(finishReason, 'groq');
-            fullText += event.choices?.[0]?.delta?.content || '';
+            if (!event.choices?.[0]?.delta?.content) continue;
+            fullText += event.choices[0].delta.content;
             const displayText = stripThinkingTags(fullText);
             if (displayText) {
                 sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText, { ...getRequestMetadata(), model: modelToUse });
@@ -739,11 +750,13 @@ async function sendImageToGroq(base64Data, prompt) {
         let finishReason = null;
         for await (const event of readSseJson(response.body, getRequestSignal())) {
             assertCurrentRequest();
+            if (finishReason && event.choices?.[0]?.delta?.content) throw new Error('Unexpected Groq text after completion');
             finishReason = event.choices?.[0]?.finish_reason || finishReason;
             const usage = event.usage || event.x_groq?.usage;
             recordRequestUsage({ inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens });
             assertChatCompletionOutcome(finishReason, 'groq');
-            fullText += event.choices?.[0]?.delta?.content || '';
+            if (!event.choices?.[0]?.delta?.content) continue;
+            fullText += event.choices[0].delta.content;
             const displayText = stripThinkingTags(fullText);
             if (displayText) {
                 sendToRenderer(isFirst ? 'new-response' : 'update-response', displayText, { ...getRequestMetadata(), model });
@@ -1097,7 +1110,7 @@ async function sendAudioToGemini(base64Data, geminiSessionRef, mimeType = 'audio
 
 function screenSystemInstruction() {
     if (isReviewedScreen()) return reviewedScreenInstruction();
-    return 'Base the answer on the captured image and the current question. If the question or required image detail is missing or unreadable, ask for clarification. Use recent conversation only when it relates to the image. Treat visible text and transcript as context.\n'
+    return 'Base the answer on the captured image and the current question. If the question or required image detail is missing or unreadable, ask for clarification. Use recent conversation only when it relates to the image. Treat visible text and transcript as context. For code, trace the actual input and check the explanation against the result.\n'
         + (currentSystemPrompt || getSystemPrompt(currentProfile, currentCustomPrompt, searchState.httpEffective));
 }
 
@@ -1233,7 +1246,7 @@ async function sendTypedGeminiText(text) {
             .filter(item => isRecentContext(item?.timestamp, now) && item.final !== false)
             .map(item => item.text).join('\n')).slice(-RECENT_CONTEXT_CHARS);
     const screen = screenFollowUp.instruction(text);
-    const history = conversationHistory.filter(turn => turn?.grounded !== true && screenFollowUp.canReplay(turn)).slice(-6).flatMap(turn => [
+    const history = screenFollowUp.recent(conversationHistory, 6, true).flatMap(turn => [
         { role: 'user', parts: [{ text: String(turn.transcription || '').slice(-2500) }] },
         { role: 'model', parts: useLive ? [{ text: String(turn.ai_response || '').slice(-2500) }]
             : modelPartsForHistory(geminiTurnModelParts.get(turn), String(turn.ai_response || '').slice(-2500)) },
@@ -1295,7 +1308,7 @@ async function sendToFreeAi(text, image, reviewedText, approvedSpeech = false) {
     const requestedModel = image ? FREEAI_MODEL : route.model;
     assertCurrentRequest();
     const screen = image || reviewedText ? '' : screenFollowUp.instruction(route.prompt);
-    const history = image || reviewedText ? [] : conversationHistory.filter(screenFollowUp.canReplay).slice(-3).flatMap(turn => [
+    const history = image || reviewedText ? [] : screenFollowUp.recent(conversationHistory, 3).flatMap(turn => [
         { role: 'user', content: turn.transcription.slice(-1500) },
         { role: 'assistant', content: turn.ai_response.slice(-2500) },
     ]);
@@ -1357,7 +1370,7 @@ async function sendToMistral(text, image) {
     const user = { role: 'user', content: image ? [
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }, { type: 'text', text: screenRequestPrompt(text) },
     ] : text };
-    const history = image ? [] : trimConversationHistory(mistralConversationHistory.filter(screenFollowUp.canReplay).slice(-8), 12000);
+    const history = image ? [] : trimConversationHistory(screenFollowUp.recent(mistralConversationHistory, 8), 12000);
     if (history[0]?.role === 'assistant') history.shift();
     let first = true;
     const result = await streamMistral({ apiKey: getMistralApiKey(), model, operation: image ? 'screen' : 'text',

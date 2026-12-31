@@ -4,7 +4,7 @@ const storage = require('../storage');
 const { groqModelPolicy } = require('./groqModelPolicy');
 const { groqVoiceError } = require('./usageGuard');
 const { createHash, randomUUID } = require('node:crypto');
-const { runSessionRequest, speechReviewPending, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
+const { markRequestStage, runSessionRequest, speechReviewPending, assertCurrentRequest, getRequestSignal, cancelSessionRequests } = require('./sessionRequests');
 const { groqHttpFailure, groqTranscriptText } = require('./groqRequestPolicy');
 
 let runtimeProviderMode = 'byok';
@@ -175,14 +175,16 @@ function queueGroqUtterance(event, state) {
     runSessionRequest('voice', async () => {
             state.submitted = true;
             mainRenderer()?.send('voice-state', { provider: 'groq', uiEpoch: runtimeUiEpoch, state: 'transcribing' });
+            markRequestStage('transcribing');
             const transcript = await transcribeGroqUtterance(Buffer.concat(state.chunks), state.sampleRate);
             assertCurrentRequest();
             if (!transcript) return;
+            markRequestStage('transcript');
             const textHandler = registeredHandlers.get('send-text-message');
             if (!textHandler) throw new Error('Groq text handler is not ready');
             const result = await textHandler(event, transcript);
             if (result?.success === false) throw Object.assign(new Error(result.error || 'Groq response failed'), { failure: result.failure });
-        }, { requestId: state.requestId })
+        }, { requestId: state.requestId, silenceMs: state.silenceMs })
         .catch(error => {
             if (state !== groqVadState || state.revision !== revision) return;
             // Keep transcripts and provider-returned error bodies out of diagnostics.

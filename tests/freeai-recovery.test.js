@@ -459,3 +459,18 @@ test('reasoning remains separate for Gemini and missing counts are never estimat
     assert.equal(app.formatTokenUsage({ inputTokens: 7, outputTokens: 3, thinkingTokens: 2, totalTokens: 12 }),
         '7 input, 3 output, 2 reasoning, 12 total');
 });
+
+test('session details track first display and save only for the matching request and session', t => {
+    const app = hud(t);
+    const owner = app._beginRequest('text', {});
+    const meta = { requestId: owner.requestId, uiEpoch: owner.uiEpoch };
+    app.recordTurnStage({ ...meta, uiEpoch: meta.uiEpoch + 1 }, 'saved');
+    assert.equal(owner.saved, undefined);
+    app.recordTurnStage(meta, 'rendered');
+    assert.ok(Number.isFinite(owner.rendered));
+    const next = app._beginRequest('text', {});
+    app.recordTurnStage(meta, 'saved');
+    assert.equal(next.saved, undefined);
+    app.recordTurnStage({ ...meta, requestId: next.requestId }, 'saved');
+    assert.ok(Number.isFinite(next.saved));
+});

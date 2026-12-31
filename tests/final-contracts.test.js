@@ -258,6 +258,11 @@ test('the selected model shows its Preview and cached-catalog status without cha
     assert.match(output, /Selected model: Preview/);
     assert.match(output, /Cached catalog/);
     assert.ok(output.includes(id));
+    const legacy = scope.renderModelPicker({ _usageGuard: true }, { label: 'Screen', value: 'gemini-2.5-flash-lite',
+        currentModel: { id: 'gemini-2.5-flash-lite', guardAllowed: false }, catalogLoaded: true, fetchedAt: 123456 });
+    assert.match(legacy, /Usage Guard blocks this model/);
+    assert.match(legacy, /Legacy access varies/);
+    assert.match(legacy, /Catalog checked/);
     const deprecated = { id: 'gemini-3.7-flash', lifecycle: 'deprecated',
         capabilityLabel: 'Deprecated · Google routes requests to gemini-3.8-flash; select a current model explicitly' };
     for (const preferred of [[], [{ id: 'gemini-3.8-flash' }]]) {

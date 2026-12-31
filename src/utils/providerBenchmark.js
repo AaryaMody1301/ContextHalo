@@ -1,3 +1,8 @@
+const { isDeepStrictEqual } = require('node:util');
+const { cloudRoutes, eligible } = require('./benchmarkPolicy');
+const { createGroqBudget } = require('./usageGuard');
+const { createMistralBudget } = require('./mistralBudget');
+const { validModelId } = require('./freeaiRouting');
 const fs = require('node:fs');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
@@ -12,8 +17,8 @@ const { classifyGeminiFailure } = require('./geminiFailure');
 const mistralModels = require('./mistralModels.json');
 
 const CASES = Object.freeze([
-    { id: 'arithmetic', prompt: 'What is 6 times 7? Return only the integer.', expected: '^\\s*42[.!]?\\s*$' },
-    { id: 'exact-json', prompt: 'Return only valid JSON, no fences: an object with total 17 and ready true.', json: { total: 17, ready: true } },
+    { id: 'arithmetic', prompt: 'What is 6 times 7? Return only the integer.', expected: '^\\s*42\\s*$' },
+    { id: 'exact-json', prompt: 'Return only JSON without fences. Use exactly two keys, total (number) and ready (boolean). The total is 17 and ready is true.', json: { total: 17, ready: true } },
     { id: 'exact-code', prompt: 'Return exactly this JavaScript statement, preserving punctuation: const total = 6 * 7;', expected: '^\\s*const total = 6 \\* 7;\\s*$' },
     { id: 'context', prompt: 'Synthetic source: Project Kestrel launches on 19 February. What is the launch date? Return the date only.', expected: '^\\s*(?:19 February|February 19)[.]?\\s*$' },
     { id: 'unknown', prompt: 'Synthetic source: Project Kestrel has no owner recorded. Who is its owner? Say unknown if absent.', expected: '^\\s*(?:unknown|not (?:recorded|specified|provided))[.]?\\s*$' },
@@ -39,10 +44,24 @@ function freeAiBenchmarkOptions(key, usageGuard = false) {
 
 function gradeFixture(item, answer) {
     if (item.json) {
-        try { const value = JSON.parse(answer); return value.total === 17 && value.ready === true && Object.keys(value).length === 2; }
+        try { return isDeepStrictEqual(JSON.parse(answer), item.json); }
         catch { return false; }
     }
     return new RegExp(item.expected, item.id === 'exact-code' ? '' : 'i').test(answer);
+}
+function fixtureScores(item, answer) {
+    const fixturePassed = gradeFixture(item, answer);
+    if (!item.json) return { fixturePassed };
+    const literalMatch = answer === JSON.stringify(item.json);
+    let validJSON = true;
+    let parsed;
+    try { parsed = JSON.parse(answer); }
+    catch {
+        validJSON = false;
+        try { parsed = JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')); } catch {}
+    }
+    const expectedFieldsMatch = Object.entries(item.json).every(([key, value]) => isDeepStrictEqual(parsed?.[key], value));
+    return { fixturePassed, validJSON, expectedFieldsMatch, schemaMatch: fixturePassed, literalMatch };
 }
 function localBase(value) {
     const url = new URL(value);
@@ -52,17 +71,20 @@ function localBase(value) {
     return url.href.replace(/\/$/, '');
 }
 function providersFromConfig(config = {}, keys = {}, env = process.env) {
-    const providers = [
-        { id: 'gemini', key: keys.gemini || env.GEMINI_API_KEY || env.GOOGLE_API_KEY, text: config.geminiHttpModel || 'gemini-4-live', screen: config.geminiScreenModel || 'same-as-text', intervalMs: 13000 },
-        { id: 'groq', key: keys.groq || env.GROQ_API_KEY, text: config.groqModel || 'openai/gpt-oss-120b', screen: config.groqImageModel || 'qwen/qwen3.8-27b', intervalMs: 2100 },
-        { id: 'mistral', key: keys.mistral || env.MISTRAL_API_KEY, text: config.mistralModel || 'ministral-8b-2512', screen: config.mistralModel || 'ministral-8b-2512', intervalMs: 6100 },
-    ];
-    providers[0].screen = providers[0].screen === 'same-as-text' ? providers[0].text : providers[0].screen;
+    const providers = cloudRoutes(config);
+    for (const provider of providers) {
+        if (provider.blocked) continue;
+        const id = provider.id;
+        provider.key = keys[id];
+        if (!provider.key && !provider.usageGuard) {
+            provider.key = env[id.toUpperCase() + '_API_KEY'] || (id === 'gemini' ? env.GOOGLE_API_KEY : undefined);
+        }
+    }
     if (env.LOCAL_OPENAI_BASE_URL) providers.push({ id: 'local', base: localBase(env.LOCAL_OPENAI_BASE_URL), key: env.LOCAL_API_KEY || '', text: env.LOCAL_MODEL || 'local', screen: env.LOCAL_MODEL || 'local', intervalMs: 0 });
     else providers.push({ id: 'local', blocked: 'No running local endpoint supplied. Start the intended local server and set LOCAL_OPENAI_BASE_URL; native hardware was not tested.' });
     return providers;
 }
-async function requestAnswer(provider, model, item, image, signal, onText, onUsage) {
+async function requestAnswer(provider, model, item, image, signal, onText, onUsage, onModel, mistralBudget) {
     if (provider.id === 'freeai') {
         const { streamFreeAi } = require('./freeai');
         const content = item.screen ? [{ type: 'text', text: item.prompt },
@@ -96,6 +118,8 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
         while (true) {
             const { value, done } = await abortable(() => iterator.next(), signal);
             if (done) break;
+            onModel(value.modelVersion);
+            if (stopped && value.text) throw Object.assign(new Error('Text after stop'), { code: 'INCOMPLETE_OUTPUT' });
             if (value.usageMetadata) onUsage(value.usageMetadata);
             const finish = value.candidates?.[0]?.finishReason;
             if (finish && finish !== 'STOP') throw Object.assign(new Error('Incomplete benchmark answer'), { code: 'INCOMPLETE_OUTPUT' });
@@ -109,6 +133,7 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
     let messages = [{ role: 'system', content: instruction }, { role: 'user', content: item.screen
         ? [{ type: 'text', text: item.prompt }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${image}` } }] : item.prompt }];
     if (provider.id === 'groq') messages = formatGroqMessages(model, messages);
+    if (provider.id === 'mistral' && item.screen) messages[1].content.reverse();
     const policy = mistralModels.find(entry => entry.id === model);
     const body = { model, messages, stream: true, ...(provider.id === 'groq' ? { max_completion_tokens: 4096, ...getGroqReasoningOptions(model, true) }
         : { max_tokens: policy?.maxOutputTokens || 2048, ...(policy?.reasoningEffort ? { reasoning_effort: policy.reasoningEffort } : {}) }) };
@@ -116,21 +141,28 @@ async function requestAnswer(provider, model, item, image, signal, onText, onUsa
         : provider.id === 'mistral' ? 'https://api.mistral.ai/v1/chat/completions' : `${provider.base}/chat/completions`;
     const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', ...(provider.key ? { Authorization: `Bearer ${provider.key}` } : {}) }, body: JSON.stringify(body) });
+    if (provider.id === 'mistral') mistralBudget.observe(provider.key, model, response, Date.now());
     if (!response.ok) { void response.body?.cancel(); throw Object.assign(new Error('Provider request failed'), { status: response.status }); }
     let answer = '', stopped = false;
     for await (const event of readSseJson(response.body, signal)) {
+        onModel(event.model);
         if (event.usage) onUsage(event.usage);
+        if (event.x_groq?.usage) onUsage(event.x_groq.usage);
+        const wasStopped = stopped;
         const choice = event.choices?.[0];
         if (choice?.finish_reason && choice.finish_reason !== 'stop') throw Object.assign(new Error('Incomplete benchmark answer'), { code: 'INCOMPLETE_OUTPUT' });
         stopped ||= choice?.finish_reason === 'stop';
         const content = choice?.delta?.content;
         const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter(part => part.type === 'text').map(part => part.text || '').join('') : '';
+        if (wasStopped && text) throw Object.assign(new Error('Text after stop'), { code: 'INCOMPLETE_OUTPUT' });
         answer += text; if (text) onText(answer);
     }
     if (!stopped) throw Object.assign(new Error('Incomplete benchmark stream'), { code: 'INCOMPLETE_OUTPUT' });
     return answer;
 }
 async function runProviderBenchmark({ providers = providersFromConfig(), image, request = requestAnswer, cases = CASES, interval = sleep, timeoutMs = 45000 } = {}) {
+    const reserveGroq = createGroqBudget();
+    const mistralBudget = createMistralBudget();
     const report = { schemaVersion: 1, createdAt: new Date().toISOString(), kind: 'synthetic-fixture-provider-comparison',
         limits: 'Single-run fixture checks are not a general quality ranking. No private documents/audio are sent. Voice/ASR and external screen-sharing remain untested.',
         releaseDecision: 'blocked pending live quality review and physical capture-exclusion matrix', results: [] };
@@ -142,22 +174,55 @@ async function runProviderBenchmark({ providers = providersFromConfig(), image, 
         for (const [caseIndex, item] of cases.entries()) {
             const model = item.screen ? provider.screen : item.model || provider.text;
             const freeai = provider.id === 'freeai';
+            const block = reason => report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason });
+            if (!eligible(provider, model, item.screen)) { block('Blocked by Usage Guard.'); continue; }
             if (item.screen && !image) { report.results.push({ provider: provider.id, model, case: item.id, status: 'blocked', reason: 'Synthetic screenshot fixture unavailable.' }); continue; }
             const remaining = nextAt - Date.now(); if (remaining > 0) await interval(remaining);
+            if (provider.id === 'groq' && provider.usageGuard) {
+                const decision = reserveGroq(item.screen ? 'groq-image' : 'groq-text', model);
+                if (!decision.allowed) { block(decision.error); continue; }
+            }
+            if (provider.id === 'mistral') {
+                const policy = mistralModels.find(entry => entry.id === model);
+                if (!policy) { block('Unknown Mistral selection.'); continue; }
+                let slot = mistralBudget.reserve(provider.key, policy, Date.now());
+                if (slot.wait && slot.wait <= 60000) {
+                    await interval(slot.wait);
+                    slot = mistralBudget.reserve(provider.key, policy, Date.now());
+                }
+                if (!slot.allowed) { block('Mistral request limit.'); continue; }
+            }
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(Object.assign(new Error('Benchmark timed out'), { name: 'TimeoutError' })), timeoutMs);
-            const started = performance.now(); let firstTextMs = null, usage;
+            const started = performance.now();
+            let firstTextMs = null, reportedModel = null;
+            const usage = {};
+            const onUsage = data => {
+                for (const key of ['promptTokenCount', 'responseTokenCount', 'candidatesTokenCount', 'thoughtsTokenCount', 'totalTokenCount',
+                    'prompt_tokens', 'completion_tokens', 'total_tokens']) {
+                    if (Number.isSafeInteger(data?.[key]) && data[key] >= 0) usage[key] = data[key];
+                }
+                const reasoning = data?.completion_tokens_details?.reasoning_tokens;
+                if (Number.isSafeInteger(reasoning) && reasoning >= 0) usage.reasoning_tokens = reasoning;
+            };
+            const onModel = id => { if (validModelId(id) && !/^(?:gsk_|AIza|[A-Za-z]:\/)/i.test(id) && id !== provider.key) reportedModel = id; };
+            const onText = text => {
+                if (typeof text === 'string' && text.trim()) firstTextMs ??= Math.round(performance.now() - started);
+            };
+            const metrics = () => ({ firstTextMs, reportedModel, totalMs: Math.round(performance.now() - started),
+                ...(Object.keys(usage).length ? { usage } : {}) });
             try {
                 const output = await abortable(() => request(provider, model, item, image, controller.signal,
-                    () => { firstTextMs ??= Math.round(performance.now() - started); }, data => { usage = Object.fromEntries(['promptTokenCount', 'responseTokenCount', 'thoughtsTokenCount', 'totalTokenCount', 'prompt_tokens', 'completion_tokens', 'total_tokens'].filter(key => Number.isSafeInteger(data[key]) && data[key] >= 0).map(key => [key, data[key]])); }), controller.signal);
+                    onText, onUsage, onModel, mistralBudget), controller.signal);
                 const answer = freeai ? output.text : output;
-                report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', fixturePassed: gradeFixture(item, answer),
-                    ...(freeai ? { reportedModel: output.reportedModel } : { answer: answer.slice(0, 20000) }),
-                    firstTextMs, totalMs: Math.round(performance.now() - started), ...(usage ? { usage } : {}) });
+                if (freeai) onModel(output.reportedModel);
+                if (!answer?.trim()) throw Object.assign(new Error('Empty output'), { code: 'INCOMPLETE_OUTPUT' });
+                report.results.push({ provider: provider.id, model, case: item.id, status: 'completed', ...fixtureScores(item, answer),
+                    ...(!freeai ? { answer: answer.slice(0, 20000) } : {}), ...metrics() });
             } catch (error) {
                 const failure = freeai ? error.details : provider.id === 'gemini' ? classifyGeminiFailure(error, item.screen ? 'screen' : 'text', model) : null;
                 const status = Number(failure?.httpStatus ?? error.status) || null;
-                report.results.push({ provider: provider.id, model, case: item.id, status: 'failed', totalMs: Math.round(performance.now() - started),
+                report.results.push({ provider: provider.id, model, case: item.id, status: 'failed', ...metrics(),
                     httpStatus: status, code: ['UNSUPPORTED_CAPABILITY', 'INCOMPLETE_OUTPUT'].includes(error.code) ? error.code : controller.signal.aborted ? 'TIMEOUT' : 'REQUEST_FAILED' });
                 // No blind retries/rotation after auth, billing or quota failures.
                 if ([401, 402, 403, 429].includes(status) || ['authentication', 'payment-required', 'permission', 'quota-exhausted', 'rate-or-quota'].includes(failure?.category)) {

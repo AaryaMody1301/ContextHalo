@@ -30,6 +30,7 @@ function renderModelPicker(view, options) {
         helper = '',
         allowAdvanced = true,
         stale = false,
+        fetchedAt,
         currentModel,
         catalogLoaded = false,
     } = options;
@@ -52,6 +53,9 @@ function renderModelPicker(view, options) {
         selectedStatus && `Selected model: ${selectedStatus}.`,
         retained && (selected ? 'This saved model is outside the compatible choices. Check the task and usage limits.'
             : 'Saved model ID. Refresh available models to check access.'),
+        selected?.guardAllowed === false && view._usageGuard && 'Usage Guard blocks this model.',
+        selected?.id === 'gemini-2.5-flash-lite' && 'Legacy access varies by project. A catalog listing does not guarantee access.',
+        Number.isFinite(fetchedAt) && fetchedAt > 0 && 'Catalog checked ' + new Date(fetchedAt).toLocaleString() + '.',
         stale && 'Cached catalog. Refresh to check current access.',
     ].filter(Boolean).join(' ');
     const fieldId = label.toLowerCase().replace(/[^a-z0-9]+/g, '-');

@@ -463,6 +463,8 @@ export class AssistantView extends LitElement {
         .input-bar-inner textarea { min-height:38px; max-height:100px; height:38px; font-size:14px; line-height:1.4; }
         .analyze-btn { border-radius:8px; padding:7px 10px; height:32px; font-family:var(--font); }
         .composer-state { display:flex; align-items:center; gap:8px; flex:none; height:26px; padding:0 12px 4px; font-size:13px; color:color-mix(in srgb, var(--text-primary) 55%, var(--text-secondary)); }
+        .turn-clock { flex:none; font-variant-numeric:tabular-nums; }
+        .response-toolbar .analyze-btn { width:150px; max-width:100%; }
         .composer-state button { flex-shrink:0; border:0; padding:2px; text-decoration:underline; color:var(--text-primary); cursor:pointer; font:inherit; }
         .composer-state span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
         :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -676,6 +678,14 @@ export class AssistantView extends LitElement {
         const ipcRenderer = window.electronAPI;
         const covered = () => this.toolsOpen || this.preview || this.regionSelecting
             || this.getRootNode().querySelector('dialog[open]');
+        this._cancelKey = event => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || covered()) return;
+            if (this.isAnalyzing) this.cancelAnalysis();
+            else if (this.sending) void this.cancelMessage();
+            else return;
+            event.preventDefault();
+        };
+        window.addEventListener('keydown', this._cancelKey);
         this.handlePreviousResponse = () => !covered() && this.navigateToPreviousResponse();
         this.handleNextResponse = () => !covered() && this.navigateToNextResponse();
         this.handleScrollUp = () => !covered() && this.scrollResponseUp();
@@ -689,6 +699,9 @@ export class AssistantView extends LitElement {
 
     disconnectedCallback() {
         super.disconnectedCallback();
+        window.removeEventListener('keydown', this._cancelKey);
+        clearInterval(this._clock);
+        this._clock = null;
         clearTimeout(this._copyTimer);
         this._copyWrite = null;
         window.removeEventListener('session-context-changed', this._contextChanged);
@@ -1045,6 +1058,21 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
+        if (changedProperties.has('isAnalyzing') || changedProperties.has('sending')) {
+            const active = this.isAnalyzing || this.sending;
+            const now = Date.now();
+            if (changedProperties.has('isAnalyzing')) this._screenStarted = now;
+            if (changedProperties.has('sending')) this._messageStarted = now;
+            clearInterval(this._clock);
+            // Updating only this clock avoids re-rendering a long answer every second.
+            const tick = () => {
+                const clock = this.shadowRoot.querySelector('.turn-clock');
+                const since = this.isAnalyzing ? this._screenStarted : this._messageStarted;
+                if (clock) clock.textContent = Math.max(0, Math.floor((Date.now() - since) / 1000)) + 's · Esc';
+            };
+            this._clock = active ? setInterval(tick, 1000) : null;
+            if (active) tick();
+        }
         if (changedProperties.has('currentResponseIndex') || changedProperties.has('answerId')
             || this._renderedResponseText !== this.getCurrentResponse() || this.incomplete) {
             this._copyWrite = null;
@@ -1089,6 +1117,10 @@ export class AssistantView extends LitElement {
         this._renderedSources = this.sources;
         container.scrollTop = switching ? this._responseScroll.get(index) || 0 : nearBottom ? container.scrollHeight : previousTop;
         this._renderedResponseIndex = index;
+        if (this.answerId && currentResponse.trim() && this._timedAnswer !== this.answerId) {
+            this._timedAnswer = this.answerId;
+            this.onAnswerRendered?.(this.answerId);
+        }
         this._renderedResponseText = currentResponse;
         if (this.shouldAnimateResponse) this.dispatchEvent(new CustomEvent('response-animation-complete', { bubbles:true, composed:true }));
     }
@@ -1196,7 +1228,9 @@ export class AssistantView extends LitElement {
         const model = !route ? '' : route.reportedModel !== undefined
             ? `Requested ${route.requestedModel} · Reported ${route.reportedModel || 'undisclosed'}` : `Model · ${route.requestedModel}`;
         const edited = this.textFailure && this.draftEdited && this.draft.trim();
-        const status = this.isAnalyzing ? 'Analyzing screen…' : this.sending ? 'Waiting for answer…'
+        const status = this.isAnalyzing || this.sending
+            ? this.isAnalyzing && this.sending && !this._sendingScreen ? 'Screen and message in progress…'
+                : this.receiving ? 'Receiving answer…' : this.isAnalyzing ? 'Analyzing screen…' : 'Waiting for answer…'
             : this.notice || (textIssue && screenIssue ? 'Message and screen need attention.'
                 : this._failedReview && textIssue ? 'Speech not sent. Review before sending.'
                     : edited ? 'Draft changed. Send uses the edited message.' : textIssue ? 'Message not sent. Your draft is kept.' : screenIssue ? 'Screen analysis needs attention.' : this.screenFollowUp
@@ -1252,6 +1286,7 @@ export class AssistantView extends LitElement {
                 </div>
             </div>
             <div class="composer-state ${textIssue || screenIssue ? 'error' : ''}">
+                ${this.isAnalyzing || this.sending ? html`<span class="turn-clock" aria-hidden="true" title="Escape cancels the screen request first">0s · Esc</span>` : ''}
                 <span role="status" title=${status}>${this.copyStatus || status}</span>
                 ${this.screenFollowUp ? html`<button type="button" @click=${this.onDismissScreen}
                     aria-label="Clear screen context for follow-ups">Clear screen context</button>` : ''}

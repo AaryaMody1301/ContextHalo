@@ -1,5 +1,5 @@
 const storage = require('../storage');
-const { isReviewedScreen, recordKnowledgeSources, markContextTrimmed } = require('./sessionRequests');
+const { markRequestStage, isReviewedScreen, recordKnowledgeSources, markContextTrimmed } = require('./sessionRequests');
 const { createGroqBudget } = require('./usageGuard');
 const { explicitCalculation, followUpCalculation } = require('./localFollowUp');
 const { fitLocalRequest } = require('./localRequestBudget');
@@ -172,7 +172,10 @@ function createProviderFetch(send, getActiveSessionId = () => null, reserve = cr
             }
             requestInit = { ...requestInit, redirect: 'error' };
         }
-        if (!transcription) return send(input, requestInit, kind, guarded);
+        if (!transcription) {
+            if (kind && kind !== 'local-tokenize' && kind !== 'local-health') markRequestStage?.('dispatch');
+            return send(input, requestInit, kind, guarded);
+        }
 
         const sessionId = getActiveSessionId();
         const response = await send(input, requestInit, kind, guarded || init.contextHaloSingleAttempt === true);

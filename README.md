@@ -87,7 +87,7 @@ ContextHalo currently ships as a portable Windows executable. Packaged releases 
 
 The portable app does not silently download, replace, or execute an update. Replace the executable manually after verifying the release/checksum. Release builds embed the exact portable SemVer (for example, `0.8.0-portable.372` for tag `v0.8.0-portable.372`) and the source commit used to build them. A future installer-based auto-update channel requires a signed Windows distribution identity and separate validation before it can replace this portable/manual path.
 
-The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **The main branch transition from 1.1.5 to 1.1.6 publishes automatically** once source, packaging and protected capture checks pass. The workflow attests the tested artifact, publishes it and verifies the downloaded files. PR builds only test. Later pushes at the same version skip publication.
+The Windows workflow records the tested portable EXE and checksum file in `release-candidate.json` after all four packaged smoke runs pass. **1.1.7 requires explicit promotion** after the main build passes source, packaging and protected capture checks. The automatic promotion exception applied to the 1.1.5 to 1.1.6 transition. The workflow attests the tested artifact, publishes it and verifies the downloaded files. PR builds only test. Later pushes at the same version skip publication.
 
 For manual promotion of a qualified build, run the [Windows workflow](https://github.com/AaryaMody1301/ContextHalo/actions/workflows/build-windows.yml) on the same `main` commit, enable **publish** and supply its successful **candidate_run_id**. Other 1.x transitions remain manual. The [physical acceptance protocol](docs/PHASE_9_REAL_WORLD_ACCEPTANCE_2026-09-22.md) and repository governance checks remain separate from automated validation.
 
@@ -150,7 +150,7 @@ Native servers bind to loopback. The language-model server requires a fresh sess
 
 ### FreeAI
 
-[1.1.6 speed and speech changes](docs/RELEASE_1_1_6.md) · [1.1.5 FreeAI screen fix](docs/RELEASE_1_1_5.md) · [1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
+[1.1.7 reliability changes](docs/RELEASE_1_1_7.md) · [1.1.6 speed and speech changes](docs/RELEASE_1_1_6.md) · [1.1.5 FreeAI screen fix](docs/RELEASE_1_1_5.md) · [1.1.4 workspace changes](docs/RELEASE_1_1_4.md) · [1.1.3 maintenance notes](docs/RELEASE_1_1_3.md) · [1.1.2 notes](docs/RELEASE_1_1_2.md) · [Model compatibility, latency and limits](docs/MODEL_LIMITS.md)
 
 Choose **FreeAI** on Home, add a key from [FreeAI Settings](https://www.freeai.com/settings/api) and choose a transcription option. Existing keys for other providers remain separate. The Windows portable app stores keys using Electron safe storage.
 

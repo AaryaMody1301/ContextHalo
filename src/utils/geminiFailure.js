@@ -27,7 +27,7 @@ function classifyGeminiFailure(error, operation = 'live', model = '', now = Date
         'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
         'ERR_TLS_CERT_ALTNAME_INVALID', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
     ].includes(value)) || null;
-    const stage = ['catalog', 'transport', 'setup'].includes(error?.stage) ? error.stage : null;
+    const stage = ['catalog', 'transport', 'setup', 'response', 'stream'].includes(error?.stage) ? error.stage : null;
     const details = parsed.flatMap(value => Array.isArray(value?.details) ? value.details : []);
     const quotaText = JSON.stringify(details.filter(item => /QuotaFailure/.test(item?.['@type'] || ''))).toLowerCase();
     const combined = text + quotaText;
@@ -108,7 +108,10 @@ function classifyGeminiFailure(error, operation = 'live', model = '', now = Date
         else if (quotaScope === 'model') message += ' The provider identified a base-model quota; disabling Search will not remove that limit.';
         else if (searchAttached) message += ' Search was attached, but the response does not establish whether the limit belongs to Search or the model.';
     }
-    if (category === 'transient' && httpStatus === 503) {
+    if (category === 'transient' && (stage === 'response' || stage === 'stream')) {
+        message = stage === 'response' ? 'Gemini did not start a response in time. Your request was not resent.'
+            : 'Gemini stopped sending answer text. No incomplete answer was saved. Retry when ready.';
+    } else if (category === 'transient' && httpStatus === 503) {
         message = 'Gemini returned HTTP 503 (service unavailable or overloaded). Retry later; your session and draft are retained. No model, Search setting, or account was changed.';
     } else if (category === 'transient' && ['ENOTFOUND', 'EAI_AGAIN'].includes(networkCode)) {
         message = 'Gemini hostname lookup failed. Check DNS and network connectivity, then retry.';

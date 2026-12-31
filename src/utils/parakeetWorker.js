@@ -18,9 +18,12 @@ process.parentPort.on('message', ({ data }) => {
         }
         if (!recognizer || !(pcm instanceof Uint8Array) || !pcm.byteLength
             || pcm.byteLength % 2 || pcm.byteLength > 16000 * 2 * 35) throw new Error('Invalid audio');
-        const samples = new Float32Array(pcm.byteLength / 2);
-        const input = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-        for (let i = 0; i < samples.length; i++) samples[i] = input.getInt16(i * 2, true) / 32768;
+        // Windows x64 PCM is little endian. Read aligned frames directly,
+        // keeping the byte bounds even for a view into a larger IPC buffer.
+        const frames = pcm.byteOffset % 2 ? Uint8Array.from(pcm) : pcm;
+        const input = new Int16Array(frames.buffer, frames.byteOffset, frames.byteLength / 2);
+        const samples = new Float32Array(input.length);
+        for (let i = 0; i < samples.length; i++) samples[i] = input[i] / 32768;
         const stream = recognizer.createStream();
         stream.acceptWaveform({ sampleRate: 16000, samples });
         recognizer.decode(stream);

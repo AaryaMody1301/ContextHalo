@@ -57,7 +57,7 @@ test('benchmark cannot claim quality success without credentials or a screenshot
 test('benchmark records fixture failures separately from request completion and never stores credentials', async () => {
     const report = await runProviderBenchmark({ providers: [{ id: 'groq', key: 'sensitive-fixture-key', text: 'chosen' }], cases: CASES.slice(0, 2),
         interval: async () => {}, request: async (_provider, _model, item, _image, _signal, onText) => {
-            onText(); return item.id === 'arithmetic' ? '42' : 'Here is the JSON: {"total":17,"ready":true}';
+            onText('42'); return item.id === 'arithmetic' ? '42' : 'Here is the JSON: {"total":17,"ready":true}';
         } });
     assert.equal(report.results[0].fixturePassed, true);
     assert.equal(report.results[1].fixturePassed, false);

@@ -126,8 +126,8 @@ app.whenReady().then(async () => {
         const directory = path.resolve(process.env.CONTEXTHALO_BENCHMARK_DIR || path.join(storage.getConfigDir(), 'benchmarks', String(Date.now())));
         benchmarkDirectory = directory;
         const freeaiOnly = process.argv.includes('--freeai-only');
-        let usageGuard;
-        try { if (freeaiOnly) usageGuard = storage.getPreferences(true).usageGuard === true; }
+        let inputs;
+        try { inputs = require('./utils/benchmarkPolicy').benchmarkInputs(storage, { freeaiOnly, fixtureOnly }); }
         catch { recordBenchmarkProgress('preferences-failed'); clearTimeout(benchmarkStartupGuard); app.exit(1); return; }
         let image;
         try { image = await require('./utils/providerBenchmarkFixture').createSyntheticScreenshot({ onStage: recordBenchmarkProgress }); }
@@ -136,11 +136,8 @@ app.whenReady().then(async () => {
         const worker = require('electron').utilityProcess.fork(path.join(__dirname, 'utils/providerBenchmarkWorker.js'));
         let finished = false;
         const guard = setTimeout(() => { worker.kill(); app.exit(1); }, 30 * 60 * 1000);
-        const payload = freeaiOnly ? {
-            freeaiOnly, usageGuard, image, directory,
-            key: fixtureOnly ? '' : storage.getFreeAiApiKey(),
-        } : { config: storage.getConfig(), keys: fixtureOnly ? {} : { gemini: storage.getApiKey(), groq: storage.getGroqApiKey(), mistral: storage.getMistralApiKey() }, image, directory,
-            localEnv: fixtureOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
+        const payload = { ...inputs, image, directory,
+            localEnv: fixtureOnly || freeaiOnly ? {} : Object.fromEntries(['LOCAL_OPENAI_BASE_URL', 'LOCAL_API_KEY', 'LOCAL_MODEL'].map(key => [key, process.env[key]])) };
         worker.on('message', message => {
             if (message.type === 'ready') {
                 clearTimeout(benchmarkStartupGuard); recordBenchmarkProgress('worker-ready'); worker.postMessage({ ...payload, fixtureOnly }); return;
